@@ -51,7 +51,9 @@ uv run python -m job_search_pipeline --check
 uv run python -m job_search_pipeline --no-notion --no-llm-review --no-notify
 ```
 
-Do this before the profile: the first search needs no profile, no AI and no accounts, so the person sees real matches within minutes. Warnings about missing optional AI features are fine here. Then open `data/digest.html` (`open` on macOS, `xdg-open` on Linux, `explorer.exe "$(wslpath -w data/digest.html)"` on WSL) and go through the top matches with the person. If the matches are off, adjust the titles and skills in `config.json` ([Configuration](docs/configuration.md)) rather than the code. To trace why a posting was dropped, see [Usage](docs/usage.md).
+Do this before the profile: the first search needs no profile, no AI and no accounts, so the person sees real matches within minutes. Warnings about missing optional AI features are fine here. Then open `data/digest.html` (`open` on macOS, `xdg-open` on Linux, `explorer.exe "$(wslpath -w data/digest.html)"` on WSL) and go through the top matches with the person. The search streams over a million job-board rows and can take several minutes: run it in the background or with a long timeout, and don't kill it and start over.
+
+**Zero or few matches is common on a first run. Find out why before changing anything:** `data/evaluated_jobs.json` lists each drop under `dropped_by_rule` with the posting and the reason, and `uv run python -m job_search_pipeline --explain 'URL'` traces one posting through every rule. The usual causes are a title spelling or word order the config doesn't have ("Software Engineer, Fullstack"), and too few skills, which leaves good postings just under the 55% score floor. Show the person the dropped postings and the reasons, then adjust the titles and skills in `config.json` ([Configuration](docs/configuration.md)) with them, rather than the code. A LinkedIn `429` (rate limited) on a first run is normal: it pauses LinkedIn for a while and the other sources carry on.
 
 ### 4. Draft `candidate_profile.md` (for AI review)
 
