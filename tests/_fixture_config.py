@@ -16,6 +16,7 @@ FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "
 _DATA_FILES = {
     "filtered_jobs": "filtered_jobs.json", "enriched_jobs": "enriched_jobs.json",
     "evaluated_jobs": "evaluated_jobs.json", "source_stats": "source_stats.json",
+    "github_feed_cache": "github_feed_cache.json",
     "blocklist": "blocklist.json", "role_blocklist": "blocklist_roles.json",
     "review_cache": "review_cache.json", "reviewed_postings": "reviewed_postings.json",
     "run_history": "run_history.json",

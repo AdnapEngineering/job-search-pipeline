@@ -1,11 +1,13 @@
 """Stage 1: fetch postings from every source, apply cheap pre-filters, and merge them into filtered_jobs.json.
 
-The GitHub ATS feed (~1.4M rows) is streamed chunk by chunk; LinkedIn/Indeed and the
+The GitHub ATS feed (~1.4M rows) is streamed chunk by chunk, and its result is cached until the
+feed publishes a new daily snapshot or the config changes; LinkedIn/Indeed and the
 public job boards are fetched by linkedin_indeed.py and job_boards.py. Aggregator
 reposts are re-pointed at the company's own ATS posting when the feed has it.
 """
 import asyncio
 import gzip
+import hashlib
 import json
 import re
 import sys
@@ -87,6 +89,7 @@ ALLOW_REMOTE = bool(_LOC_CFG["allow_remote"])
 
 SOURCE_STATS_PATH = get_path("source_stats")
 FILTERED_JOBS_PATH = get_path("filtered_jobs")
+FEED_CACHE_PATH = get_path("github_feed_cache")
 HTTP_TIMEOUT = aiohttp.ClientTimeout(total=30)
 
 UNSPECIFIED_LOCATIONS = {'', 'not specified', 'unspecified', 'n/a', 'none'}
@@ -311,6 +314,38 @@ def prefer_ats_postings(jobs):
             if not (is_aggregator_url(j.get('url')) and role_key(j.get('company'), j.get('title')) in ats_roles)]
 
 
+def feed_cache_key(manifest):
+    """What a cached feed result depends on: the feed snapshot it came from and the config that filtered it.
+    None when the manifest has no timestamp, so an unversioned feed is never cached."""
+    if not manifest.get("last_updated"):
+        return None
+    config_hash = hashlib.sha256(json.dumps(CFG, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return {"last_updated": manifest["last_updated"], "config": config_hash}
+
+
+def load_feed_cache(key):
+    """(rows passing filters, ATS role index, stats) saved for `key`, or None when there is no match.
+    The recency window only ever shrinks between runs, and merge_with_existing re-applies it,
+    so reusing a snapshot's filtered rows later the same day gives the same result as a fresh pull."""
+    cached = load_json(FEED_CACHE_PATH)
+    if key is None or not isinstance(cached, dict) or cached.get("key") != key:
+        return None
+    try:
+        return cached["filtered"], cached["ats_index"], cached["stats"]
+    except KeyError:
+        return None
+
+
+def save_feed_cache(key, filtered, ats_index, feed_stats):
+    if key is None:
+        return
+    try:
+        atomic_write_json(FEED_CACHE_PATH, {"key": key, "filtered": filtered, "ats_index": ats_index,
+                                            "stats": feed_stats}, indent=None)
+    except OSError as e:
+        print(f"Could not save the GitHub feed cache: {e}", file=sys.stderr)
+
+
 async def fetch_github_feed(stats):
     """Stream every feed chunk; returns (rows passing filters, ATS role index) and records feed stats."""
     print("Fetching GitHub job-board manifest...")
@@ -321,6 +356,15 @@ async def fetch_github_feed(stats):
         async with session.get(MANIFEST_URL, timeout=HTTP_TIMEOUT) as response:
             response.raise_for_status()
             manifest = await response.json(content_type=None)
+
+        key = feed_cache_key(manifest)
+        cached = load_feed_cache(key)
+        if cached is not None:
+            filtered, ats_index, feed_stats = cached
+            print(f"GitHub feed unchanged since the last run (snapshot {key['last_updated']}): "
+                  f"reusing its {len(filtered)} filtered rows instead of downloading the chunks again.")
+            stats["github_feed"] = {**feed_stats, "cached": True}
+            return filtered, ats_index
 
         chunks = manifest.get('chunks', [])
         print(f"Found {len(chunks)} chunks. Fetching (concurrency={CHUNK_CONCURRENCY})...")
@@ -343,6 +387,9 @@ async def fetch_github_feed(stats):
         "dropped": dict(dropped.most_common()),
         "last_updated": manifest.get("last_updated"),
     }
+    # A partial pull is not cached, so the next run retries the failed chunks
+    if not failed_chunks:
+        save_feed_cache(key, filtered, ats_index, stats["github_feed"])
     return filtered, ats_index
 
 

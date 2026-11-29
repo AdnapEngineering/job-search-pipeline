@@ -65,6 +65,7 @@ DEFAULTS = {
         "enriched_jobs": "data/enriched_jobs.json",
         "evaluated_jobs": "data/evaluated_jobs.json",
         "source_stats": "data/source_stats.json",
+        "github_feed_cache": "data/github_feed_cache.json",
         "blocklist": "data/blocklist.json",
         "role_blocklist": "data/blocklist_roles.json",
         "review_cache": "data/review_cache.json",
