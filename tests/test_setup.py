@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from unittest.mock import patch
 
 import _fixture_config  # noqa: F401
@@ -21,7 +23,23 @@ class GuidedSetupTest(unittest.TestCase):
     def run_setup(self, answers):
         with patch.dict(os.environ, {"JOB_PIPELINE_CONFIG": self.path}), \
                 patch.object(setup, "load_env_files"), patch("builtins.input", side_effect=answers):
-            return setup.main()
+            return setup.main([])
+
+    def run_flags(self, *argv):
+        """Setup driven by flags; any prompt fails the test."""
+        out = StringIO()
+        with patch.dict(os.environ, {"JOB_PIPELINE_CONFIG": self.path}), patch.object(setup, "load_env_files"), \
+                patch("builtins.input", side_effect=AssertionError("flags must not prompt")), \
+                redirect_stdout(out), redirect_stderr(StringIO()):
+            try:
+                code = setup.main(list(argv))
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def read_config(self):
+        with open(self.path, encoding="utf-8") as f:
+            return json.load(f)
 
     def test_remote_setup_is_usable_by_filters_and_scorer(self):
         self.assertEqual(self.run_setup([
@@ -102,6 +120,55 @@ class GuidedSetupTest(unittest.TestCase):
     def test_cancel_does_not_create_config(self):
         self.assertEqual(self.run_setup(["Product Manager", EOFError()]), 1)
         self.assertFalse(os.path.exists(self.path))
+
+
+    def test_flags_write_the_same_config_as_the_prompts(self):
+        self.assertEqual(self.run_setup([
+            "C++ Developer", "C++, SQL, Git", "St. Louis, MO", "St. Charles", "$90,000", "7",
+        ]), 0)
+        prompted = self.read_config()
+        os.remove(self.path)
+        code, _ = self.run_flags("--titles", "C++ Developer", "--skills", "C++, SQL, Git", "--city", "St. Louis, MO",
+                                 "--nearby", "St. Charles", "--min-salary", "$90,000", "--max-years", "7")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read_config(), prompted)
+
+    def test_flags_default_to_remote_with_no_pay_or_years_limit(self):
+        code, _ = self.run_flags("--titles", "Product Manager", "--skills", "planning, SQL, budgeting",
+                                 "--nearby", "Ignored Without A City")
+        self.assertEqual(code, 0)
+        config = self.read_config()
+        self.assertEqual(config["location"], {})
+        self.assertEqual(config["compensation"]["min_salary"], 0)
+        self.assertEqual(config["experience"]["max_min_yoe"], 99)
+
+    def test_dry_run_prints_the_config_and_writes_nothing(self):
+        code, out = self.run_flags("--titles", "Product Manager", "--skills", "planning, SQL, budgeting", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["sources"]["search_terms"], ["Product Manager"])
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_invalid_flags_exit_with_usage_error_and_write_nothing(self):
+        cases = [
+            ("--skills", "a, b, c"),
+            ("--titles", "Product Manager", "--skills", "planning, SQL"),
+            ("--titles", "Product Manager", "--skills", "a, b, c", "--city", ", TX"),
+            ("--titles", "Product Manager", "--skills", "a, b, c", "--min-salary", "lots"),
+            ("--titles", "Product Manager", "--skills", "a, b, c", "--max-years", "-1"),
+            ("--dry-run",),
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                self.assertEqual(self.run_flags(*argv)[0], 2)
+                self.assertFalse(os.path.exists(self.path))
+
+    def test_flags_never_replace_an_existing_config(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("existing settings")
+        code, _ = self.run_flags("--titles", "Product Manager", "--skills", "planning, SQL, budgeting")
+        self.assertEqual(code, 1)
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "existing settings")
 
 
 if __name__ == "__main__":

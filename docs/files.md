@@ -11,6 +11,7 @@ job-search-pipeline/
 ├── tests/
 ├── docs/                     the rest of the documentation, and README images
 ├── run_job_search.sh         cron wrapper
+├── AGENTS.md                 setup and contribution notes for AI coding agents (CLAUDE.md imports it)
 ├── config.example.json       every setting, with defaults; copy to config.json to start
 ├── candidate_profile.example.md
 ├── pyproject.toml            package metadata, dependency ranges, ruff settings
@@ -24,6 +25,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | File | Purpose |
 | :--- | :--- |
 | [`run_job_search.sh`](../run_job_search.sh) | Shell wrapper that runs `uv sync --locked` when uv is installed and then `.venv`'s Python when present, with a concurrency lock (`flock`, or a `mkdir` lock on macOS); appends each run to `data/cron_job_search.log`, trimmed to its newest half past 5 MB. |
+| [`AGENTS.md`](../AGENTS.md) | Instructions for AI coding agents: setting up a person's search step by step (setup flags, drafting and confirming `candidate_profile.md`, the first run) and the checks to run before changing code. [`CLAUDE.md`](../CLAUDE.md) imports it for Claude Code. |
 | [`config.example.json`](../config.example.json) | Tracked template for the career-agnostic configuration (sources, locations, pay, titles, skills, LLM rubric). |
 | `config.json` | Your own copy of the template, ignored by git; this is the file the pipeline reads and the one you edit. |
 | `config.draft.json` | Written by `--init-config` for you to review, ignored by git; the pipeline never reads it. |
@@ -48,7 +50,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`calibrate.py`](../job_search_pipeline/calibrate.py) | `--calibrate` and `--auto-calibrate`: replays the Stage 3 rules and keyword score over cached AI reviews, reports discrepancies, and optionally runs a 3-stage agent workflow (Mine → Propose → Replay & Verify) to tune `config.json`. |
 | [`explain.py`](../job_search_pipeline/explain.py) | `--explain URL`: traces one posting through the Stage 1 filters, the Stage 3 rules and the score breakdown. |
 | [`init_config.py`](../job_search_pipeline/init_config.py) | `--init-config`: drafts the career-specific settings from `candidate_profile.md` with the AI reviewer's CLI and validates them into `config.draft.json`. |
-| [`setup.py`](../job_search_pipeline/setup.py) | Interactive, dependency-free first-run setup (`uv run python -m job_search_pipeline.setup`): asks a few questions and writes a starter `config.json`. |
+| [`setup.py`](../job_search_pipeline/setup.py) | Dependency-free first-run setup (`uv run python -m job_search_pipeline.setup`): asks a few questions, or takes the answers as flags (`--titles`, `--skills`, ..., `--dry-run`), and writes a starter `config.json`. |
 | [`check.py`](../job_search_pipeline/check.py) | Setup check (`--check`): dependencies, config typos and placeholders, profile, AI reviewer CLI, Notion database properties, Obsidian vault, outputs. |
 | [`defaults.py`](../job_search_pipeline/defaults.py) | The built-in default of every setting, which `config.json` is laid over, and `PERSONAL_KEYS`, the career-specific settings whose template value is a placeholder. |
 | [`config.py`](../job_search_pipeline/config.py) | Central loader for `config.json` (laid over `defaults.py`), path resolution (relative `paths` entries resolve from the repository root), shared JSON read/atomic-write helpers, and regex compilation helpers. |
