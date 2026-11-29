@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import unittest
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -323,6 +324,95 @@ class FeedOutageTests(unittest.TestCase):
         _, _stats, _ = self.run_main(aiohttp.ClientError("503"))
         health = run_pipeline.source_health(ff.SOURCE_STATS_PATH)
         self.assertTrue(any("GitHub feed fetch failed" in w for w in health["warnings"]))
+
+
+class FeedCacheTests(unittest.TestCase):
+    """The feed publishes one snapshot a day, so later runs that day reuse the first run's result."""
+
+    class _Response:
+        def __init__(self, body):
+            self.body = body
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        async def json(self, content_type=None):
+            return self.body
+
+    def setUp(self):
+        import os
+        if os.path.exists(ff.FEED_CACHE_PATH):
+            os.remove(ff.FEED_CACHE_PATH)
+        self.chunk_calls = 0
+        self.fail_chunks = False
+
+    def fetch(self, last_updated="2026-11-28T17:09:28Z"):
+        manifest = {"chunks": ["jobs_chunk_0.json.gz", "jobs_chunk_1.json.gz"], "last_updated": last_updated}
+        test = self
+
+        class Session:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            def get(self, url, timeout=None):
+                return test._Response(manifest)
+
+        async def fake_chunk(session, semaphore, url):
+            test.chunk_calls += 1
+            if test.fail_chunks:
+                return None
+            job = {"url": url + "#job", "first_seen": "2026-11-28T00:00:00+00:00"}
+            return 1000, [job], [("acme|frontend engineer", url, "2026-11-01T00:00:00")], Counter(not_recent=999)
+
+        stats = {}
+        with patch.object(ff.aiohttp, "ClientSession", Session), patch.object(ff, "fetch_chunk", fake_chunk), \
+                contextlib.redirect_stdout(io.StringIO()):
+            filtered, ats_index = asyncio.run(ff.fetch_github_feed(stats))
+        return filtered, ats_index, stats["github_feed"]
+
+    def test_same_snapshot_skips_the_chunk_downloads(self):
+        first = self.fetch()
+        self.assertEqual(self.chunk_calls, 2)
+        second = self.fetch()
+        self.assertEqual(self.chunk_calls, 2)
+        self.assertEqual(second[:2], first[:2])
+        self.assertTrue(second[2]["cached"])
+        self.assertEqual(second[2]["fetched"], 2000)
+
+    def test_new_snapshot_downloads_again(self):
+        self.fetch()
+        self.fetch(last_updated="2026-11-29T17:09:28Z")
+        self.assertEqual(self.chunk_calls, 4)
+
+    def test_config_change_downloads_again(self):
+        self.fetch()
+        with patch.dict(ff._SOURCES_CFG, {"lookback_days": 99}):
+            self.fetch()
+        self.assertEqual(self.chunk_calls, 4)
+
+    def test_partial_pull_is_not_cached(self):
+        self.fail_chunks = True
+        self.fetch()
+        self.fail_chunks = False
+        self.fetch()
+        self.assertEqual(self.chunk_calls, 4)
+
+    def test_feed_without_timestamp_is_never_cached(self):
+        self.fetch(last_updated=None)
+        self.fetch(last_updated=None)
+        self.assertEqual(self.chunk_calls, 4)
 
 
 class LinkedInDetailsCacheTests(unittest.TestCase):
