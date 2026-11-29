@@ -12,9 +12,11 @@ Work through these steps in order. Ask the person whenever an answer is theirs t
 
 `git --version` and `uv --version` must both work. If uv is missing, point the person to the install steps in the [README Quickstart](README.md#quickstart). uv downloads a suitable Python itself, so don't install Python separately.
 
+The first `uv run` needs internet: it downloads Python and the dependencies into `.venv`. If it fails with a DNS or connection error, your sandbox is probably blocking the network. Ask the person to allow network access for that command, or to run `uv sync` once themselves, then carry on. After that, setup works offline.
+
 ### 2. Write `config.json` with setup
 
-Setup can run without prompts. Gather six answers first:
+Setup can run without prompts. Ask for all six answers **before** the dry run, including the optional ones the person didn't mention (pay and years especially): an omitted flag means "no limit", which they may not intend.
 
 | Flag | What to ask | If they have no answer |
 | :--- | :--- | :--- |
@@ -25,7 +27,11 @@ Setup can run without prompts. Gather six answers first:
 | `--min-salary` | Minimum annual salary in USD | Omit: no minimum |
 | `--max-years` | The most years of experience a job may ask for | Omit: no limit |
 
-You can suggest titles and skills from a resume the person gives you, but confirm them before writing. Always ask about pay and years rather than inferring them.
+You can suggest titles and skills from a resume the person gives you, but confirm them before writing. Never infer pay or years.
+
+- **Titles match as exact phrases.** "Fullstack Software Engineer" does not match "Full Stack Software Engineer" or "Full-Stack Engineer". Offer the common spellings and shorter forms of each title and include the ones the person agrees to. A longer title still matches ("Senior Fullstack Software Engineer" matches "Fullstack Software Engineer").
+- **Skills drive the score.** Three is the minimum, not a good number: suggest 6-10 specific skills as postings write them (frameworks, tools, domains), not only languages.
+- Fix obvious typos and plurals ("Typscript", "Engineers") and tell the person what you changed.
 
 Show the result first, then write it:
 
@@ -38,27 +44,27 @@ uv run python -m job_search_pipeline.setup --titles ...   # same flags without -
 
 Setup exits with `2` and a message on bad input, and `1` if a config already exists. **It never replaces an existing config, and neither should you:** if one exists, tell the person and ask whether to keep it, edit it, or move it aside themselves. Setup is for US-based searches; for other countries, see [Location rules](docs/configuration.md#location-rules).
 
-### 3. Draft `candidate_profile.md`
-
-The AI review grades every posting against this file, so it needs to be accurate rather than flattering.
-
-1. `cp candidate_profile.example.md candidate_profile.md`, then fill in the copy, never the template.
-2. Draft it from the person's resume or answers. Use only facts they gave you: no invented accomplishments, numbers or years.
-3. **"Skills / domains with NO experience"** matters most and is easiest to get wrong. A missing skill on a resume is not proof they lack it. Draft the list, then ask the person to confirm each item.
-4. Ask them to read the whole profile, especially the years per skill, the level target and the hard blockers. Editing the profile later is fine: it makes cached reviews out of date and they are redone on the next run.
-
-### 4. Optional: a fuller config from the profile
-
-`uv run python -m job_search_pipeline --init-config` (optionally with up to 3 posting URLs the person would want) has the AI reviewer's CLI draft career-specific settings into `config.draft.json`. It never touches `config.json`. Go through the draft with the person and copy over only what they agree to.
-
-### 5. Check it and run a first search
+### 3. Check it and run a first search
 
 ```bash
 uv run python -m job_search_pipeline --check
 uv run python -m job_search_pipeline --no-notion --no-llm-review --no-notify
 ```
 
-Warnings about missing optional AI features are fine for a first run. Then open `data/digest.html` (`open` on macOS, `xdg-open` on Linux, `explorer.exe "$(wslpath -w data/digest.html)"` on WSL) and go through the top matches with the person. If the matches are off, adjust the titles and skills in `config.json` ([Configuration](docs/configuration.md)) rather than the code. To trace why a posting was dropped, see [Usage](docs/usage.md).
+Do this before the profile: the first search needs no profile, no AI and no accounts, so the person sees real matches within minutes. Warnings about missing optional AI features are fine here. Then open `data/digest.html` (`open` on macOS, `xdg-open` on Linux, `explorer.exe "$(wslpath -w data/digest.html)"` on WSL) and go through the top matches with the person. If the matches are off, adjust the titles and skills in `config.json` ([Configuration](docs/configuration.md)) rather than the code. To trace why a posting was dropped, see [Usage](docs/usage.md).
+
+### 4. Draft `candidate_profile.md` (for AI review)
+
+The first search doesn't need this file; the AI review does. It grades every posting against it (and `--init-config` drafts settings from it), so it needs to be accurate rather than flattering. Offer it once the first search works.
+
+1. `cp candidate_profile.example.md candidate_profile.md`, then fill in the copy, never the template.
+2. Draft it from the person's resume or answers. Use only facts they gave you: no invented accomplishments, numbers or years.
+3. **"Skills / domains with NO experience"** matters most and is easiest to get wrong. A missing skill on a resume is not proof they lack it. Draft the list, then ask the person to confirm each item.
+4. Ask them to read the whole profile, especially the years per skill, the level target and the hard blockers. Editing the profile later is fine: it makes cached reviews out of date and they are redone on the next run.
+
+### 5. Optional: a fuller config from the profile
+
+`uv run python -m job_search_pipeline --init-config` (optionally with up to 3 posting URLs the person would want) has the AI reviewer's CLI draft career-specific settings into `config.draft.json`. It never touches `config.json`. Go through the draft with the person and copy over only what they agree to.
 
 ### 6. Before turning on AI review, Notion or alerts
 

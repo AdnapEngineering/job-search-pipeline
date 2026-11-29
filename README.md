@@ -30,7 +30,7 @@ uv run python -m job_search_pipeline.setup
 
 Setup never replaces an existing config. Your answers are stored locally; searches send your job titles and search location to job sources.
 
-**Using an AI coding agent?** Open the clone in Claude Code, Codex or another agent and ask it to set up your search. [`AGENTS.md`](AGENTS.md) walks it through the same steps: it runs setup with flags instead of prompts, drafts `candidate_profile.md` from your resume for you to check, and runs the first search.
+**Using an AI coding agent?** Open the clone in Claude Code, Codex or another agent and ask it to set up your search. [`AGENTS.md`](AGENTS.md) walks it through the same steps: it runs setup with flags instead of prompts, runs your first search, then drafts `candidate_profile.md` from your resume for you to check.
 
 3. When setup finishes, paste these commands:
 
