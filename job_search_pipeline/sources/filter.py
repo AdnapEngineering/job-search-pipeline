@@ -1,6 +1,6 @@
 """Stage 1: fetch postings from every source, apply cheap pre-filters, and merge them into filtered_jobs.json.
 
-The GitHub ATS feed (~1.4M rows) is streamed chunk by chunk, and its result is cached until the
+The GitHub ATS feed (~1.3M rows) is streamed chunk by chunk, and its result is cached until the
 feed publishes a new daily snapshot or the config changes; LinkedIn/Indeed and the
 public job boards are fetched by linkedin_indeed.py and job_boards.py. Aggregator
 reposts are re-pointed at the company's own ATS posting when the feed has it.
@@ -213,7 +213,7 @@ PREFILTER_RULES = {
 
 def filter_reason(job):
     """The PREFILTER_RULES key of the first Stage 1 filter that drops `job`, or None when it passes."""
-    # Cheapest checks first: the recency window alone drops most of the ~1.4M feed rows
+    # Cheapest checks first: the recency window alone drops most of the ~1.3M feed rows
     if not job.get('url'):
         return "no_url"
     if not is_recent(job.get('first_seen')):

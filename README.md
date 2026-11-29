@@ -3,7 +3,7 @@
 
 Finds job postings that fit you and sends the best ones to Notion, Obsidian, a text file or a web page, with an optional phone notification.
 
-Each run pulls postings from about 1.4 million company job boards (through [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator)), LinkedIn, Indeed, Glassdoor (optional), Remote OK, Jobicy, Himalayas, We Work Remotely and Hacker News's monthly "Who is hiring?" thread. It drops the ones that break your location, title, pay and experience rules, fetches the full description for the rest, scores them against your skills, and has an AI command-line tool (agy, Claude Code or Codex) grade the best of them against a profile you write.
+Each run pulls about 1.3 million postings from some 27,000 companies' job boards (through [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator)), LinkedIn, Indeed, Glassdoor (optional), Remote OK, Jobicy, Himalayas, We Work Remotely and Hacker News's monthly "Who is hiring?" thread. It drops the ones that break your location, title, pay and experience rules, fetches the full description for the rest, scores them against your skills, and has an AI command-line tool (agy, Claude Code or Codex) grade the best of them against a profile you write.
 
 > **Credit:** the ATS listings, come from Riley Dorrington's [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator) (MIT). It indexes 1M+ active postings from 20,000+ companies' Greenhouse, Lever, Ashby, Workday and other boards, refreshed daily by GitHub Actions and published to [job-board-data](https://github.com/Riley-Dorrington/job-board-data). If this pipeline helps you, give that project a star.
 
@@ -96,8 +96,12 @@ More in [`docs/`](docs):
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
 │ 1. Fetch & filter (sources/: filter.py, linkedin_indeed.py, job_boards.py) │
-│    • Streams gzipped ATS chunks (~1.4M rows), LinkedIn, Indeed, Remote OK, │
-│      Jobicy, Himalayas, We Work Remotely, and HN Who's Hiring.             │
+│    • Streams gzipped ATS chunks (~1.3M rows), LinkedIn, Indeed, Glassdoor  │
+│      (optional), Remote OK, Jobicy, Himalayas, We Work Remotely, and HN    │
+│      Who's Hiring.                                                         │
+│    • The ATS feed changes once a day, so its filtered result is cached     │
+│      (data/github_feed_cache.json) and reused until a new snapshot or a    │
+│      config change; later runs that day skip the download.                 │
 │    • Applies fast pre-filters (recency, company/recruiter exclusions,      │
 │      location/remote eligibility, title matching, salary floor).           │
 │    • Re-points aggregator reposts (LinkedIn/Indeed) to the company's own   │
@@ -115,8 +119,11 @@ More in [`docs/`](docs):
 └─────────────────────────────────────┬──────────────────────────────────────┘
                                       ▼
 ┌────────────────────────────────────────────────────────────────────────────┐
-│ 3. Keyword scoring (evaluate.py)                                           │
-│    • Screens JD body for hidden onsite/hybrid/foreign-residency rules.     │
+│ 3. Rules and keyword scoring (evaluate.py)                                 │
+│    • Runs 19 drop rules over the full description; the first that fails    │
+│      is recorded (dropped_by_rule, --explain URL).                         │
+│    • Screens JD body for hidden onsite/hybrid/foreign-residency rules,     │
+│      and remote roles limited to other states/time zones.                  │
 │    • Distinguishes hard requirements from "nice-to-have / preferred"       │
 │      sections and multi-language alternatives ("Skill A or Skill B").      │
 │    • Enforces YOE ceilings (ignoring degree-equivalency boilerplate).      │
@@ -129,8 +136,7 @@ More in [`docs/`](docs):
 │      and stops at the configured per-run / per-day caps.                   │
 │    • Optional two-pass fleet (triage_model): fast Pass-1 triage screens    │
 │      out hard blockers before Pass-2 runs deep 12-point rubric grading.    │
-│    • Drops roles already in Notion blocklists, and remote roles limited to │
-│      other states/time zones, before spending LLM quota.                   │
+│    • Drops roles already in Notion blocklists before spending LLM quota.   │
 │    • Grades each match against candidate_profile.md on a 12-point rubric:  │
 │      hard_reqs (0–4), core_work (0–3), evidence (0–3), level (0–2).        │
 │    • Verifies verbatim evidence_quote against the JD to prevent            │
