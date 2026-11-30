@@ -1036,8 +1036,9 @@ def review_matches(matches, enriched_path, min_score=55, stats=None):
     today = datetime.now().strftime("%Y-%m-%d")
     budget = Budget(*spent_on(today, load_spend()))
     tier_note = f" (Pass-1 triage: {triage_model} -> Pass-2 deep: {model})" if triage_model and triage_model != model else f" with {model}"
-    print(f"[AI review] {cache_hits} cached, {repost_hits} reposts of cached reviews, "
-          f"{len(todo)} to review{tier_note} via {PROVIDER}."
+    print(f"[AI review] {cache_hits} cached, "
+          + (f"{repost_hits} reposts of cached reviews, " if repost_hits else "")
+          + f"{len(todo)} to review{tier_note} via {PROVIDER}."
           + (f" Caps: {', '.join(f'{v:g} {k}' for k, v in budget.caps().items())}." if budget.caps() else ""))
 
     fresh, deferred = (_run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, budget,
@@ -1069,7 +1070,7 @@ def review_matches(matches, enriched_path, min_score=55, stats=None):
           + (f" ({hidden} hidden as third-party posters)" if hidden else "")
           + (f", {failed} not reviewed (held back until a review succeeds)" if failed else "")
           + (f", {len(deferred)} deferred by the {budget.stopped_by} cap" if deferred else "") + ".")
-    print(f"[AI review] {spend_line(summary)}")
+    print(f"[AI review] {spend_line(summary).removeprefix('AI review: ')}")
     return kept, skipped
 
 

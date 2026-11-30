@@ -21,8 +21,10 @@ from job_search_pipeline.core.config import (
     atomic_write_json,
     compile_alternation,
     compile_regex_list,
+    display_path,
     get_path,
     load_json,
+    short_local_time,
     term_regex,
 )
 from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
@@ -471,8 +473,8 @@ def searched_sites(searches=None):
 
 def _cooling_stats(site, until, terms):
     queries = sum(1 for s in SEARCHES if s[0] == site) * len(terms)
-    print(f"  {site}: blocked recently; skipping all {queries} queries until {until:%Y-%m-%d %H:%M} UTC "
-          f"(delete {THROTTLE_STATE_PATH} to try sooner)", file=sys.stderr)
+    print(f"  {site}: blocked recently; skipping all {queries} queries until {short_local_time(until)} "
+          f"(delete {display_path(THROTTLE_STATE_PATH)} to try sooner)", file=sys.stderr)
     return [], {"raw": 0, "kept": 0, "cooldown_until": until.isoformat(), "cooldown_queries": queries}
 
 

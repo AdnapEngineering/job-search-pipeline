@@ -15,7 +15,13 @@ from urllib.parse import parse_qs, urlparse
 import aiohttp
 from bs4 import BeautifulSoup
 
-from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.config import (
+    CFG,
+    atomic_write_json,
+    display_path,
+    get_path,
+    load_json,
+)
 
 _SKILLS_CFG = CFG["skills_and_scoring"]
 _SCRAPER_CFG = CFG["scraper"]
@@ -122,12 +128,14 @@ def detect_stack(text):
 
 
 _api_failures = {}  # host -> count of ATS API calls that failed for a reason other than "no such posting"
+_api_failure_reasons = {}  # reason ("HTTP 429", "timeout", ...) -> count, for the end-of-run summary
 
 
 def _note_api_failure(url, why):
+    """Count a failed ATS API call; the run prints one summary line instead of a line per URL."""
     host = urlparse(url).netloc
     _api_failures[host] = _api_failures.get(host, 0) + 1
-    print(f"[scrape] ATS API call failed ({why}): {url}", file=sys.stderr)
+    _api_failure_reasons[why] = _api_failure_reasons.get(why, 0) + 1
 
 
 async def _get_json(session, url, headers=None, timeout=None):
@@ -235,7 +243,10 @@ async def _fetch_workday(session, url, parsed, company):
     job_slug = parts[-1]
     for cxs_site in (site, tenant, 'careers'):
         cxs_url = f'https://{netloc}/wday/cxs/{tenant}/{cxs_site}/job/{job_slug}'
+        failures_before = _api_failures.get(netloc, 0)
         data = await _get_json(session, cxs_url, headers=JSON_HEADERS, timeout=_TIMEOUT_WORKDAY)
+        if _api_failures.get(netloc, 0) > failures_before:
+            return None  # rate-limited or down: the other site patterns would fail the same way
         desc = clean_html((data or {}).get('jobPostingInfo', {}).get('jobDescription', ''))
         if len(desc) > _MIN_API_DESC_LEN:
             return desc
@@ -384,8 +395,10 @@ async def main():
     )
     print(f"Descriptions extracted: {success_count:,}/{len(jobs_to_scrape):,}")
     if _api_failures:
+        reasons = ", ".join(f"{why} x{n}" for why, n in sorted(_api_failure_reasons.items()))
         detail = ", ".join(f"{host} x{n}" for host, n in sorted(_api_failures.items()))
-        print(f"WARNING: {sum(_api_failures.values())} ATS API call(s) failed and fell back to HTML scraping: {detail}",
+        print(f"WARNING: {sum(_api_failures.values())} ATS API call(s) failed ({reasons}) and fell back to HTML "
+              f"scraping: {detail}",
               file=sys.stderr)
 
     merged_by_url = {**existing_by_url, **{j['url']: j for j in new_enriched if j.get('url')}}
@@ -398,7 +411,7 @@ async def main():
             seen.add(url)
 
     atomic_write_json(output_file, all_enriched)
-    print(f"Saved {len(all_enriched)} total enriched jobs to {output_file}")
+    print(f"Saved {len(all_enriched):,} enriched jobs to {display_path(output_file)}")
 
 
 if __name__ == "__main__":

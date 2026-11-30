@@ -30,7 +30,9 @@
 
 The terminal shows each stage, skipped steps, source counts and warnings. Source counts are rows that passed each
 source's filters **before deduplication**, so they can add up to more than the combined total. The JobSpy total counts
-unique URLs across its configured sites; final deduplication happens when the sources are merged.
+unique URLs across its configured sites; final deduplication happens when the sources are merged. The Evaluate
+counts add up to the jobs evaluated: top matches, manual reviews, duplicate copies of a role merged into one, and
+rule drops.
 
 ## Why was a posting dropped?
 

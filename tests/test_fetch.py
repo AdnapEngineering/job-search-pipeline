@@ -15,9 +15,11 @@ import aiohttp
 import pandas as pd
 from jobspy.linkedin import LinkedIn
 
+import job_search_pipeline.evaluate as ev
 import job_search_pipeline.pipeline as run_pipeline
 import job_search_pipeline.sources.filter as ff
 import job_search_pipeline.sources.linkedin_indeed as fi
+from job_search_pipeline.core.config import ROOT_DIR, display_path
 
 
 class PipelineStepTests(unittest.TestCase):
@@ -47,7 +49,7 @@ class PipelineStepTests(unittest.TestCase):
         command = ["python", "-m", "example"]
 
         def fake_run(*args, **kwargs):
-            self.assertEqual(output.getvalue(), "\n=== Fetch & Filter ===\n  Command: python -m example\n")
+            self.assertEqual(output.getvalue(), "\n=== Fetch & Filter ===\n")  # no command line with local paths
             return SimpleNamespace(returncode=0)
 
         with contextlib.redirect_stdout(output), patch.object(run_pipeline.subprocess, "run", side_effect=fake_run), \
@@ -82,6 +84,65 @@ class PipelineStepTests(unittest.TestCase):
             jobs = fi.fetch_indeed_jobs(terms=["Engineer"])
         self.assertEqual(len(jobs), 3)
         self.assertIn("JobSpy: 3 unique postings after URL deduplication.", output.getvalue())
+
+
+class DemoOutputTests(unittest.TestCase):
+    def test_paths_in_the_repo_print_relative_and_others_unchanged(self):
+        self.assertEqual(display_path(f"{ROOT_DIR}/data/demo/digest.html"), "data/demo/digest.html")
+        self.assertEqual(display_path("/elsewhere/digest.html"), "/elsewhere/digest.html")
+
+    def test_evaluation_counts_add_up_to_the_total(self):
+        drops = {"title": {"count": 170}, "jd_logistics": {"count": 10}}
+        lines = ev.evaluation_summary(206, 22, 2, drops)
+        self.assertEqual(lines, ["Evaluated: 206 jobs",
+                                 "  Top matches: 22; manual reviews: 2; 2 duplicate copies of these merged",
+                                 ("  Dropped by deterministic rules: 180 "
+                                  "(10 for onsite, hybrid or ineligible location wording)")])
+        self.assertEqual(ev.evaluation_summary(5, 3, 0, {"title": {"count": 2}})[1:],
+                         ["  Top matches: 3; manual reviews: 0", "  Dropped by deterministic rules: 2"])
+
+    def test_match_summary_leaves_out_zero_counts(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            run_pipeline.print_match_summary({"top_matches": [{"score": 90}, {"score": 60}]}, 80)
+        self.assertEqual(output.getvalue(), "\nOpen matches: 2\n  1 at 80%+\nManual reviews needed: 0\n")
+
+    def test_board_header_names_only_the_enabled_boards(self):
+        import job_search_pipeline.sources.job_boards as jb
+        boards = [("jobicy", "Jobicy", list), ("hn", "HN Who's Hiring", list)]
+        output = io.StringIO()
+        with patch.object(jb, "enabled_boards", return_value=boards), contextlib.redirect_stdout(output):
+            ff.fetch_boards({})
+        self.assertIn("Fetching public job boards (Jobicy, HN Who's Hiring)...", output.getvalue())
+        self.assertNotIn("Remote OK", output.getvalue())
+
+    def test_empty_hn_says_why(self):
+        import job_search_pipeline.sources.job_boards as jb
+        old = (datetime.now(UTC) - timedelta(days=20)).isoformat()
+        thread = {"title": "Ask HN: Who is hiring? (November 2026)", "objectID": "9",
+                  "created_at": (datetime.now(UTC) - timedelta(days=20)).isoformat()}
+
+        def fake_get_json(url, timeout=30):
+            if url == jb.HN_SEARCH_URL:
+                return {"hits": [thread]}
+            return {"children": [{"id": 1, "created_at": old, "text": "Acme | Engineer | Remote<p>React"}]}
+
+        output = io.StringIO()
+        with patch.object(jb, "_get_json", fake_get_json), patch.object(jb, "HN_THREAD_MAX_AGE_DAYS", 40), \
+                patch.object(jb, "enabled_boards", return_value=[("hn", "HN Who's Hiring", jb.fetch_hn_whos_hiring)]), \
+                contextlib.redirect_stdout(output):
+            jb.fetch_board_jobs()
+        self.assertIn(f"HN Who's Hiring: 0 postings passed filters (no comments in this month's thread from the "
+                      f"last {jb.LOOKBACK_DAYS} days)", output.getvalue())
+
+    def test_cooldown_prints_local_time_and_a_relative_path(self):
+        until = datetime(2026, 12, 1, 6, 48, tzinfo=UTC)
+        err = io.StringIO()
+        with patch.object(fi, "THROTTLE_STATE_PATH", f"{ROOT_DIR}/data/throttle_state.json"), \
+                contextlib.redirect_stderr(err):
+            fi._cooling_stats("linkedin", until, ["Engineer"])
+        self.assertIn(f"until {until.astimezone():%b %d %H:%M} (delete data/throttle_state.json", err.getvalue())
+        self.assertNotIn("UTC", err.getvalue())
 
 
 class RemoteEvidenceTests(unittest.TestCase):

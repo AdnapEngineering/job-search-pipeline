@@ -341,14 +341,25 @@ def _hn_location(header, segments):
     return None
 
 
+_hn_last_run = {"empty_reason": ""}
+
+
+def hn_empty_reason():
+    """Why the last fetch_hn_whos_hiring call found nothing to filter, or "" when it had recent comments."""
+    return _hn_last_run["empty_reason"]
+
+
 def fetch_hn_whos_hiring():
+    _hn_last_run["empty_reason"] = ""
     hits = _get_json(HN_SEARCH_URL).get('hits', [])
     thread = next((h for h in hits if h.get('title', '').lower().startswith('ask hn: who is hiring')), None)
     if not thread or not _is_recent(_parse_date(thread.get('created_at')), HN_THREAD_MAX_AGE_DAYS):
+        _hn_last_run["empty_reason"] = f"no hiring thread from the last {HN_THREAD_MAX_AGE_DAYS} days"
         return []
 
     item = _get_json(HN_ITEM_URL.format(thread['objectID']), timeout=60)
     jobs = []
+    recent = 0
     for c in item.get('children', []):
         text = c.get('text')
         if not text:
@@ -356,6 +367,7 @@ def fetch_hn_whos_hiring():
         posted = _parse_date(c.get('created_at'))
         if not _is_recent(posted):
             continue
+        recent += 1
         body = clean_html(html.unescape(text))
         header = clean_html(html.unescape(text.split('<p>', 1)[0])).strip()
         segments = [s.strip() for s in header.split('|') if s.strip()]
@@ -387,12 +399,13 @@ def fetch_hn_whos_hiring():
         }
         if company and _passes_filters(job):
             jobs.append(job)
+    if not recent:
+        _hn_last_run["empty_reason"] = f"no comments in this month's thread from the last {LOOKBACK_DAYS} days"
     return jobs
 
 
-def fetch_board_jobs(stats=None):
-    """All board postings that pass the filters. Per-board counts (or the error) go into stats."""
-    all_jobs = []
+def enabled_boards():
+    """(stats key, display name, fetch function) for each board turned on in sources.*_enabled."""
     boards = []
     if _SOURCES_CFG["remoteok_enabled"]:
         boards.append(("remoteok", "Remote OK", fetch_remoteok))
@@ -404,11 +417,17 @@ def fetch_board_jobs(stats=None):
         boards.append(("wwr", "We Work Remotely", fetch_wwr))
     if _SOURCES_CFG["hn_enabled"]:
         boards.append(("hn", "HN Who's Hiring", fetch_hn_whos_hiring))
+    return boards
 
-    for key, name, fn in boards:
+
+def fetch_board_jobs(stats=None):
+    """All board postings that pass the filters. Per-board counts (or the error) go into stats."""
+    all_jobs = []
+    for key, name, fn in enabled_boards():
         try:
             jobs = fn()
-            print(f"  {name}: {len(jobs)} postings passed filters")
+            reason = hn_empty_reason() if key == "hn" and not jobs else ""
+            print(f"  {name}: {len(jobs)} postings passed filters" + (f" ({reason})" if reason else ""))
             all_jobs.extend(jobs)
             if stats is not None:
                 stats[key] = {"kept": len(jobs)}

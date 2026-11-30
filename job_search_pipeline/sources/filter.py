@@ -22,6 +22,7 @@ from job_search_pipeline.core.config import (
     atomic_write_json,
     compile_alternation,
     compile_regex_list,
+    display_path,
     get_path,
     load_json,
 )
@@ -411,8 +412,14 @@ def fetch_jobspy(stats):
 def fetch_boards(stats):
     """Remote OK / Jobicy / Himalayas / WWR / HN rows; fetch_board_jobs records per-board errors in stats itself."""
     try:
-        from job_search_pipeline.sources.job_boards import fetch_board_jobs
-        print("Fetching public job boards (Remote OK, Jobicy, Himalayas, We Work Remotely, HN Who's Hiring)...")
+        from job_search_pipeline.sources.job_boards import (
+            enabled_boards,
+            fetch_board_jobs,
+        )
+        names = [name for _, name, _ in enabled_boards()]
+        if not names:
+            return []
+        print(f"Fetching public job boards ({', '.join(names)})...")
         return fetch_board_jobs(stats=stats)
     except Exception as e:
         print(f"Notice: job board fetch skipped or encountered an error: {e}")
@@ -471,14 +478,15 @@ async def main():
 
     linked = link_ats_postings(filtered, ats_index)
     if linked:
-        print(f"Re-pointed {linked} LinkedIn/Indeed/board rows at the company's ATS posting.")
+        print(f"Re-pointed {linked:,} job-board rows at the employer's ATS posting.")
 
     blocked_urls = load_blocklist()
-    print(f"Loaded {len(blocked_urls)} blocked URLs (canonical).")
+    if blocked_urls:
+        print(f"Skipping {len(blocked_urls):,} URLs already synced, exported or dismissed.")
 
     merged = merge_with_existing(filtered, ats_index, blocked_urls)
     atomic_write_json(FILTERED_JOBS_PATH, merged)
-    print(f"Saved {len(merged)} jobs to {FILTERED_JOBS_PATH}")
+    print(f"Saved {len(merged):,} jobs to {display_path(FILTERED_JOBS_PATH)}")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import tempfile
+from datetime import datetime
 from typing import Any
 
 from job_search_pipeline.core.defaults import DEFAULTS
@@ -93,6 +94,21 @@ CFG = load_config()
 def get_path(key: str) -> str:
     """Absolute path for `paths.<key>`; relative paths resolve from the repository root."""
     return os.path.join(ROOT_DIR, os.path.expanduser(CFG["paths"][key] or DEFAULTS["paths"][key]))
+
+
+def display_path(path: str) -> str:
+    """`path` relative to the repository root for terminal output, or unchanged when it is outside the repo."""
+    absolute = os.path.abspath(path)
+    try:
+        relative = os.path.relpath(absolute, ROOT_DIR)
+    except ValueError:  # another drive on Windows
+        return path
+    return absolute if relative == ".." or relative.startswith(".." + os.sep) else relative
+
+
+def short_local_time(moment: datetime) -> str:
+    """'Nov 24 19:12' in local time, the one format the terminal uses for cooldowns and pauses."""
+    return moment.astimezone().strftime("%b %d %H:%M")
 
 
 def term_regex(term: str, allow_suffix: bool = False) -> re.Pattern:
