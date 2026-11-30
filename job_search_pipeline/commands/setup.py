@@ -11,6 +11,7 @@ import re
 import shutil
 import sys
 import tempfile
+import textwrap
 
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR, load_env_files
@@ -92,20 +93,46 @@ def _local_names(city, nearby):
     return [city.split(",", 1)[0].strip(), *[n for n in nearby if n.upper() not in US_STATE_CODES]]
 
 
-def _list(prompt, minimum=1):
+PROMPT = "   > "
+MAX_WIDTH = 88
+
+
+def _width():
+    return max(40, min(shutil.get_terminal_size((80, 24)).columns, MAX_WIDTH) - 1)
+
+
+def _say(text="", indent=0):
+    """Print `text` wrapped to the terminal (at most MAX_WIDTH), every line indented by `indent` spaces."""
+    if not text:
+        print()
+        return
+    pad = " " * indent
+    print(textwrap.fill(text, _width(), initial_indent=pad, subsequent_indent=pad))
+
+
+def _question(title, *notes, step=None):
+    """A question: a blank line, the numbered title, then its notes indented under it."""
+    print()
+    label = f"{step}. " if step else "   "
+    print(textwrap.fill(title, _width(), initial_indent=label, subsequent_indent="   "))
+    for note in notes:
+        _say(note, indent=3)
+
+
+def _list(minimum=1):
     while True:
-        values = _split(input(prompt))
+        values = _split(input(PROMPT))
         if len(values) >= minimum:
             return values
-        print(f"Please enter at least {minimum} item(s), separated by commas.")
+        _say(f"Please enter at least {minimum}, separated by commas.", indent=3)
 
 
-def _number(prompt, default):
+def _number(default):
     while True:
-        value = _whole_number(input(prompt), default)
+        value = _whole_number(input(PROMPT), default)
         if value is not None:
             return value
-        print("Please enter a whole number of 0 or more, or press Enter to skip.")
+        _say("Please enter a whole number of 0 or more, or press Enter to skip.", indent=3)
 
 
 def make_config(titles, skills, city, nearby, salary, years):
@@ -154,40 +181,54 @@ def summary(titles, skills, city, nearby, salary, years):
 
 
 def _ask_once():
-    titles = _list("Job titles you want (e.g. Product Manager, Project Manager): ")
-    skills = _list("Your skills (at least 3, e.g. planning, communication, budgeting): ", minimum=3)
+    _question("Job titles you want, separated by commas",
+              "Write them as postings do. A title also finds longer ones (\"Product Manager\" finds \"Senior "
+              "Product Manager\"), and \"Full Stack\", \"Front End\" and \"Back End\" match every spelling.",
+              "Example: Product Manager, Project Manager", step=1)
+    titles = _list()
+    _question("Your skills, separated by commas (at least 3)",
+              "Tools, methods and domains as postings write them. They drive the match score.",
+              "Example: planning, communication, budgeting", step=2)
+    skills = _list(minimum=3)
     if len(skills) < GOOD_SKILL_COUNT:
-        print(f"Tip: skills drive the score, and {GOOD_SKILL_COUNT}-10 specific ones (tools, methods, domains) "
-              "find far more good matches than 3.")
-        skills += [s for s in _list("More skills to add (Enter to skip): ", minimum=0)
-                   if s.casefold() not in {k.casefold() for k in skills}]
+        _question(f"Any more skills? {GOOD_SKILL_COUNT}-10 specific ones find far more good matches than 3.",
+                  "Press Enter to skip.")
+        skills += [s for s in _list(minimum=0) if s.casefold() not in {k.casefold() for k in skills}]
+    _question("US city and state for local jobs",
+              "Press Enter to search remote jobs only.", "Example: Austin, TX", step=3)
     while True:
-        city = input("US city and state for local jobs (e.g. Austin, TX), or Enter for remote only: ").strip()
+        city = input(PROMPT).strip()
         if _valid_city(city):
             break
-        print("Please start with a city name, e.g. Austin, TX.")
+        _say("Please start with a city name, e.g. Austin, TX.", indent=3)
     warning = non_us_warning(city)
     if warning:
-        print(f"Note: {warning}")
-    nearby = _list("Nearby city names without the state, separated by commas (e.g. Round Rock, Cedar Park), "
-                   "or Enter for none: ", minimum=0) if city else []
-    salary = _number("Minimum annual salary in USD (Enter for no minimum): ", 0)
-    years = _number("Maximum years of experience a job may require (Enter for no limit): ", 99)
+        _say(f"Note: {warning}", indent=3)
+    nearby = []
+    if city:
+        _question("Nearby cities that also count as local, without the state",
+                  "Press Enter for none.", "Example: Round Rock, Cedar Park")
+        nearby = _list(minimum=0)
+    _question("Minimum annual salary in USD", "Press Enter for no minimum.", step=4)
+    salary = _number(0)
+    _question("Most years of experience a job may ask for", "Press Enter for no limit.", step=5)
+    years = _number(99)
     return titles, skills, city, nearby, salary, years
 
 
 def _ask():
     """The six setup answers from interactive prompts, confirmed by the person, or None when cancelled."""
-    print("Let's set up your job search. Your answers are saved on this computer.")
-    print("When you search, your titles and search location are sent to job sources.")
-    print("This starter is for US-based searches. It searches remote jobs, with local jobs optional.")
-    print("Use job titles and skills as they appear in postings; separate each with a comma.")
-    print("A title also matches longer ones (\"Product Manager\" finds \"Senior Product Manager\"), and "
-          "\"Full Stack\", \"Front End\" and \"Back End\" match every spelling.")
+    print("Job search setup")
+    print("================")
+    _say("Your answers stay on this computer. When you search, your job titles and location are sent to the "
+         "job sites. This setup is for US-based searches: remote jobs, plus local ones if you give a city. "
+         "Press Ctrl+C to stop at any time.")
     try:
         while True:
             answers = _ask_once()
-            print("\nYour search:\n" + summary(*answers))
+            print("\nYour search")
+            print(summary(*answers))
+            print()
             if input("Save this search? [Y/n] ").strip().lower() in ("", "y", "yes"):
                 return answers
             print("\nLet's go through the questions again.")
@@ -354,14 +395,20 @@ def _extend(parser, args, path):
 
 
 def _next_steps(skills):
-    lines = ["", "Next, check the setup and run your first search (it takes several minutes):",
-             "  uv run job-search --check", f"  {FIRST_SEARCH}",
-             "Then open data/digest.html in your browser.",
-             ("The starter matches title phrases and scores on keywords, so results may need tuning: add titles "
-              "or skills later with `uv run job-search setup --add-titles ...` or `--add-skills ...`.")]
-    if len(skills) < GOOD_SKILL_COUNT:
-        lines.append(f"Tip: you gave {len(skills)} skills; {GOOD_SKILL_COUNT}-10 find far more good matches.")
-    return "\n".join(lines)
+    tip = f" You gave {len(skills)} skills; {GOOD_SKILL_COUNT}-10 work best." if len(skills) < GOOD_SKILL_COUNT else ""
+    return "\n".join([
+        "",
+        "Next steps",
+        "  1. Check the setup:",
+        "       uv run job-search --check",
+        "  2. Run your first search (it takes several minutes):",
+        f"       {FIRST_SEARCH}",
+        "  3. Open data/digest.html in your browser.",
+        "",
+        f"Few matches? Add more title spellings or skills.{tip}",
+        '  uv run job-search setup --add-titles "Title One, Title Two"',
+        '  uv run job-search setup --add-skills "Skill One, Skill Two"',
+    ])
 
 
 def main(argv=None):

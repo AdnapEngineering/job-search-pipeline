@@ -63,10 +63,11 @@ Install Git with your package manager (for example `sudo apt install git` on Deb
 ```bash
 git clone https://github.com/AdnapEngineering/job-search-pipeline.git
 cd job-search-pipeline
+uv sync
 uv run job-search setup
 ```
 
-The first `uv run` downloads Python and the dependencies into `.venv`, which needs internet and takes a minute. Setup then asks for your job titles, skills, an optional city, pay floor and years of experience, shows a summary, and saves `config.json` when you confirm. It never replaces an existing config. Your answers are stored locally; searches send your job titles and search location to job sources.
+`uv sync` downloads Python and the dependencies into `.venv`, which needs internet and takes a minute. Setup then asks for your job titles, skills, an optional city, pay floor and years of experience, shows a summary, and saves `config.json` when you confirm. It never replaces an existing config. Your answers are stored locally; searches send your job titles and search location to job sources.
 
 ### 3. Check it and run your first search
 
@@ -132,7 +133,7 @@ Your settings live in `config.json` and your background in `candidate_profile.md
 
 ### Install options
 
-The Quickstart's first `uv run` is all a run needs ([install uv](https://docs.astral.sh/uv/getting-started/installation/) first); `uv sync` does the same without running anything. It installs the exact versions pinned in `uv.lock` into `.venv`, the same ones CI tests, plus ruff for development (`uv sync --no-dev` leaves it out) and the `job-search` command (`uv run job-search`, or plain `job-search` with `.venv` activated), same as `python3 -m job_search_pipeline`. `run_job_search.sh` uses `.venv`'s Python automatically when it exists, even from cron, and runs `uv sync --locked` first when uv is installed, so a pull that changes `uv.lock` reaches cron on its next run.
+The Quickstart's `uv sync` is all a run needs ([install uv](https://docs.astral.sh/uv/getting-started/installation/) first); a first `uv run` would do the same. It installs the exact versions pinned in `uv.lock` into `.venv`, the same ones CI tests, plus ruff for development (`uv sync --no-dev` leaves it out) and the `job-search` command (`uv run job-search`, or plain `job-search` with `.venv` activated), same as `python3 -m job_search_pipeline`. `run_job_search.sh` uses `.venv`'s Python automatically when it exists, even from cron, and runs `uv sync --locked` first when uv is installed, so a pull that changes `uv.lock` reaches cron on its next run.
 
 Without uv, install into a virtualenv with pip. This resolves the version ranges in `pyproject.toml` instead of the lockfile, so it can pick newer releases than CI has tested:
 
