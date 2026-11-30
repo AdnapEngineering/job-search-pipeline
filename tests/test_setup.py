@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import _fixture_config  # noqa: F401
 
-from job_search_pipeline import setup
+from job_search_pipeline.commands import setup
 
 
 class GuidedSetupTest(unittest.TestCase):

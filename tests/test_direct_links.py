@@ -6,8 +6,8 @@ import unittest
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.outputs.notion as sync
-from job_search_pipeline import blocklist
-from job_search_pipeline.config import atomic_write_json, load_json
+from job_search_pipeline.core import blocklist
+from job_search_pipeline.core.config import atomic_write_json, load_json
 from job_search_pipeline.direct_links import (
     Resolver,
     board_from_url,

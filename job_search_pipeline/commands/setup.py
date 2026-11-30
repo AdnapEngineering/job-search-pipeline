@@ -5,9 +5,9 @@ import os
 import re
 import sys
 
-from job_search_pipeline.env import load_env_files
+from job_search_pipeline.core.env import load_env_files
 
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # Postal codes, so "Round Rock, TX" typed into the comma-separated nearby list does not add "TX" as a local city
 US_STATE_CODES = {"AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "PR"}
@@ -125,7 +125,7 @@ def _ask():
 
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
-        prog="python -m job_search_pipeline.setup",
+        prog="python -m job_search_pipeline.commands.setup",
         description="Create a starter config.json. With no flags it asks questions; with --titles and --skills it "
                     "runs without prompts (for scripts and AI agents). It never replaces an existing config.",
     )

@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 import pandas as pd
 from jobspy import scrape_jobs
 
-from job_search_pipeline.config import (
+from job_search_pipeline.core.config import (
     CFG,
     atomic_write_json,
     compile_alternation,
@@ -25,6 +25,7 @@ from job_search_pipeline.config import (
     load_json,
     term_regex,
 )
+from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
 from job_search_pipeline.evaluate import (
     JD_HYBRID_ONSITE_RE,
     JD_US_REMOTE_RE,
@@ -40,7 +41,6 @@ from job_search_pipeline.sources.filter import (
     is_valid_company,
     names_foreign_place,
 )
-from job_search_pipeline.urls import is_aggregator_url, normalize_url
 
 _TITLES_CFG = CFG["titles"]
 _SKILLS_CFG = CFG["skills_and_scoring"]

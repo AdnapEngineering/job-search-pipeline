@@ -9,12 +9,18 @@ from datetime import UTC, datetime
 
 import requests
 
-from job_search_pipeline.blocklist import (
+from job_search_pipeline.core.blocklist import (
     is_blocked,
     load_blocklist,
     load_role_blocklist,
 )
-from job_search_pipeline.config import CFG, CONFIG_PATH, ROOT_DIR, get_path, load_json
+from job_search_pipeline.core.config import (
+    CFG,
+    CONFIG_PATH,
+    ROOT_DIR,
+    get_path,
+    load_json,
+)
 from job_search_pipeline.direct_links import resolve_direct_links
 from job_search_pipeline.evaluate import evaluate_jobs, generate_markdown
 from job_search_pipeline.outputs.html_digest import (
@@ -506,24 +512,24 @@ def run(args):
 def main():
     args = parse_args()
     if args.check:
-        from job_search_pipeline.check import run_checks
+        from job_search_pipeline.commands.check import run_checks
         sys.exit(run_checks())
     if args.explain:
-        from job_search_pipeline.explain import explain
+        from job_search_pipeline.commands.explain import explain
         sys.exit(explain(args.explain, title=args.title, company=args.company, location=args.location,
                          rescrape=args.rescrape))
     if args.calibrate:
-        from job_search_pipeline.calibrate import calibrate
+        from job_search_pipeline.commands.calibrate import calibrate
         sys.exit(calibrate())
     if args.auto_calibrate:
-        from job_search_pipeline.calibrate import auto_calibrate
+        from job_search_pipeline.commands.calibrate import auto_calibrate
         sys.exit(auto_calibrate(output=args.calibrate_output, apply_in_place=args.apply,
                                  **({} if args.holdout is None else {"holdout": args.holdout})))
     if args.init_config is not None:
-        from job_search_pipeline.init_config import init_config
+        from job_search_pipeline.commands.init_config import init_config
         sys.exit(init_config(args.init_config, output=args.init_output, force=args.force))
     if not os.path.exists(CONFIG_PATH):
-        sys.exit(f"No config found at {CONFIG_PATH}. Run `uv run python -m job_search_pipeline.setup` to create one, "
+        sys.exit(f"No config found at {CONFIG_PATH}. Run `uv run python -m job_search_pipeline.commands.setup` to create one, "
                  "then run `uv run python -m job_search_pipeline --check`.")
     try:
         run(args)

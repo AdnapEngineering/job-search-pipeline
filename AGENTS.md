@@ -36,10 +36,10 @@ You can suggest titles and skills from a resume the person gives you, but confir
 Show the result first, then write it:
 
 ```bash
-uv run python -m job_search_pipeline.setup --titles "Product Manager, Project Manager" \
+uv run python -m job_search_pipeline.commands.setup --titles "Product Manager, Project Manager" \
   --skills "planning, SQL, budgeting" --city "Austin, TX" --nearby "Round Rock, Cedar Park" \
   --min-salary 90000 --max-years 8 --dry-run      # prints the config, writes nothing
-uv run python -m job_search_pipeline.setup --titles ...   # same flags without --dry-run
+uv run python -m job_search_pipeline.commands.setup --titles ...   # same flags without --dry-run
 ```
 
 Setup exits with `2` and a message on bad input, and `1` if a config already exists. **It never replaces an existing config, and neither should you:** if one exists, tell the person and ask whether to keep it, edit it, or move it aside themselves. Setup is for US-based searches; for other countries, see [Location rules](docs/configuration.md#location-rules).

@@ -7,8 +7,8 @@ import unittest
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
-from job_search_pipeline import blocklist
-from job_search_pipeline.config import atomic_write_json
+from job_search_pipeline.core import blocklist
+from job_search_pipeline.core.config import atomic_write_json
 from job_search_pipeline.outputs import text_export
 
 

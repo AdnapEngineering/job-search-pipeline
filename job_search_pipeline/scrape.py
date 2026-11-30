@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 import aiohttp
 from bs4 import BeautifulSoup
 
-from job_search_pipeline.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
 
 _SKILLS_CFG = CFG["skills_and_scoring"]
 _SCRAPER_CFG = CFG["scraper"]

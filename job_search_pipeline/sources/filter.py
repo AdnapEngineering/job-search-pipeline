@@ -16,8 +16,8 @@ from datetime import UTC, datetime, timedelta
 
 import aiohttp
 
-from job_search_pipeline.blocklist import load_blocklist, role_key
-from job_search_pipeline.config import (
+from job_search_pipeline.core.blocklist import load_blocklist, role_key
+from job_search_pipeline.core.config import (
     CFG,
     atomic_write_json,
     compile_alternation,
@@ -25,7 +25,7 @@ from job_search_pipeline.config import (
     get_path,
     load_json,
 )
-from job_search_pipeline.urls import is_aggregator_url, normalize_url
+from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
 
 _SOURCES_CFG = CFG["sources"]
 _LOC_CFG = CFG["location"]

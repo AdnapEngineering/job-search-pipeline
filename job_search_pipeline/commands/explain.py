@@ -10,12 +10,13 @@ from urllib.parse import urlparse
 
 import aiohttp
 
-from job_search_pipeline.blocklist import (
+from job_search_pipeline.core.blocklist import (
     is_blocked,
     load_blocklist,
     load_role_blocklist,
 )
-from job_search_pipeline.config import CFG, get_path, load_json
+from job_search_pipeline.core.config import CFG, get_path, load_json
+from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.evaluate import (
     DROP_RULES,
     SECONDARY_FLOOR,
@@ -30,7 +31,6 @@ from job_search_pipeline.sources.filter import (
     is_valid_salary,
     title_reject_reason,
 )
-from job_search_pipeline.urls import normalize_url
 
 ENRICHED_JOBS = get_path("enriched_jobs")
 FILTERED_JOBS = get_path("filtered_jobs")

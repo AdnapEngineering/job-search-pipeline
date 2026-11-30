@@ -8,8 +8,9 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.outputs.notion as sync
 import job_search_pipeline.pipeline as run_pipeline
-from job_search_pipeline import blocklist, review
-from job_search_pipeline.config import atomic_write_json, load_json
+from job_search_pipeline import review
+from job_search_pipeline.core import blocklist
+from job_search_pipeline.core.config import atomic_write_json, load_json
 
 
 class _Res:

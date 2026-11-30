@@ -25,7 +25,7 @@ Get a first list in your browser without Notion, an AI account, or notifications
 ```bash
 git clone https://github.com/AdnapEngineering/job-search-pipeline.git
 cd job-search-pipeline
-uv run python -m job_search_pipeline.setup
+uv run python -m job_search_pipeline.commands.setup
 ```
 
 Setup never replaces an existing config. Your answers are stored locally; searches send your job titles and search location to job sources.
@@ -202,7 +202,7 @@ pip install ruff==0.17.6      # for development (see Tests)
 
 ### Your config and profile
 
-For a guided first config, run `uv run python -m job_search_pipeline.setup` (or `python3 -m job_search_pipeline.setup` inside an activated `.venv`). It creates a small `config.json` without requiring AI or editing JSON. It does not replace an existing config. To skip the questions (in a script, or for an AI agent), pass the answers as flags: `--titles`, `--skills` (at least 3), and optionally `--city`, `--nearby`, `--min-salary` and `--max-years`; add `--dry-run` to print the config without writing it. `--help` lists them. To change it later, edit it as described in [Configuration](docs/configuration.md); to start over, first move or rename your existing config.
+For a guided first config, run `uv run python -m job_search_pipeline.commands.setup` (or `python3 -m job_search_pipeline.commands.setup` inside an activated `.venv`). It creates a small `config.json` without requiring AI or editing JSON. It does not replace an existing config. To skip the questions (in a script, or for an AI agent), pass the answers as flags: `--titles`, `--skills` (at least 3), and optionally `--city`, `--nearby`, `--min-salary` and `--max-years`; add `--dry-run` to print the config without writing it. `--help` lists them. To change it later, edit it as described in [Configuration](docs/configuration.md); to start over, first move or rename your existing config.
 
 Alternatively, create the full template and optional profile manually:
 

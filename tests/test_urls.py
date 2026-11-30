@@ -3,7 +3,7 @@ import unittest
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
-from job_search_pipeline.urls import (
+from job_search_pipeline.core.urls import (
     is_aggregator_url,
     normalize_url,
     normalize_url_list,

@@ -5,7 +5,7 @@
 
 | Flag | Description |
 | :--- | :--- |
-| `--check` | Check the setup and exit without running (same as `uv run python -m job_search_pipeline.check`); see [Checking the setup](../README.md#checking-the-setup). |
+| `--check` | Check the setup and exit without running (same as `uv run python -m job_search_pipeline.commands.check`); see [Checking the setup](../README.md#checking-the-setup). |
 | `--explain URL` | Trace one posting through the Stage 1 filters, every Stage 3 rule and the score breakdown, then exit; see [Why was a posting dropped?](#why-was-a-posting-dropped). `--title`, `--company` and `--location` fill in a posting the pipeline has not seen; `--rescrape` fetches its description again. |
 | `--calibrate` | Replay the current Stage 3 rules and keyword score over the postings the AI reviewer has already graded, with no LLM calls, then exit; see [Tuning the rules against past reviews](#tuning-the-rules-against-past-reviews). |
 | `--auto-calibrate` | Run the 3-stage calibration agent workflow (**Mine → Propose → Replay & Verify**) against cached AI reviews, write `config.calibrated.json`, then exit; `--calibrate-output PATH` writes elsewhere, `--holdout FRACTION` sets the share of reviews kept from the agent for verification (default 0.3), and `--apply` updates `config.json` in place once verified. |

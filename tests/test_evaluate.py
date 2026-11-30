@@ -5,7 +5,7 @@ import unittest.mock
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.evaluate as ev
-from job_search_pipeline.blocklist import (
+from job_search_pipeline.core.blocklist import (
     is_blocked,
     job_keys,
     load_role_blocklist,

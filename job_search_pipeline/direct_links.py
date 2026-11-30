@@ -16,10 +16,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from job_search_pipeline.blocklist import canon_company, load_blocklist
-from job_search_pipeline.config import CFG, get_path, load_json
+from job_search_pipeline.core.blocklist import canon_company, load_blocklist
+from job_search_pipeline.core.config import CFG, get_path, load_json
+from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.scrape import HEADERS
-from job_search_pipeline.urls import normalize_url
 
 RESOLVE_HOSTS = tuple(h.lower() for h in CFG["url_normalization"]["resolve_direct_hosts"])
 ATS_NAMES = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby"}

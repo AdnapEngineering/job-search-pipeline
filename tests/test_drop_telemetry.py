@@ -11,9 +11,9 @@ from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
+import job_search_pipeline.commands.explain as ex
+import job_search_pipeline.commands.init_config as ic
 import job_search_pipeline.evaluate as ev
-import job_search_pipeline.explain as ex
-import job_search_pipeline.init_config as ic
 import job_search_pipeline.outputs.html_digest as digest
 import job_search_pipeline.pipeline as pl
 import job_search_pipeline.sources.filter as ff

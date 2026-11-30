@@ -5,8 +5,14 @@
 ```
 job-search-pipeline/
 ├── job_search_pipeline/      the code (run with `uv run python -m job_search_pipeline`)
-│   ├── sources/              Stage 1: where postings come from              │
-│   └── outputs/              Stage 5: where matches go                      │
+│   ├── pipeline.py           run(): the five stages in order, and the CLI flags
+│   ├── sources/              Stage 1: where postings come from
+│   ├── scrape.py             Stage 2: full job descriptions
+│   ├── evaluate.py           Stage 3: rules and keyword score
+│   ├── review.py             Stage 4: AI review
+│   ├── outputs/              Stage 5: where matches go
+│   ├── core/                 shared by every stage: config, defaults, .env, URLs, blocklist
+│   └── commands/             setup, --check, --explain, --calibrate, --init-config
 ├── workflows/                Antigravity multi-agent workflow scripts
 ├── tests/
 ├── docs/                     the rest of the documentation, and README images
@@ -41,22 +47,12 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`tests/`](../tests) | Unit and regression tests, run against the generic `tests/fixtures/search_config.json`. |
 | [`docs/`](../docs) | These pages, and the README's image (`digest.png` is rendered from made-up data). |
 
-**In [`job_search_pipeline/`](../job_search_pipeline)**
+**In [`job_search_pipeline/`](../job_search_pipeline)**, in run order, then the shared helpers and the other commands
 
 | File | Purpose |
 | :--- | :--- |
 | [`__main__.py`](../job_search_pipeline/__main__.py) | Entry point for `python3 -m job_search_pipeline` and `job-search`: loads the env files, then runs `pipeline.py`. |
-| [`env.py`](../job_search_pipeline/env.py) | Reads `$JOB_SEARCH_ENV_FILE` and `.env` into the environment. |
 | [`pipeline.py`](../job_search_pipeline/pipeline.py) | End-to-end orchestrator and CLI flags, source-health monitor, pre-LLM blocklist filter, and notifier. |
-| [`calibrate.py`](../job_search_pipeline/calibrate.py) | `--calibrate` and `--auto-calibrate`: replays the Stage 3 rules and keyword score over cached AI reviews, reports discrepancies, and optionally runs a 3-stage agent workflow (Mine → Propose → Replay & Verify) to tune `config.json`. |
-| [`explain.py`](../job_search_pipeline/explain.py) | `--explain URL`: traces one posting through the Stage 1 filters, the Stage 3 rules and the score breakdown. |
-| [`init_config.py`](../job_search_pipeline/init_config.py) | `--init-config`: drafts the career-specific settings from `candidate_profile.md` with the AI reviewer's CLI and validates them into `config.draft.json`. |
-| [`setup.py`](../job_search_pipeline/setup.py) | Dependency-free first-run setup (`uv run python -m job_search_pipeline.setup`): asks a few questions, or takes the answers as flags (`--titles`, `--skills`, ..., `--dry-run`), and writes a starter `config.json`. |
-| [`check.py`](../job_search_pipeline/check.py) | Setup check (`--check`): dependencies, config typos and placeholders, profile, AI reviewer CLI, Notion database properties, Obsidian vault, outputs. |
-| [`defaults.py`](../job_search_pipeline/defaults.py) | The built-in default of every setting, which `config.json` is laid over, and `PERSONAL_KEYS`, the career-specific settings whose template value is a placeholder. |
-| [`config.py`](../job_search_pipeline/config.py) | Central loader for `config.json` (laid over `defaults.py`), path resolution (relative `paths` entries resolve from the repository root), shared JSON read/atomic-write helpers, and regex compilation helpers. |
-| [`blocklist.py`](../job_search_pipeline/blocklist.py) | Shared dedup state: `company\|title` role keys plus the URL and role blocklists used by every stage. |
-| [`urls.py`](../job_search_pipeline/urls.py) | Canonical URL normalizer (strips tracking parameters, redundant `gh_jid`, and fragments). |
 | [`sources/filter.py`](../job_search_pipeline/sources/filter.py) | Stage 1 async downloader for the GitHub ATS chunk feed, the location/title/salary filters, and orchestrator for the other sources. |
 | [`sources/linkedin_indeed.py`](../job_search_pipeline/sources/linkedin_indeed.py) | Stage 1 LinkedIn, Indeed & Glassdoor scraper (`python-jobspy`): LinkedIn job-page cache and per-run page cap, 429 detection, cooldowns after a block, optional proxy, and remote evidence checks. |
 | [`sources/job_boards.py`](../job_search_pipeline/sources/job_boards.py) | Stage 1 connector for Remote OK, Jobicy, Himalayas, We Work Remotely, and Hacker News "Who is hiring?". |
@@ -68,5 +64,15 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`outputs/obsidian.py`](../job_search_pipeline/outputs/obsidian.py) | Stage 5 Obsidian alternative to Notion: one note per new match with Notion-like Properties, plus a run-summary note; records written roles in the blocklists. |
 | [`outputs/html_digest.py`](../job_search_pipeline/outputs/html_digest.py) | Stage 5 self-contained HTML page of matches (`data/digest.html`), with a store that keeps earlier runs' matches for `keep_days`. |
 | [`outputs/text_export.py`](../job_search_pipeline/outputs/text_export.py) | Stage 5 plain-text alternative to Notion: appends new qualified matches to a `.txt` log and records them in the blocklists. |
+| [`core/config.py`](../job_search_pipeline/core/config.py) | Central loader for `config.json` (laid over `defaults.py`), path resolution (relative `paths` entries resolve from the repository root), shared JSON read/atomic-write helpers, and regex compilation helpers. |
+| [`core/defaults.py`](../job_search_pipeline/core/defaults.py) | The built-in default of every setting, which `config.json` is laid over, and `PERSONAL_KEYS`, the career-specific settings whose template value is a placeholder. |
+| [`core/env.py`](../job_search_pipeline/core/env.py) | Reads `$JOB_SEARCH_ENV_FILE` and `.env` into the environment. |
+| [`core/urls.py`](../job_search_pipeline/core/urls.py) | Canonical URL normalizer (strips tracking parameters, redundant `gh_jid`, and fragments). |
+| [`core/blocklist.py`](../job_search_pipeline/core/blocklist.py) | Shared dedup state: `company\|title` role keys plus the URL and role blocklists used by every stage. |
+| [`commands/setup.py`](../job_search_pipeline/commands/setup.py) | Dependency-free first-run setup (`uv run python -m job_search_pipeline.commands.setup`): asks a few questions, or takes the answers as flags (`--titles`, `--skills`, ..., `--dry-run`), and writes a starter `config.json`. |
+| [`commands/check.py`](../job_search_pipeline/commands/check.py) | Setup check (`--check`): dependencies, config typos and placeholders, profile, AI reviewer CLI, Notion database properties, Obsidian vault, outputs. |
+| [`commands/explain.py`](../job_search_pipeline/commands/explain.py) | `--explain URL`: traces one posting through the Stage 1 filters, the Stage 3 rules and the score breakdown. |
+| [`commands/calibrate.py`](../job_search_pipeline/commands/calibrate.py) | `--calibrate` and `--auto-calibrate`: replays the Stage 3 rules and keyword score over cached AI reviews, reports discrepancies, and optionally runs a 3-stage agent workflow (Mine → Propose → Replay & Verify) to tune `config.json`. |
+| [`commands/init_config.py`](../job_search_pipeline/commands/init_config.py) | `--init-config`: drafts the career-specific settings from `candidate_profile.md` with the AI reviewer's CLI and validates them into `config.draft.json`. |
 
 ---

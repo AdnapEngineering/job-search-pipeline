@@ -11,8 +11,8 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.evaluate as ev
 import job_search_pipeline.sources.filter as ff
-from job_search_pipeline.blocklist import canon_company, role_key
-from job_search_pipeline.defaults import DEFAULTS
+from job_search_pipeline.core.blocklist import canon_company, role_key
+from job_search_pipeline.core.defaults import DEFAULTS
 
 
 def logistics(desc, loc="Remote? (unverified)", ats="Linkedin", remote=False, title="Software Engineer"):

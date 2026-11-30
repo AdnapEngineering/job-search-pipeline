@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
-import job_search_pipeline.config as pipeline_config
+import job_search_pipeline.core.config as pipeline_config
 import job_search_pipeline.outputs.notion as sync
-from job_search_pipeline.defaults import DEFAULTS
-from job_search_pipeline.init_config import STARTER_KEYS, starter_config
+from job_search_pipeline.commands.init_config import STARTER_KEYS, starter_config
+from job_search_pipeline.core.defaults import DEFAULTS
 
 
 class ConfigLoadTest(unittest.TestCase):

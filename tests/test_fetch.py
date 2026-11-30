@@ -333,7 +333,7 @@ class JobspySiteTests(unittest.TestCase):
         self.assertIn("zip_recruiter", err.getvalue())
 
     def test_glassdoor_rows_are_aggregator_links_and_keep_their_site(self):
-        from job_search_pipeline.urls import is_aggregator_url
+        from job_search_pipeline.core.urls import is_aggregator_url
         self.assertTrue(is_aggregator_url("https://www.glassdoor.com/job-listing/j?jl=1010329103280"))
         row = {"site": "glassdoor", "job_url": "https://www.glassdoor.com/job-listing/j?jl=1", "title": "Frontend Engineer",
                "company": "Acme", "location": "Remote", "is_remote": True,
