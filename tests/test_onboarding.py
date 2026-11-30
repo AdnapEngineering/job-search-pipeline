@@ -115,6 +115,27 @@ class SetupSpellingTest(unittest.TestCase):
         self.assertFalse(pattern.search("full stack engineering manager"))
         self.assertEqual(setup._phrase("Fullstack Engineer"), setup._phrase("Full-Stack Engineer"))
 
+    def test_punctuation_between_title_words_is_ignored(self):
+        import re
+        pattern = re.compile(setup._phrase("Software Engineer Full Stack"))
+        for title in ("software engineer, full stack", "software engineer - fullstack", "software engineer (full-stack)",
+                      "senior software engineer \u2013 full stack"):
+            self.assertTrue(pattern.search(title), title)
+        self.assertFalse(pattern.search("full stack software engineer"))
+
+    def test_local_names_skip_namesakes_in_other_states(self):
+        from job_search_pipeline.core.config import compile_alternation
+        places = setup.local_places("Dundee, OR", ["Portland", "Vancouver", "WA"])
+        self.assertEqual(places, [("Dundee", "OR"), ("Portland", "OR"), ("Vancouver", "WA")])
+        exclude = compile_alternation(setup.other_state_patterns(places), word_bounded=True)
+        for loc in ("portland, me", "portland, maine", "vancouver, or", "dundee, il"):
+            self.assertTrue(exclude.search(loc), loc)
+        for loc in ("portland, or", "portland, oregon", "vancouver, wa", "portland", "portland or 97201"):
+            self.assertFalse(exclude.search(loc), loc)
+
+    def test_city_without_a_state_gets_no_exclusions(self):
+        self.assertEqual(setup.other_state_patterns(setup.local_places("Austin", ["Round Rock"])), [])
+
     def test_non_us_city_is_warned_about(self):
         self.assertIsNone(setup.non_us_warning("Austin, TX"))
         self.assertIsNone(setup.non_us_warning("Austin, Texas"))
@@ -147,6 +168,13 @@ class SetupExtendTest(unittest.TestCase):
         self.assertEqual(updated["skills_and_scoring"]["core_strengths"], ["planning", "sql", "budgeting", "jira"])
         self.assertEqual(updated["location"]["local_metro_patterns"], ["austin", r"round\ rock", r"cedar\ park"])
         self.assertIn(r"cedar\ park", updated["location"]["jd_local_metro_pattern"])
+
+    def test_added_nearby_city_in_another_state_keeps_its_state(self):
+        updated, _ = setup.extend_config(self.base, nearby=["Georgetown", "Texarkana", "AR"])
+        excludes = updated["location"]["local_metro_exclude_patterns"]
+        self.assertEqual(len(excludes), 3)  # Austin + Round Rock (TX), Georgetown (TX), Texarkana (AR)
+        self.assertTrue(excludes[2].startswith("(?:texarkana),"))
+        self.assertNotIn("|ar|", excludes[2])
 
     def test_nearby_needs_a_local_city(self):
         remote = setup.make_config(["Product Manager"], ["a", "b", "c"], "", [], 0, 99)
