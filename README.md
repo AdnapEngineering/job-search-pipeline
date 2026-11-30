@@ -85,10 +85,12 @@ The starter matches the title phrases you entered (a longer title still matches:
 Few or no matches on a first run is common. The run prints the rules that dropped the most postings, and `uv run job-search --explain 'URL'` traces any posting through every rule. The usual fixes are more title spellings and more skills (6-10 specific ones find far more than 3), which setup adds to your existing config without hand-editing:
 
 ```bash
-uv run job-search setup --add-titles "Software Engineer, Fullstack, Product Engineer"
+uv run job-search setup --add-titles "Software Engineer Full Stack, Product Engineer"
 uv run job-search setup --add-skills "PostgreSQL, GraphQL, AWS"
 uv run job-search setup --add-nearby "Round Rock, Cedar Park"   # more cities that count as local
 ```
+
+Titles are separated by commas, so leave commas out of a title: spaces and punctuation between words are interchangeable, and "Software Engineer Full Stack" also finds "Software Engineer, Full Stack" and "Software Engineer - Full Stack". Local city names skip same-named cities in other states ("Portland" for Portland, OR skips "Portland, ME"); for a nearby city in another state, put its state after it ("Vancouver, WA").
 
 Each keeps a copy of the previous config in `config.json.bak`. New skills can be re-scored in seconds against the postings already fetched (`uv run job-search --skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`); new titles or cities need a full search. See [Configuration](docs/configuration.md) for every other rule, or to search outside the US.
 

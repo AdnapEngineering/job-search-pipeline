@@ -23,13 +23,13 @@ Setup can run without prompts. Ask for all six answers **before** the dry run, i
 | `--titles` | Job titles they want, as postings write them (comma-separated) | Required |
 | `--skills` | At least 3 skills, as postings write them | Required |
 | `--city` | A US city and state for local jobs, e.g. `"Austin, TX"` | Omit: remote only |
-| `--nearby` | Nearby city names without the state | Omit |
+| `--nearby` | Nearby cities; no state for ones in the same state, the state after any in another (`"Beaverton, Vancouver, WA"`) | Omit |
 | `--min-salary` | Minimum annual salary in USD | Omit: no minimum |
 | `--max-years` | The most years of experience a job may ask for | Omit: no limit |
 
 You can suggest titles and skills from a resume the person gives you, but confirm them before writing. Never infer pay or years.
 
-- **Titles match as phrases.** Setup already matches every spelling of "Full Stack", "Front End" and "Back End" ("Fullstack" = "Full-Stack" = "Full Stack"), and a longer title still matches ("Senior Product Manager" matches "Product Manager"). Other variants are not matched: word order ("Software Engineer, Fullstack"), abbreviations ("Sr.", "SWE") and shorter forms ("Full Stack Engineer" for "Full Stack Software Engineer"). Offer those and include the ones the person agrees to.
+- **Titles match as phrases.** Setup already matches every spelling of "Full Stack", "Front End" and "Back End" ("Fullstack" = "Full-Stack" = "Full Stack"), and a longer title still matches ("Senior Product Manager" matches "Product Manager"). Spaces and punctuation between words are interchangeable, so "Software Engineer Full Stack" also matches "Software Engineer, Full Stack", "Software Engineer - Full Stack" and "Software Engineer (Full Stack)". **Titles are comma-separated, so never put a comma inside one:** write reversed titles without it. Other variants are not matched: word order ("Software Engineer Full Stack" is a separate title from "Full Stack Software Engineer"), abbreviations ("Sr.", "SWE") and shorter forms ("Full Stack Engineer" for "Full Stack Software Engineer"). Offer those and include the ones the person agrees to.
 - **Skills drive the score.** Three is the minimum, not a good number: suggest 6-10 specific skills as postings write them (frameworks, tools, domains), not only languages.
 - Fix obvious typos and plurals ("Typscript", "Engineers") and tell the person what you changed.
 
@@ -62,13 +62,13 @@ The search streams over a million job-board rows and takes several minutes. Run 
 Each title lives in four fields that must stay in step (`sources.search_terms`, `titles.target_patterns`, `titles.strong_target_patterns` and `titles.hn_role_pattern`), as escaped regexes; a city lives in `location.local_metro_patterns`, `location.jd_local_metro_pattern` and `sources.searches`. Don't edit those by hand. Let setup do it, showing the change first:
 
 ```bash
-uv run job-search setup --add-titles "Software Engineer, Fullstack" --dry-run   # prints the updated config
-uv run job-search setup --add-titles "Software Engineer, Fullstack"             # writes it, keeps config.json.bak
+uv run job-search setup --add-titles "Software Engineer Full Stack" --dry-run   # prints the updated config
+uv run job-search setup --add-titles "Software Engineer Full Stack"             # writes it, keeps config.json.bak
 uv run job-search setup --add-skills "PostgreSQL, GraphQL"                      # core_strengths + detect_stack_keywords
 uv run job-search setup --add-nearby "Round Rock"                               # needs a local city already set
 ```
 
-A hand-written `hn_role_pattern` or `jd_local_metro_pattern` is left alone, with a note to update it yourself. Removing a title or skill still means editing `config.json`: remove it from every field above.
+A hand-written `hn_role_pattern` or `jd_local_metro_pattern` is left alone, with a note to update it yourself. Local city names get `location.local_metro_exclude_patterns` entries so they don't match a same-named city in another state ("Portland" for Portland, OR skips "Portland, ME"); a nearby city in another state needs its state after it (`--add-nearby "Vancouver, WA"`), or it is treated as being in the home state. Removing a title or skill still means editing `config.json`: remove it from every field above.
 
 **Which changes need a new fetch.** Titles, location and the pay floor are applied in Stage 1, during the fetch, so they need a full run (several minutes; any config change also makes the next full run re-download the ATS feed instead of using its cache). Skills, scoring weights and the Stage 3 drop rules only need a re-score of the postings already fetched, which takes seconds:
 

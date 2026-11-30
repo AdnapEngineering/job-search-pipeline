@@ -16,9 +16,25 @@ import textwrap
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR, load_env_files
 
+US_STATES = {
+    "AL": "alabama", "AK": "alaska", "AZ": "arizona", "AR": "arkansas", "CA": "california", "CO": "colorado",
+    "CT": "connecticut", "DE": "delaware", "DC": "district of columbia", "FL": "florida", "GA": "georgia",
+    "HI": "hawaii", "ID": "idaho", "IL": "illinois", "IN": "indiana", "IA": "iowa", "KS": "kansas",
+    "KY": "kentucky", "LA": "louisiana", "ME": "maine", "MD": "maryland", "MA": "massachusetts", "MI": "michigan",
+    "MN": "minnesota", "MS": "mississippi", "MO": "missouri", "MT": "montana", "NE": "nebraska", "NV": "nevada",
+    "NH": "new hampshire", "NJ": "new jersey", "NM": "new mexico", "NY": "new york", "NC": "north carolina",
+    "ND": "north dakota", "OH": "ohio", "OK": "oklahoma", "OR": "oregon", "PA": "pennsylvania",
+    "RI": "rhode island", "SC": "south carolina", "SD": "south dakota", "TN": "tennessee", "TX": "texas",
+    "UT": "utah", "VT": "vermont", "VA": "virginia", "WA": "washington", "WV": "west virginia",
+    "WI": "wisconsin", "WY": "wyoming", "PR": "puerto rico",
+}
 # Postal codes, so "Round Rock, TX" typed into the comma-separated nearby list does not add "TX" as a local city
-US_STATE_CODES = {"AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "PR"}
-US_STATE_NAMES = {"alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia", "washington", "west virginia", "wisconsin", "wyoming", "district of columbia", "puerto rico", "usa", "us", "united states"}
+US_STATE_CODES = set(US_STATES)
+US_STATE_NAMES = {*US_STATES.values(), "usa", "us", "united states"}
+
+# What may sit between a title's words in a posting: "Software Engineer Full Stack" also matches
+# "Software Engineer, Full Stack", "Software Engineer - Full Stack" and "Software Engineer (Full Stack)"
+_WORD_GAP = r"[\s,:/|()\u2013\u2014-]+"
 
 # Title words postings spell three ways ("Full Stack", "Full-Stack", "Fullstack"): each matches all three
 _COMPOUND_RE = re.compile(r"\b(full)[\s-]?(stack)\b|\b(front|back)[\s-]?(end)\b")
@@ -28,9 +44,10 @@ FIRST_SEARCH = "uv run job-search --no-notion --no-llm-review --no-notify"
 
 
 def _flexible(text):
-    """Lower-case regex for `text`: words joined by any whitespace, compound words in any common spelling."""
+    """Lower-case regex for `text`: words joined by spaces or punctuation (_WORD_GAP), compound words in any
+    common spelling."""
     text = _COMPOUND_RE.sub(lambda m: "".join(g for g in m.groups() if g), text.lower())
-    return r"\s+".join(_COMPOUND_PATTERNS.get(word, re.escape(word)) for word in text.split())
+    return _WORD_GAP.join(_COMPOUND_PATTERNS.get(word, re.escape(word)) for word in text.split())
 
 
 def _phrase(text):
@@ -89,8 +106,42 @@ def non_us_warning(city):
             "rules), so results may be poor; see docs/configuration.md#location-rules to search elsewhere.")
 
 
-def _local_names(city, nearby):
-    return [city.split(",", 1)[0].strip(), *[n for n in nearby if n.upper() not in US_STATE_CODES]]
+def state_code(region):
+    """The postal code for a state written as a code or a name ("OR", "Oregon"), else None."""
+    region = (region or "").strip()
+    if region.upper() in US_STATES:
+        return region.upper()
+    return next((code for code, name in US_STATES.items() if name == region.lower()), None)
+
+
+def local_places(city, nearby):
+    """[(name, state code or None)] for the city and each nearby name. A state typed after a nearby name
+    ("Vancouver, WA" splits into "Vancouver", "WA") is that name's state; the rest share the city's."""
+    home = state_code(city.split(",", 1)[1]) if "," in city else None
+    places = [(city.split(",", 1)[0].strip(), home)]
+    for name in nearby:
+        code = state_code(name)
+        if code and code == name.strip().upper():
+            if len(places) > 1:
+                places[-1] = (places[-1][0], code)
+            continue
+        places.append((name, home))
+    return places
+
+
+def other_state_patterns(places):
+    """local_metro_exclude_patterns entries so a local name doesn't match a namesake in another state
+    ("Portland" for Portland, OR must not match "Portland, ME"): one per state, names without one are skipped."""
+    by_state = {}
+    for name, code in places:
+        if code:
+            by_state.setdefault(code, []).append(re.escape(name.lower()))
+    patterns = []
+    for code, names in by_state.items():
+        others = [c.lower() for c in US_STATES if c != code]
+        others += [n.replace(" ", r"\s+") for c, n in US_STATES.items() if c != code]
+        patterns.append(f"(?:{'|'.join(names)}),?\\s*(?:{'|'.join(sorted(others, key=len, reverse=True))})")
+    return patterns
 
 
 PROMPT = "   > "
@@ -141,12 +192,16 @@ def make_config(titles, skills, city, nearby, salary, years):
     searches = [["linkedin", "United States", " remote", 40], ["indeed", "Remote", "", 40]]
     location = {}
     if city:
-        local_patterns = [re.escape(name.lower()) for name in _local_names(city, nearby)]
+        places = local_places(city, nearby)
+        local_patterns = [re.escape(name.lower()) for name, _ in places]
         location = {
             "local_display_name": city,
             "local_metro_patterns": local_patterns,
             "jd_local_metro_pattern": _metro_pattern(local_patterns),
         }
+        excludes = other_state_patterns(places)
+        if excludes:
+            location["local_metro_exclude_patterns"] = excludes
         searches += [["linkedin", city, "", 20], ["indeed", city, "", 20]]
     return {
         "sources": {"search_terms": titles, "searches": searches},
@@ -183,7 +238,9 @@ def summary(titles, skills, city, nearby, salary, years):
 def _ask_once():
     _question("Job titles you want, separated by commas",
               "Write them as postings do. A title also finds longer ones (\"Product Manager\" finds \"Senior "
-              "Product Manager\"), and \"Full Stack\", \"Front End\" and \"Back End\" match every spelling.",
+              "Product Manager\"), and \"Full Stack\", \"Front End\" and \"Back End\" match every spelling. "
+              "Leave out commas inside a title: \"Software Engineer Full Stack\" also finds \"Software Engineer, "
+              "Full Stack\" and \"Software Engineer - Full Stack\".",
               "Example: Product Manager, Project Manager", step=1)
     titles = _list()
     _question("Your skills, separated by commas (at least 3)",
@@ -206,8 +263,10 @@ def _ask_once():
         _say(f"Note: {warning}", indent=3)
     nearby = []
     if city:
-        _question("Nearby cities that also count as local, without the state",
-                  "Press Enter for none.", "Example: Round Rock, Cedar Park")
+        _question("Nearby cities that also count as local",
+                  "Cities in your state need no state. For one in another state, put its state after it. Each name "
+                  "then ignores same-named cities in other states. Press Enter for none.",
+                  "Example: Round Rock, Cedar Park, Texarkana, AR")
         nearby = _list(minimum=0)
     _question("Minimum annual salary in USD", "Press Enter for no minimum.", step=4)
     salary = _number(0)
@@ -348,8 +407,12 @@ def extend_config(config, titles=(), skills=(), nearby=()):
             raise ValueError("this config has no local city (location.local_display_name), so there is nothing "
                              "to add nearby cities to; set it up with --city first")
         old_patterns = _current(config, "location", "local_metro_patterns")
+        places = local_places(location["local_display_name"], nearby)[1:]
         location["local_metro_patterns"], added = _append(
-            old_patterns, [re.escape(n.lower()) for n in nearby if n.upper() not in US_STATE_CODES], key=str)
+            old_patterns, [re.escape(name.lower()) for name, _ in places], key=str)
+        new_places = [(name, code) for name, code in places if re.escape(name.lower()) in added]
+        location["local_metro_exclude_patterns"], _ = _append(
+            _current(config, "location", "local_metro_exclude_patterns"), other_state_patterns(new_places), key=str)
         jd = location.get("jd_local_metro_pattern")
         if jd is None or jd == _metro_pattern(old_patterns):
             location["jd_local_metro_pattern"] = _metro_pattern(location["local_metro_patterns"])
