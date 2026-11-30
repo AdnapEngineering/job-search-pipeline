@@ -271,8 +271,8 @@ def pay_floor_cap(pay):
     return round(BLOCKER_CAP + (100 - BLOCKER_CAP) * share)
 
 
-def _parse_verdict(text, jd="", salary=None):
-    """Pull the JSON object out of the model's reply, tolerating code fences and stray prose."""
+def _extract_json(text):
+    """The JSON object in a model reply, tolerating code fences and stray prose; None when there isn't one."""
     text = re.sub(r"```(?:json)?", "", text or "")
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
@@ -280,6 +280,25 @@ def _parse_verdict(text, jd="", salary=None):
     try:
         obj = json.loads(text[start:end + 1])
     except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _blockers(obj, pay, midpoint=False):
+    """The model's blocker phrases, trimmed, plus a pay line when the band is under the floor (or midpoint)."""
+    blockers = obj.get("blockers") or []
+    blockers = [str(b)[:60] for b in blockers][:6] if isinstance(blockers, list) else []
+    if _below_pay_floor(pay):
+        blockers.append(f"pay tops out at ${pay[1] / 1000:.0f}k")
+    elif midpoint and _below_pay_midpoint(pay):
+        blockers.append(f"pay midpoint ${(pay[0] + pay[1]) / 2000:.0f}k")
+    return blockers
+
+
+def _parse_verdict(text, jd="", salary=None):
+    """Grade the model's reply: Python clamps the rubric, checks the quote and decides the score."""
+    obj = _extract_json(text)
+    if obj is None:
         return None
     parts = {}
     for name, top in COMPONENTS.items():
@@ -295,12 +314,7 @@ def _parse_verdict(text, jd="", salary=None):
     pay = _pay_band(obj, salary)
     score, verdict = score_components(parts, logistics_ok, pay)
     model_verdict = str(obj.get("verdict", "")).strip().lower()
-    blockers = obj.get("blockers") or []
-    blockers = [str(b)[:60] for b in blockers][:6] if isinstance(blockers, list) else []
-    if _below_pay_floor(pay):
-        blockers.append(f"pay tops out at ${pay[1] / 1000:.0f}k")
-    elif _below_pay_midpoint(pay):
-        blockers.append(f"pay midpoint ${(pay[0] + pay[1]) / 2000:.0f}k")
+    blockers = _blockers(obj, pay, midpoint=True)
     return {
         "verdict": verdict,
         "score": score,
@@ -486,13 +500,8 @@ def _parse_triage(text, salary=None):
     When the posting has a hard blocker (hard_reqs == 0, logistics_ok is False, pay below floor, or hidden
     third-party), returns a full skip verdict dict so Pass 2 is skipped. When the posting passes Pass 1,
     returns (None, True) so Pass 2 grades the full 12-point rubric."""
-    text = re.sub(r"```(?:json)?", "", text or "")
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        return None, False
-    try:
-        obj = json.loads(text[start:end + 1])
-    except ValueError:
+    obj = _extract_json(text)
+    if obj is None:
         return None, False
     try:
         hard_reqs = max(0, min(COMPONENTS["hard_reqs"], int(obj.get("hard_reqs"))))
@@ -513,10 +522,7 @@ def _parse_triage(text, salary=None):
         return None, True
     parts = {"hard_reqs": hard_reqs, "core_work": 0, "evidence": 0, "level": level}
     score, _verdict = score_components(parts, logistics_ok, pay)
-    blockers = obj.get("blockers") or []
-    blockers = [str(b)[:60] for b in blockers][:6] if isinstance(blockers, list) else []
-    if _below_pay_floor(pay):
-        blockers.append(f"pay tops out at ${pay[1] / 1000:.0f}k")
+    blockers = _blockers(obj, pay)
     return {
         "verdict": "skip",
         "score": min(score, BLOCKER_CAP),
@@ -877,29 +883,23 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
     prompt_chars = len(profile) + len(PROMPT)
     triage_chars = len(profile) + len(TRIAGE_PROMPT)
 
-    def run_triage(job):
-        key = _url_key(job)
-        jd = jd_by_url.get(key) or ""
-        reservation = budget.reserve(triage_chars + len(jd), PASS_TRIAGE, triage_model)
-        if reservation is None:
-            return DEFERRED
-        try:
-            return _triage_one(executable, triage_model, profile, job, jd, salary_by_url.get(key), PROVIDER,
-                               on_usage=budget.recorder(PASS_TRIAGE, triage_model))
-        finally:
-            budget.release(reservation)
+    def within_budget(review, prompt_len, pass_name, pass_model):
+        """A worker that reserves budget before the call and releases it after, even on error."""
+        def run(job):
+            key = _url_key(job)
+            jd = jd_by_url.get(key) or ""
+            reservation = budget.reserve(prompt_len + len(jd), pass_name, pass_model)
+            if reservation is None:
+                return DEFERRED
+            try:
+                return review(executable, pass_model, profile, job, jd, salary_by_url.get(key), PROVIDER,
+                              on_usage=budget.recorder(pass_name, pass_model))
+            finally:
+                budget.release(reservation)
+        return run
 
-    def run_one(job):
-        key = _url_key(job)
-        jd = jd_by_url.get(key) or ""
-        reservation = budget.reserve(prompt_chars + len(jd), PASS_REVIEW, model)
-        if reservation is None:
-            return DEFERRED
-        try:
-            return _review_one(executable, model, profile, job, jd, salary_by_url.get(key), PROVIDER,
-                               on_usage=budget.recorder(PASS_REVIEW, model))
-        finally:
-            budget.release(reservation)
+    run_triage = within_budget(_triage_one, triage_chars, PASS_TRIAGE, triage_model)
+    run_one = within_budget(_review_one, prompt_chars, PASS_REVIEW, model)
 
     results = {}
     survivors = list(todo)
@@ -912,13 +912,11 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
             if out is DEFERRED:
                 deferred.add(key)
                 continue
-            early_skip, ok = out
+            early_skip, _ok = out
             if early_skip is not None:
                 results[key] = early_skip
-            elif ok:
-                survivors.append(job)
             else:
-                # Fall back to deep review if triage returned an unparseable response
+                # Passed, or the triage reply was unreadable: either way the job gets the full review
                 survivors.append(job)
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:

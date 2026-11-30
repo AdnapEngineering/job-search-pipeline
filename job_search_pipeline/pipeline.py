@@ -398,56 +398,60 @@ def notify_results(eval_results, synced_urls, exported_urls, health, notion_enab
                       click=HTML_DIGEST_URL if digest_path else "")
 
 
-def step(name, enabled, skip_note="", banner_note=""):
-    """Print the step's banner and return True, or print that it was skipped and return False."""
-    if enabled:
+def step(name, enabled, skip_note="", banner_note="", banner=True):
+    """Print the step's banner (unless the step prints its own) and return True, or print that it was
+    skipped and return False."""
+    if enabled and banner:
         print_banner(name + banner_note)
     else:
         print(f"\n--> [Step: {name}] Skipped{skip_note}.")
     return enabled
 
 
-def run(args):
-    # 1. Fetch and filter
-    if args.skip_fetch:
-        print("\n--> [Step: Fetch & Filter] Skipped.")
-    else:
-        run_stage_script(args, "Fetch & Filter", [sys.executable, "-m", "job_search_pipeline.sources.filter"])
-
-    # 2. Batch scrape JDs
-    if args.skip_scrape:
-        print("\n--> [Step: Batch Scrape JDs] Skipped.")
-    else:
-        run_stage_script(args, "Batch Scrape JDs", [sys.executable, "-m", "job_search_pipeline.scrape", FILTERED_JOBS, ENRICHED_JOBS])
-
-    # 3. Evaluate jobs
-    print_banner("Evaluate Matches")
-    eval_results = evaluate_jobs(ENRICHED_JOBS, EVALUATED_JOBS)
-    eval_results.setdefault("top_matches", [])
-    health = None if args.skip_fetch else source_health()
-    if not args.skip_fetch:
-        eval_results["prefilter_drops"] = prefilter_drops()
+def record_source_health(eval_results):
+    """Attach this run's Stage 1 drops and source health to the results, print it and return it."""
+    eval_results["prefilter_drops"] = prefilter_drops()
+    health = source_health()
     if health:
         eval_results["source_health"] = health
         print(health["line"])
         for w in health["warnings"]:
             print(f"WARNING: {w}", file=sys.stderr)
-    drop_blocklisted(eval_results)
+    return health
 
-    # 4. AI review against candidate_profile.md
-    if args.no_llm_review:
-        print("\n--> [Step: AI Review] Skipped (--no-llm-review flag passed).")
-    else:
-        ai_review(eval_results, args.review_min_score, triage_model=args.triage_model)
 
+def print_match_summary(eval_results, min_score):
     matches = eval_results["top_matches"]
-    tally = match_tally(matches, args.min_score)
+    tally = match_tally(matches, min_score)
     deferred = sum(1 for j in matches if j.get("review_deferred"))
-    print(f"Open matches: {len(matches)} ({tally['at_threshold']} at {args.min_score}%+, "
+    print(f"Open matches: {len(matches)} ({tally['at_threshold']} at {min_score}%+, "
           f"{tally['held'] - deferred} held for a failed AI review, "
           + (f"{deferred} held by the AI review budget, " if deferred else "")
           + f"{tally['third_party']} from third-party posters)")
     print(f"Total manual reviews needed: {len(eval_results.get('manual_reviews', []))}")
+
+
+def run(args):
+    # 1. Fetch and filter (a separate process; writes FILTERED_JOBS)
+    if step("Fetch & Filter", not args.skip_fetch, banner=False):
+        run_stage_script(args, "Fetch & Filter", [sys.executable, "-m", "job_search_pipeline.sources.filter"])
+
+    # 2. Scrape job descriptions (a separate process; writes ENRICHED_JOBS)
+    if step("Batch Scrape JDs", not args.skip_scrape, banner=False):
+        run_stage_script(args, "Batch Scrape JDs", [sys.executable, "-m", "job_search_pipeline.scrape", FILTERED_JOBS, ENRICHED_JOBS])
+
+    # 3. Rules and keyword score
+    print_banner("Evaluate Matches")
+    eval_results = evaluate_jobs(ENRICHED_JOBS, EVALUATED_JOBS)
+    eval_results.setdefault("top_matches", [])
+    health = None if args.skip_fetch else record_source_health(eval_results)
+    drop_blocklisted(eval_results)
+
+    # 4. AI review against candidate_profile.md
+    if step("AI Review", not args.no_llm_review, " (--no-llm-review flag passed)", banner=False):
+        ai_review(eval_results, args.review_min_score, triage_model=args.triage_model)
+    matches = eval_results["top_matches"]
+    print_match_summary(eval_results, args.min_score)
 
     # Glassdoor (resolve_direct_hosts) links on roles about to be written point at the employer's posting
     if resolve_direct_links(matches, args.min_score):
