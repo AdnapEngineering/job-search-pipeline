@@ -10,8 +10,8 @@ import re
 import subprocess
 import sys
 
-from job_search_pipeline.check import PLACEHOLDER_KEYS
-from job_search_pipeline.config import ROOT_DIR, load_json
+from job_search_pipeline.commands.check import PLACEHOLDER_KEYS
+from job_search_pipeline.core.config import ROOT_DIR, load_json
 from job_search_pipeline.review import (
     CLI_NAMES,
     DEFAULT_MODEL,
@@ -121,7 +121,7 @@ def _samples_block(urls, out=print):
     """The sample postings as prompt text; postings that cannot be fetched are skipped with a note."""
     if not urls:
         return ""
-    from job_search_pipeline.explain import build_job
+    from job_search_pipeline.commands.explain import build_job
     blocks = []
     for url in urls[:MAX_SAMPLES]:
         try:

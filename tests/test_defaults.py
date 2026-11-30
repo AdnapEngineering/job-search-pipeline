@@ -4,8 +4,8 @@ import unittest
 
 import _fixture_config
 
-from job_search_pipeline import config
-from job_search_pipeline.defaults import DEFAULTS, PERSONAL_KEYS
+from job_search_pipeline.core import config
+from job_search_pipeline.core.defaults import DEFAULTS, PERSONAL_KEYS
 
 EXAMPLE = os.path.join(_fixture_config.ROOT, "config.example.json")
 
@@ -20,7 +20,7 @@ class DefaultsMatchTemplateTest(unittest.TestCase):
 
     def test_every_data_path_is_redirected_in_tests(self):
         # A path missing from the fixture falls back to the real data/ folder, and tests would write there
-        from job_search_pipeline.defaults import DEFAULTS
+        from job_search_pipeline.core.defaults import DEFAULTS
         self.assertEqual(set(DEFAULTS["paths"]), set(_fixture_config._DATA_FILES))
 
     def test_same_sections_and_keys(self):

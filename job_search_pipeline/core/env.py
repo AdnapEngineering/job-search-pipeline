@@ -6,7 +6,7 @@ Kept free of pipeline imports: it runs before config.py reads JOB_PIPELINE_CONFI
 """
 import os
 
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def env_files(environ=None):

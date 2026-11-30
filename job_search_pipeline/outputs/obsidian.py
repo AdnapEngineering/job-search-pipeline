@@ -9,8 +9,8 @@ import re
 import sys
 from datetime import UTC, datetime
 
-from job_search_pipeline.blocklist import record_exported, select_new_matches
-from job_search_pipeline.config import CFG
+from job_search_pipeline.core.blocklist import record_exported, select_new_matches
+from job_search_pipeline.core.config import CFG
 from job_search_pipeline.evaluate import skip_reason
 
 _OBSIDIAN_CFG = CFG["obsidian"]

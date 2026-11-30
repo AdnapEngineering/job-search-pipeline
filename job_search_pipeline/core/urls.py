@@ -2,7 +2,7 @@
 import re
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-from job_search_pipeline.config import CFG
+from job_search_pipeline.core.config import CFG
 
 _URL_CFG = CFG["url_normalization"]
 

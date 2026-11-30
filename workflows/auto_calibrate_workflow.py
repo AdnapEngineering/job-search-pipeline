@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) if "__file__"
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from job_search_pipeline.calibrate import (
+from job_search_pipeline.commands.calibrate import (
     DEFAULT_CALIBRATED_OUTPUT,
     HOLDOUT_FRACTION,
     _metrics_line,
@@ -35,7 +35,12 @@ from job_search_pipeline.calibrate import (
     split_holdout,
     verify_proposal,
 )
-from job_search_pipeline.config import CFG, CONFIG_PATH, atomic_write_json, load_json
+from job_search_pipeline.core.config import (
+    CFG,
+    CONFIG_PATH,
+    atomic_write_json,
+    load_json,
+)
 from job_search_pipeline.review import PROFILE_PATH
 
 WORKFLOW_ARGS = globals().get("args") or {}

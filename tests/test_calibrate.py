@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
-import job_search_pipeline.calibrate as cal
+import job_search_pipeline.commands.calibrate as cal
 
 DESC = (" Build accessible payments SaaS with React, TypeScript, GraphQL, Node.js, SQL and AWS on our"
         " design system. Fully remote in the US." * 12)
@@ -48,7 +48,7 @@ class CalibrateTests(unittest.TestCase):
         self.assertEqual(missing, 1)
 
     def test_archived_postings_are_labels_after_leaving_the_job_files(self):
-        from job_search_pipeline.config import atomic_write_json, get_path
+        from job_search_pipeline.core.config import atomic_write_json, get_path
         paths = {name: get_path(name) for name in ("review_cache", "reviewed_postings", "filtered_jobs",
                                                     "enriched_jobs")}
         try:

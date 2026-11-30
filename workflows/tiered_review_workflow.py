@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) if "__file__"
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from job_search_pipeline.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
 from job_search_pipeline.outputs.html_digest import (
     HTML_DIGEST_ENABLED,
     HTML_DIGEST_PATH,

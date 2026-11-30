@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
-from job_search_pipeline.config import CFG
+from job_search_pipeline.core.config import CFG
 from job_search_pipeline.scrape import HEADERS, clean_html
 from job_search_pipeline.sources.filter import (
     FOREIGN_RE,

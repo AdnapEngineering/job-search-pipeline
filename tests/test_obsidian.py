@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
-import job_search_pipeline.check as cs
+import job_search_pipeline.commands.check as cs
 import job_search_pipeline.pipeline as run_pipeline
-from job_search_pipeline import blocklist
-from job_search_pipeline.config import atomic_write_json
+from job_search_pipeline.core import blocklist
+from job_search_pipeline.core.config import atomic_write_json
 from job_search_pipeline.outputs import obsidian
 
 

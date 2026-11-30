@@ -7,12 +7,12 @@ from datetime import UTC, datetime
 
 import requests
 
-from job_search_pipeline.blocklist import (
+from job_search_pipeline.core.blocklist import (
     also_open_text,
     record_exported,
     select_new_matches,
 )
-from job_search_pipeline.config import (
+from job_search_pipeline.core.config import (
     CFG,
     CONFIG_PATH,
     atomic_write_json,

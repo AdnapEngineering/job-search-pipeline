@@ -12,14 +12,15 @@ import sys
 from typing import NamedTuple
 from urllib.parse import urlparse
 
-from job_search_pipeline.blocklist import role_key
-from job_search_pipeline.config import (
+from job_search_pipeline.core.blocklist import role_key
+from job_search_pipeline.core.config import (
     CFG,
     atomic_write_json,
     compile_alternation,
     get_path,
     term_regex,
 )
+from job_search_pipeline.core.urls import is_aggregator_url
 from job_search_pipeline.sources.filter import (
     FOREIGN_CITY_RE,
     FOREIGN_PLACES,
@@ -32,7 +33,6 @@ from job_search_pipeline.sources.filter import (
     names_foreign_place,
     title_reject_reason,
 )
-from job_search_pipeline.urls import is_aggregator_url
 
 _SKILLS_CFG = CFG["skills_and_scoring"]
 _TITLES_CFG = CFG["titles"]

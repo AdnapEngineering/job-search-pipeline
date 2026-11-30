@@ -5,7 +5,7 @@ import unittest
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
-import job_search_pipeline.check as cs
+import job_search_pipeline.commands.check as cs
 import job_search_pipeline.outputs.notion as sync
 
 TEMPLATE = {
@@ -62,7 +62,7 @@ class EnvFileTest(unittest.TestCase):
                          {"NOTION_TOKEN": "ntn_abc", "NOTIFY_URL": "https://ntfy.sh/t", "BARE": "1"})
 
     def test_env_file_variable_is_read_before_dot_env(self):
-        from job_search_pipeline.env import ROOT_DIR, env_files
+        from job_search_pipeline.core.env import ROOT_DIR, env_files
         dot_env = os.path.join(ROOT_DIR, ".env")
         self.assertEqual(env_files({}), [dot_env])
         self.assertEqual(env_files({"JOB_SEARCH_ENV_FILE": "/etc/job.env"}), ["/etc/job.env", dot_env])

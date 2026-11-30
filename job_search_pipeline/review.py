@@ -23,10 +23,10 @@ from datetime import datetime, timedelta
 
 from bs4 import BeautifulSoup
 
-from job_search_pipeline.blocklist import role_key
-from job_search_pipeline.config import CFG, atomic_write_json, get_path, load_json
-from job_search_pipeline.defaults import DEFAULTS
-from job_search_pipeline.urls import normalize_url
+from job_search_pipeline.core.blocklist import role_key
+from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.defaults import DEFAULTS
+from job_search_pipeline.core.urls import normalize_url
 
 _LLM_CFG = CFG["llm_review"]
 _COMP_CFG = CFG["compensation"]

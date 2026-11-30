@@ -22,20 +22,7 @@ import json
 import os
 import subprocess
 
-from job_search_pipeline.config import (
-    CFG,
-    CONFIG_PATH,
-    ROOT_DIR,
-    atomic_write_json,
-    get_path,
-    load_json,
-)
-from job_search_pipeline.evaluate import (
-    DROP_RULES,
-    evaluate_job_traced,
-    score_breakdown,
-)
-from job_search_pipeline.init_config import (
+from job_search_pipeline.commands.init_config import (
     GROUPS,
     INT,
     INT_MAP,
@@ -44,6 +31,20 @@ from job_search_pipeline.init_config import (
     STR_LIST,
     _clean,
     parse_reply,
+)
+from job_search_pipeline.core.config import (
+    CFG,
+    CONFIG_PATH,
+    ROOT_DIR,
+    atomic_write_json,
+    get_path,
+    load_json,
+)
+from job_search_pipeline.core.urls import normalize_url
+from job_search_pipeline.evaluate import (
+    DROP_RULES,
+    evaluate_job_traced,
+    score_breakdown,
 )
 from job_search_pipeline.review import (
     CLI_NAMES,
@@ -56,7 +57,6 @@ from job_search_pipeline.review import (
     _rescored,
     priced_usd,
 )
-from job_search_pipeline.urls import normalize_url
 
 REVIEW_MIN_SCORE = int(CFG["skills_and_scoring"]["min_review_score"])
 BAND = 10
@@ -381,7 +381,7 @@ def apply_proposed_changes(base_cfg, reply):
 
 def replay_with_config(candidate_cfg, labeled):
     """Replay Stage 3 evaluation over `labeled` using `candidate_cfg` in-memory, restoring CFG afterwards."""
-    import job_search_pipeline.config as cfg_mod
+    import job_search_pipeline.core.config as cfg_mod
     import job_search_pipeline.evaluate as ev_mod
     import job_search_pipeline.sources.filter as ff_mod
 

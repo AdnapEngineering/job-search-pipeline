@@ -10,8 +10,8 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 
-from job_search_pipeline.config import CFG, atomic_write_json, get_path, load_json
-from job_search_pipeline.urls import normalize_url
+from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.urls import normalize_url
 
 _DIGEST_CFG = CFG["html_digest"]
 HTML_DIGEST_ENABLED = bool(_DIGEST_CFG["enabled"])

@@ -17,10 +17,10 @@ import sys
 import tempfile
 from typing import Any
 
-from job_search_pipeline.defaults import DEFAULTS
+from job_search_pipeline.core.defaults import DEFAULTS
 
-# The repository root, one level above this package: config.json, candidate_profile.md, .env and data/ live there
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The repository root, two levels above this file: config.json, candidate_profile.md, .env and data/ live there
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
 EXAMPLE_CONFIG_PATH = os.path.join(ROOT_DIR, "config.example.json")
 CONFIG_PATH = os.environ.get("JOB_PIPELINE_CONFIG") or DEFAULT_CONFIG_PATH
