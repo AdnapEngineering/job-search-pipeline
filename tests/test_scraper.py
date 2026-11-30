@@ -80,6 +80,7 @@ class GetJsonTests(unittest.TestCase):
 
     def call(self, response):
         bs._api_failures.clear()
+        bs._api_failure_reasons.clear()
         with contextlib.redirect_stderr(io.StringIO()) as err:
             result = asyncio.run(bs._get_json(_Session(response), self.URL))
         return result, err.getvalue(), dict(bs._api_failures)
@@ -89,7 +90,7 @@ class GetJsonTests(unittest.TestCase):
         self.assertEqual(self.call(_Response(404)), (None, "", {}))
         self.assertEqual(self.call(_Response(200, ["not", "an", "object"])), (None, "", {}))
 
-    def test_failures_are_logged_and_counted(self):
+    def test_failures_are_counted_quietly_for_the_summary(self):
         cases = [(_Response(503), "HTTP 503"), (_Response(error=TimeoutError()), "timeout"),
                  (_Response(error=aiohttp.ClientError("boom")), "ClientError"),
                  (_Response(200, ValueError("bad json")), "ValueError")]
@@ -97,13 +98,46 @@ class GetJsonTests(unittest.TestCase):
             with self.subTest(why=why):
                 result, err, failures = self.call(response)
                 self.assertIsNone(result)
-                self.assertIn(why, err)
-                self.assertIn(self.URL, err)
+                self.assertEqual(err, "")  # one WARNING line at the end of the run, not a line per URL
                 self.assertEqual(failures, {"api.example-ats.com": 1})
+                self.assertEqual(bs._api_failure_reasons, {why: 1})
 
     def test_unexpected_errors_are_raised(self):
         with self.assertRaises(KeyError):
             self.call(_Response(error=KeyError("bug")))
+
+
+class _Recorder:
+    """A session that answers every GET with `status` and records the URLs asked for."""
+
+    def __init__(self, status):
+        self.status, self.urls = status, []
+
+    def get(self, url, **kwargs):
+        self.urls.append(url)
+        return _Response(self.status, {})
+
+
+class WorkdayTests(unittest.TestCase):
+    URL = "https://acme.wd5.myworkdayjobs.com/en-US/careers_site/job/Remote/Engineer_R1"
+
+    def fetch(self, status):
+        bs._api_failures.clear()
+        bs._api_failure_reasons.clear()
+        session = _Recorder(status)
+        result = asyncio.run(bs._fetch_workday(session, self.URL, bs.urlparse(self.URL), "Acme"))
+        return result, session.urls
+
+    def test_a_rate_limited_host_is_not_asked_again_under_other_site_names(self):
+        result, urls = self.fetch(429)
+        self.assertIsNone(result)
+        self.assertEqual(len(urls), 1)
+        self.assertEqual(bs._api_failure_reasons, {"HTTP 429": 1})
+
+    def test_a_missing_posting_still_tries_the_other_site_names(self):
+        result, urls = self.fetch(404)
+        self.assertIsNone(result)
+        self.assertEqual(len(urls), 3)
 
 
 LONG_JD = "<p>Build accessible product features in React and TypeScript with our design team.</p>" * 4

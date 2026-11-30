@@ -18,8 +18,10 @@ from job_search_pipeline.core.config import (
     CFG,
     CONFIG_PATH,
     ROOT_DIR,
+    display_path,
     get_path,
     load_json,
+    short_local_time,
 )
 from job_search_pipeline.direct_links import resolve_direct_links
 from job_search_pipeline.evaluate import evaluate_jobs, generate_markdown
@@ -99,7 +101,7 @@ def _feed_warnings(feed):
 def _short_time(iso):
     """'Nov 24 19:12' in local time for an ISO timestamp, or None."""
     try:
-        return datetime.fromisoformat(iso).astimezone().strftime("%b %d %H:%M")
+        return short_local_time(datetime.fromisoformat(iso))
     except (TypeError, ValueError):
         return None
 
@@ -190,7 +192,7 @@ def print_banner(step_name, detail=""):
 
 def run_step(step_name, cmd, cwd=ROOT_DIR):
     """Run a stage script as a subprocess; returns True on exit code 0."""
-    print_banner(step_name, f"Command: {' '.join(cmd)}")
+    print_banner(step_name)
     started = time.monotonic()
     res = subprocess.run(cmd, cwd=cwd, check=False)
     status = "completed" if res.returncode == 0 else "failed"
@@ -345,7 +347,7 @@ def write_markdown(eval_results, path):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(generate_markdown(eval_results))
-    print(f"\nSaved Markdown evaluation table to: {path}")
+    print(f"\nSaved Markdown evaluation table to: {display_path(path)}")
 
 
 def notify_results(eval_results, synced_urls, exported_urls, health, notion_enabled, min_score=80, digest_path=None,
@@ -432,9 +434,12 @@ def print_match_summary(eval_results, min_score):
     tally = match_tally(matches, min_score)
     deferred = sum(1 for j in matches if j.get("review_deferred"))
     print(f"\nOpen matches: {len(matches)}")
-    print(f"  {tally['at_threshold']} at {min_score}%+; {tally['held'] - deferred} held for a failed AI review"
-          + (f"; {deferred} held by the AI review budget" if deferred else "")
-          + f"; {tally['third_party']} from third-party posters")
+    held = tally["held"] - deferred
+    details = [f"{tally['at_threshold']} at {min_score}%+"]
+    details += [f"{held} held for a failed AI review"] if held else []
+    details += [f"{deferred} held by the AI review budget"] if deferred else []
+    details += [f"{tally['third_party']} from third-party posters"] if tally["third_party"] else []
+    print("  " + "; ".join(details))
     print(f"Manual reviews needed: {len(eval_results.get('manual_reviews', []))}")
 
 
@@ -449,7 +454,9 @@ def run(args):
 
     # 3. Rules and keyword score
     print_banner("Evaluate Matches")
+    started = time.monotonic()
     eval_results = evaluate_jobs(ENRICHED_JOBS, EVALUATED_JOBS)
+    print(f"  Evaluate Matches: completed in {time.monotonic() - started:.0f}s")
     eval_results.setdefault("top_matches", [])
     health = None if args.skip_fetch else record_source_health(eval_results)
     drop_blocklisted(eval_results)

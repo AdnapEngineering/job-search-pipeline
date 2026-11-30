@@ -10,7 +10,13 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 
-from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.config import (
+    CFG,
+    atomic_write_json,
+    display_path,
+    get_path,
+    load_json,
+)
 from job_search_pipeline.core.urls import normalize_url
 
 _DIGEST_CFG = CFG["html_digest"]
@@ -124,7 +130,7 @@ def write_digest(eval_results, synced_urls=(), exported_urls=(), path=None, min_
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(render_html(page_data(eval_results, store, now, min_score, spend)))
     os.replace(tmp, path)
-    print(f"Saved HTML digest ({len(store)} match(es)) to: {path}")
+    print(f"Saved HTML digest ({len(store)} match(es)) to: {display_path(path)}")
     return path
 
 

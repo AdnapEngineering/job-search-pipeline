@@ -1031,6 +1031,21 @@ def drop_funnel(drops):
     return sorted(drops.values(), key=lambda d: d["count"], reverse=True)
 
 
+def evaluation_summary(evaluated, matches, manual, drops):
+    """Terminal lines whose counts add up to `evaluated`: every posting is a match, a manual review, a
+    rule drop, or a copy of a role already counted (same company and title, another URL)."""
+    dropped = sum(d["count"] for d in drops.values())
+    merged = evaluated - matches - manual - dropped
+    location = drops.get("jd_logistics", {}).get("count", 0)
+    return [
+        f"Evaluated: {evaluated:,} jobs",
+        f"  Top matches: {matches:,}; manual reviews: {manual:,}"
+        + (f"; {merged:,} duplicate {'copy' if merged == 1 else 'copies'} of these merged" if merged else ""),
+        f"  Dropped by deterministic rules: {dropped:,}"
+        + (f" ({location:,} for onsite, hybrid or ineligible location wording)" if location else ""),
+    ]
+
+
 def evaluate_jobs(input_path, output_path=None):
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"Input file not found: {input_path}")
@@ -1121,11 +1136,7 @@ def evaluate_jobs(input_path, output_path=None):
 
     if output_path:
         atomic_write_json(output_path, result)
-        print(f"Evaluated: {len(jobs):,} jobs")
-        print(f"  Top matches: {len(evaluated_matches):,}; manual reviews: {len(manual_reviews):,}")
-        print(f"  Location-filtered roles (deduplicated): {len(location_filtered):,}; "
-              f"dropped by other deterministic rules: "
-              f"{sum(d['count'] for rule, d in drops.items() if rule != 'jd_logistics'):,}")
+        print("\n".join(evaluation_summary(len(jobs), len(evaluated_matches), len(manual_reviews), drops)))
 
     return result
 
