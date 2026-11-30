@@ -76,7 +76,7 @@ _ALL_TERMS = set(
     + [s.lower() for s in (_TITLES_CFG.get("generic_role_required_skills") or [])]
 )
 _TERM_RES = {t: _term_re(t) for t in _ALL_TERMS}
-_TERM_RES.update({kw: _term_re(kw, allow_suffix=True) for kw in FOCUS_KEYWORDS})
+_FOCUS_TERM_RES = {kw: _term_re(kw, allow_suffix=True) for kw in FOCUS_KEYWORDS}
 
 
 def _term(term):
@@ -88,6 +88,13 @@ def _term(term):
 
 def _has(term, text):
     return bool(_term(term).search(text))
+
+
+def _has_focus(term, text):
+    pat = _FOCUS_TERM_RES.get(term)
+    if pat is None:
+        pat = _FOCUS_TERM_RES[term] = _term_re(term, allow_suffix=True)
+    return bool(pat.search(text))
 
 
 def _mentions(term, stack, text):
@@ -778,8 +785,8 @@ def _keyword_score(title, desc, full_desc, stack, strong_title, optional_skills,
 
     group_points, group_terms = {}, {}
     for kw, pts in FOCUS_KEYWORDS.items():
-        in_title = _has(kw, title) and not (credit.term and kw in credit.term)
-        if _has(kw, full_desc) or in_title:
+        in_title = _has_focus(kw, title) and not (credit.term and kw in credit.term)
+        if _has_focus(kw, full_desc) or in_title:
             group = _FOCUS_GROUP_OF.get(kw, kw)
             if group not in group_points:
                 reasons.append(kw.title())

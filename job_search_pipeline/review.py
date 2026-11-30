@@ -11,6 +11,7 @@ import difflib
 import hashlib
 import html as html_lib
 import json
+import math
 import os
 import re
 import shutil
@@ -147,13 +148,20 @@ def _profile_hash(profile, model, provider="agy"):
 
 def _usable(hit, phash, triage_model=""):
     """True if a cache entry can stand in for a review now: same profile/prompt/model/provider, and for a
-    Pass-1 triage skip, made by the triage model in use (turn triage off, or change its model, and those
-    postings get a fresh review)."""
+    Pass-1 triage skip, made by the triage model in use and still blocked by the current triage rules
+    (turn triage off, change its model, or relax pay/third-party rules, and those postings get a fresh review)."""
     if not isinstance(hit, dict) or hit.get("profile") != phash:
         return False
     result = hit.get("result")
     if isinstance(result, dict) and result.get("triaged_out"):
-        return bool(triage_model) and hit.get("triage") == triage_model
+        if not (triage_model and hit.get("triage") == triage_model):
+            return False
+        parts = result.get("components")
+        if isinstance(parts, dict) and "hard_reqs" in parts:
+            pay = tuple(result["pay"]) if result.get("pay") else None
+            return bool(_triage_rules(parts["hard_reqs"], parts.get("logistics_ok") is not False,
+                                      pay, bool(result.get("third_party"))))
+        return True
     return True
 
 
@@ -230,11 +238,13 @@ def quote_in_jd(quote, jd):
 
 
 def _pay_number(v):
+    if isinstance(v, bool):
+        return None
     try:
         n = float(v)
     except (TypeError, ValueError):
         return None
-    if n <= 0:
+    if not math.isfinite(n) or n <= 0:
         return None
     return n * HOURS_PER_YEAR if n < 1000 else n
 
@@ -366,9 +376,13 @@ def jd_for_review(full, requirements=""):
 
 
 def _salary_text(salary):
-    if not isinstance(salary, dict) or not salary.get("max"):
+    if not isinstance(salary, dict):
         return "not given in the feed; read it from the posting text"
-    return f"${int(salary.get('min') or salary['max']):,} - ${int(salary['max']):,}"
+    top = _pay_number(salary.get("max"))
+    if not top:
+        return "not given in the feed; read it from the posting text"
+    low = _pay_number(salary.get("min")) or top
+    return f"${int(low):,} - ${int(top):,}"
 
 
 def _provider_config(provider):
@@ -495,6 +509,16 @@ def _cli_response(executable, provider, model, prompt, timeout=None):
     return response, usage
 
 
+def _triage_rules(hard_reqs, logistics_ok, pay, third_party):
+    pay_blocked = _below_pay_floor(pay) and pay_floor_cap(pay) < STRETCH_MIN
+    return [label for label, fired in (
+        ("missing a hard requirement", hard_reqs == 0),
+        ("location or onsite", not logistics_ok),
+        ("pay below the floor", pay_blocked),
+        ("third-party poster (hidden)", HIDE_THIRD_PARTY and third_party),
+    ) if fired]
+
+
 def _parse_triage(text, salary=None):
     """Parse Pass-1 triage JSON; returns (blocked_verdict_dict_or_None, parsed_ok_bool).
     When the posting has a hard blocker (hard_reqs == 0, logistics_ok is False, pay below floor, or hidden
@@ -511,13 +535,7 @@ def _parse_triage(text, salary=None):
     logistics_ok = obj.get("logistics_ok") is not False
     third_party = obj.get("third_party") is True
     pay = _pay_band(obj, salary)
-    pay_blocked = _below_pay_floor(pay) and pay_floor_cap(pay) < STRETCH_MIN
-    rules = [label for label, fired in (
-        ("missing a hard requirement", hard_reqs == 0),
-        ("location or onsite", not logistics_ok),
-        ("pay below the floor", pay_blocked),
-        ("third-party poster (hidden)", HIDE_THIRD_PARTY and third_party),
-    ) if fired]
+    rules = _triage_rules(hard_reqs, logistics_ok, pay, third_party)
     if not rules:
         return None, True
     parts = {"hard_reqs": hard_reqs, "core_work": 0, "evidence": 0, "level": level}
@@ -602,6 +620,8 @@ def _rescored(result):
     pay = tuple(result["pay"]) if result.get("pay") else None
     score, verdict = score_components({name: parts[name] for name in COMPONENTS},
                                       parts.get("logistics_ok") is not False, pay)
+    if result.get("triaged_out"):
+        return dict(result, score=min(score, BLOCKER_CAP), verdict="skip")
     return dict(result, score=score, verdict=verdict)
 
 
@@ -969,7 +989,7 @@ def archive_postings(cache, enriched_path, archive_path=None, limit=None):
 
 def _save_cache(cache, phash, changed, triage_model=""):
     """Drop entries that can never be read again (another profile, prompt, model or provider, or a triage
-    skip from a triage model no longer in use), and write the cache when anything changed."""
+    skip from a triage model no longer in use or that the current triage rules no longer block), and write the cache when anything changed."""
     stale = [key for key, hit in cache.items() if not _usable(hit, phash, triage_model)]
     if not (changed or stale):
         return

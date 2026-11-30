@@ -168,8 +168,10 @@ async def _fetch_ashby(session, url, parsed, company):
         return None
     org, job_id = parts[0], parts[1].lower()
     data = await _get_json(session, f'https://api.ashbyhq.com/posting-api/job-board/{org}')
-    for item in (data or {}).get('jobs', []):
-        if job_id in item.get('id', '').lower() or job_id in item.get('jobUrl', '').lower():
+    for item in (data or {}).get('jobs') or []:
+        if not isinstance(item, dict):
+            continue
+        if job_id in (item.get('id') or '').lower() or job_id in (item.get('jobUrl') or '').lower():
             desc = clean_html(item.get('descriptionHtml') or item.get('descriptionPlain') or '')
             if desc:
                 return desc
@@ -185,9 +187,9 @@ async def _fetch_lever(session, url, parsed, company):
     data = await _get_json(session, f'https://api.lever.co/v0/postings/{parts[0]}/{parts[1]}')
     if not data:
         return None
-    lists_text = ''.join(f"\n\n{lst.get('text', '')}:\n" + clean_html(lst.get('content', ''))
-                         for lst in data.get('lists', []))
-    full_desc = clean_html(data.get('description', '')) + lists_text + '\n\n' + clean_html(data.get('additional', ''))
+    lists_text = ''.join(f"\n\n{lst.get('text') or ''}:\n" + clean_html(lst.get('content') or '')
+                         for lst in (data.get('lists') or []) if isinstance(lst, dict))
+    full_desc = clean_html(data.get('description') or '') + lists_text + '\n\n' + clean_html(data.get('additional') or '')
     return full_desc if len(full_desc.strip()) > _MIN_API_DESC_LEN else None
 
 
@@ -225,7 +227,9 @@ async def _fetch_bamboohr(session, url, parsed, company):
         return None
     job_id = _path_parts(parsed.path)[-1]
     data = await _get_json(session, f'https://{netloc}/careers/{job_id}/detail', headers=JSON_HEADERS)
-    desc = clean_html((data or {}).get('result', {}).get('jobOpening', {}).get('description', ''))
+    result = (data or {}).get('result')
+    opening = result.get('jobOpening') if isinstance(result, dict) else None
+    desc = clean_html(opening.get('description') if isinstance(opening, dict) else '')
     return desc if len(desc) > _MIN_API_DESC_LEN else None
 
 
@@ -247,7 +251,8 @@ async def _fetch_workday(session, url, parsed, company):
         data = await _get_json(session, cxs_url, headers=JSON_HEADERS, timeout=_TIMEOUT_WORKDAY)
         if _api_failures.get(netloc, 0) > failures_before:
             return None  # rate-limited or down: the other site patterns would fail the same way
-        desc = clean_html((data or {}).get('jobPostingInfo', {}).get('jobDescription', ''))
+        info = (data or {}).get('jobPostingInfo')
+        desc = clean_html(info.get('jobDescription') if isinstance(info, dict) else '')
         if len(desc) > _MIN_API_DESC_LEN:
             return desc
     return None
@@ -339,8 +344,9 @@ def _has_complete_jd(job):
     """True when the job already holds a usable, open, full description and needs no re-scrape."""
     needs_full_jd = _needs_full_jd(job)  # always run: it backfills description_full for pre-scraped sources
     desc = job.get('description_ai') or ''
+    prescraped = (job.get('ats') or '').lower() in _PRESCRAPED_ATS
     return (not needs_full_jd and len(desc) > 100 and not desc.startswith('Error')
-            and not _CLOSED_POSTING_RE.search(desc[:3000]))
+            and (prescraped or not _CLOSED_POSTING_RE.search(desc[:3000])))
 
 
 async def process_job(semaphore, session, job):

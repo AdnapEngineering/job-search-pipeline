@@ -236,5 +236,13 @@ class DedupTests(unittest.TestCase):
         self.assertIn(first["jd_key"], job_keys(first))
 
 
+class TermRegexTests(unittest.TestCase):
+    def test_focus_keywords_do_not_weaken_whole_term_matching(self):
+        self.assertFalse(ev._has("java", "javascript engineer"))
+        self.assertTrue(ev._has("java", "java engineer"))
+        self.assertTrue(ev._has_focus("design system", "design systems"))
+        self.assertFalse(ev._has("design system", "design systems"))
+
+
 if __name__ == "__main__":
     unittest.main()

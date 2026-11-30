@@ -206,6 +206,18 @@ class SummaryLabelTests(_Base):
             run_pipeline.ai_review(results, 55)
         self.assertEqual(results["top_matches"][0]["reason"], "[AI review failed, held for retry] Frontend, React")
 
+    def test_notion_sync_step_is_skipped_when_database_id_is_unset(self):
+        args = run_pipeline.parse_args(["--skip-fetch", "--skip-scrape", "--no-llm-review", "--no-notify",
+                                        "--no-txt-export", "--no-obsidian", "--no-html"])
+        out = io.StringIO()
+        with patch.object(run_pipeline, "DEFAULT_DB_ID", ""), \
+                patch.object(run_pipeline, "evaluate_jobs", return_value={"top_matches": []}), \
+                patch.object(run_pipeline, "sync_jobs_to_notion") as sync_fn, \
+                contextlib.redirect_stdout(out):
+            run_pipeline.run(args)
+        sync_fn.assert_not_called()
+        self.assertIn("Batch Sync to Notion: skipped (no Notion database_id configured).", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
