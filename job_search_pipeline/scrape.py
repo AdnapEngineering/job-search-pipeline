@@ -368,8 +368,8 @@ async def main():
     existing_by_url = _load_enriched(output_file)
     jobs_to_scrape = [j for j in jobs if j.get('url') not in existing_by_url]
 
-    print(f"Skipping {len(jobs) - len(jobs_to_scrape)} already enriched jobs.")
-    print(f"Fetching descriptions for {len(jobs_to_scrape)} new jobs (concurrency={SCRAPE_CONCURRENCY})...")
+    print(f"Already enriched: {len(jobs) - len(jobs_to_scrape):,}")
+    print(f"Fetching descriptions: {len(jobs_to_scrape):,} jobs (concurrency: {SCRAPE_CONCURRENCY})...")
 
     semaphore = asyncio.Semaphore(SCRAPE_CONCURRENCY)
     connector = aiohttp.TCPConnector(limit=50, limit_per_host=10, ttl_dns_cache=300)
@@ -382,7 +382,7 @@ async def main():
         1 for j in new_enriched
         if len(j.get('description_ai', '')) > 100 and not j.get('description_ai', '').startswith('Posting expired')
     )
-    print(f"Completed: {success_count}/{len(jobs_to_scrape)} new descriptions successfully extracted.")
+    print(f"Descriptions extracted: {success_count:,}/{len(jobs_to_scrape):,}")
     if _api_failures:
         detail = ", ".join(f"{host} x{n}" for host, n in sorted(_api_failures.items()))
         print(f"WARNING: {sum(_api_failures.values())} ATS API call(s) failed and fell back to HTML scraping: {detail}",

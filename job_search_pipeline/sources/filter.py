@@ -367,18 +367,18 @@ async def fetch_github_feed(stats):
             return filtered, ats_index
 
         chunks = manifest.get('chunks', [])
-        print(f"Found {len(chunks)} chunks. Fetching (concurrency={CHUNK_CONCURRENCY})...")
+        print(f"  Downloading {len(chunks)} chunks (concurrency: {CHUNK_CONCURRENCY})...")
         results = await asyncio.gather(*(fetch_chunk(session, semaphore, BASE_CHUNK_URL + c) for c in chunks))
 
     failed_chunks = sum(1 for r in results if r is None)
     results = [r for r in results if r is not None]
     fetched = sum(r[0] for r in results)
-    print(f"Total jobs fetched: {fetched}" + (f" ({failed_chunks} chunks failed)" if failed_chunks else ""))
+    print(f"  Feed rows: {fetched:,}" + (f" ({failed_chunks} chunks failed)" if failed_chunks else ""))
 
     filtered = [job for _, kept, _, _ in results for job in kept]
     ats_index = build_ats_index(row for _, _, rows, _ in results for row in rows)
     dropped = sum((d for _, _, _, d in results), Counter())
-    print(f"Total jobs after filtering: {len(filtered)}")
+    print(f"  Passed feed filters: {len(filtered):,}")
     stats["github_feed"] = {
         "fetched": fetched,
         "kept": len(filtered),
@@ -398,10 +398,10 @@ def fetch_jobspy(stats):
     try:
         # Imported lazily: linkedin_indeed imports this module, and jobspy is slow to import
         from job_search_pipeline.sources.linkedin_indeed import fetch_indeed_jobs
-        print("Fetching Indeed/LinkedIn postings...")
+        print("Fetching JobSpy postings (LinkedIn, Indeed, Glassdoor)...")
         return fetch_indeed_jobs(stats=stats)
     except Exception as e:
-        print(f"Notice: Indeed/LinkedIn fetch skipped or encountered an error: {e}")
+        print(f"Notice: JobSpy fetch skipped or encountered an error: {e}")
         searched = {s[0] for s in _SOURCES_CFG["searches"]} & {"linkedin", "indeed", "glassdoor"}
         for site in sorted(searched) or ["linkedin", "indeed"]:
             stats[site] = {"raw": 0, "kept": 0, "error": str(e)[:120]}
@@ -458,10 +458,10 @@ async def main():
             stats["github_feed"] = {"fetched": 0, "kept": 0, "error": f"{type(e).__name__}: {e}"[:120]}
     if _SOURCES_CFG["jobspy_enabled"]:
         filtered.extend(fetch_jobspy(stats))
-        print(f"Combined total (GitHub + Indeed/LinkedIn): {len(filtered)}")
+        print(f"Candidate rows so far (before final deduplication): {len(filtered):,}")
     if _SOURCES_CFG["job_boards_enabled"]:
         filtered.extend(fetch_boards(stats))
-        print(f"Combined total (GitHub + Indeed/LinkedIn + boards): {len(filtered)}")
+        print(f"Candidate rows so far (before final deduplication): {len(filtered):,}")
 
     stats["fetched_at"] = datetime.now(UTC).isoformat()
     try:

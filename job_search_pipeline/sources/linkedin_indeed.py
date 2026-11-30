@@ -528,7 +528,7 @@ def fetch_indeed_jobs(lookback_hours=LOOKBACK_DAYS * 24, stats=None, terms=None)
               + (f", {site_stats['failed_queries']} failed queries" if site_stats['failed_queries'] else "")
               + (f", {site_stats['skipped_queries']} queries skipped" if site_stats.get('skipped_queries') else ""))
 
-    print(f"Scraped and filtered {len(scraped_jobs)} relevant Indeed/LinkedIn postings.")
+    print(f"JobSpy: {len(scraped_jobs):,} unique postings after URL deduplication.")
     return scraped_jobs
 
 
@@ -539,4 +539,4 @@ if __name__ == "__main__":
     new_jobs = [j for j in jobs if j.get("url") not in existing_urls]
     combined = existing + new_jobs
     atomic_write_json(FILTERED_JOBS_PATH, combined)
-    print(f"Added {len(new_jobs)} new Indeed/LinkedIn jobs to {FILTERED_JOBS_PATH}")
+    print(f"Added {len(new_jobs)} new JobSpy jobs to {FILTERED_JOBS_PATH}")
