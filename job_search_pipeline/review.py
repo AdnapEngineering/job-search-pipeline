@@ -989,7 +989,7 @@ def archive_postings(cache, enriched_path, archive_path=None, limit=None):
 
 def _save_cache(cache, phash, changed, triage_model=""):
     """Drop entries that can never be read again (another profile, prompt, model or provider, or a triage
-    skip from a triage model no longer in use), and write the cache when anything changed."""
+    skip from a triage model no longer in use or that the current triage rules no longer block), and write the cache when anything changed."""
     stale = [key for key, hit in cache.items() if not _usable(hit, phash, triage_model)]
     if not (changed or stale):
         return

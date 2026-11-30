@@ -680,6 +680,9 @@ class TieredTriageFleetTests(unittest.TestCase):
         self.assertEqual(review._salary_text({"min": "TBD", "max": 180000}), "$180,000 - $180,000")
         self.assertEqual(review._salary_text({"min": 150000, "max": 180000}), "$150,000 - $180,000")
 
+    def test_salary_text_annualizes_hourly_values(self):
+        self.assertEqual(review._salary_text({"min": 50, "max": 70}), "$104,000 - $145,600")
+
     def test_triaged_out_cache_keeps_skip_score_and_invalidates_when_rule_is_relaxed(self):
         reply = json.dumps({"hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
                             "pay_min": None, "pay_max": None, "reason": "Staffing agency.", "blockers": []})
