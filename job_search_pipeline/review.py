@@ -25,7 +25,13 @@ from datetime import datetime, timedelta
 from bs4 import BeautifulSoup
 
 from job_search_pipeline.core.blocklist import role_key
-from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.config import (
+    CFG,
+    ROOT_DIR,
+    atomic_write_json,
+    get_path,
+    load_json,
+)
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.urls import normalize_url
 
@@ -132,9 +138,23 @@ PROMPT = (
 )
 
 
+EXAMPLE_PROFILE_PATH = os.path.join(ROOT_DIR, "candidate_profile.example.md")
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->\n?", re.DOTALL)
+
+
 def _profile_text():
+    """The profile as sent to the reviewer: HTML comments (notes to the person editing it) are left out."""
     with open(PROFILE_PATH, encoding="utf-8") as f:
-        return f.read()
+        return _HTML_COMMENT_RE.sub("", f.read())
+
+
+def profile_is_unedited():
+    """True when the profile is still a copy of the example, which would grade postings against placeholders."""
+    try:
+        with open(PROFILE_PATH, encoding="utf-8") as f, open(EXAMPLE_PROFILE_PATH, encoding="utf-8") as g:
+            return f.read().strip() == g.read().strip()
+    except OSError:
+        return False
 
 
 def _profile_hash(profile, model, provider="agy"):
@@ -484,10 +504,13 @@ def skip_message(provider):
     if not _cli_path(provider):
         return (f"AI review skipped: the {CLI_NAMES[provider]} CLI for provider {provider!r} was not found, so "
                 "matches are ranked on keyword scores only. Install it, set its *_path in llm_review, or change "
-                "llm_review.provider; `uv run python -m job_search_pipeline --check` shows what is missing.")
+                "llm_review.provider; `uv run job-search --check` shows what is missing.")
     if not os.path.exists(PROFILE_PATH):
         return (f"AI review skipped: {os.path.basename(PROFILE_PATH)} not found, so matches are ranked on keyword "
                 "scores only. Copy candidate_profile.example.md to that path and fill it in.")
+    if profile_is_unedited():
+        return (f"AI review skipped: {os.path.basename(PROFILE_PATH)} is still the unedited example, so matches "
+                "are ranked on keyword scores only. Fill it in with your own background.")
     return None
 
 
@@ -1136,6 +1159,12 @@ def review_matches(matches, enriched_path, min_score=55, stats=None):
         if executable:
             print(f"[AI review] {PROFILE_PATH} not found; skipping AI review. Copy candidate_profile.example.md "
                   "to that path and fill it in to enable it.", file=sys.stderr)
+        if stats is not None:
+            stats["skipped"] = skip_message(PROVIDER)
+        return matches, []
+    if profile_is_unedited():
+        print(f"[AI review] {PROFILE_PATH} is still the unedited example; skipping AI review. Fill it in with "
+              "your own background to enable it.", file=sys.stderr)
         if stats is not None:
             stats["skipped"] = skip_message(PROVIDER)
         return matches, []

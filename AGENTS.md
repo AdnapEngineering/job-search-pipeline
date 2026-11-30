@@ -29,54 +29,76 @@ Setup can run without prompts. Ask for all six answers **before** the dry run, i
 
 You can suggest titles and skills from a resume the person gives you, but confirm them before writing. Never infer pay or years.
 
-- **Titles match as exact phrases.** "Fullstack Software Engineer" does not match "Full Stack Software Engineer" or "Full-Stack Engineer". Offer the common spellings and shorter forms of each title and include the ones the person agrees to. A longer title still matches ("Senior Fullstack Software Engineer" matches "Fullstack Software Engineer").
+- **Titles match as phrases.** Setup already matches every spelling of "Full Stack", "Front End" and "Back End" ("Fullstack" = "Full-Stack" = "Full Stack"), and a longer title still matches ("Senior Product Manager" matches "Product Manager"). Other variants are not matched: word order ("Software Engineer, Fullstack"), abbreviations ("Sr.", "SWE") and shorter forms ("Full Stack Engineer" for "Full Stack Software Engineer"). Offer those and include the ones the person agrees to.
 - **Skills drive the score.** Three is the minimum, not a good number: suggest 6-10 specific skills as postings write them (frameworks, tools, domains), not only languages.
 - Fix obvious typos and plurals ("Typscript", "Engineers") and tell the person what you changed.
 
 Show the result first, then write it:
 
 ```bash
-uv run python -m job_search_pipeline.commands.setup --titles "Product Manager, Project Manager" \
+uv run job-search setup --titles "Product Manager, Project Manager" \
   --skills "planning, SQL, budgeting" --city "Austin, TX" --nearby "Round Rock, Cedar Park" \
   --min-salary 90000 --max-years 8 --dry-run      # prints the config, writes nothing
-uv run python -m job_search_pipeline.commands.setup --titles ...   # same flags without --dry-run
+uv run job-search setup --titles ...              # same flags without --dry-run
 ```
 
-Setup exits with `2` and a message on bad input, and `1` if a config already exists. **It never replaces an existing config, and neither should you:** if one exists, tell the person and ask whether to keep it, edit it, or move it aside themselves. Setup is for US-based searches; for other countries, see [Location rules](docs/configuration.md#location-rules).
+Setup exits with `2` and a message on bad input, and `1` if a config already exists. **It never replaces an existing config, and neither should you:** if one exists, tell the person and ask whether to keep it, extend it (below), or move it aside themselves. Setup warns on stderr when `--city` is outside the US. Setup is for US-based searches; for other countries, see [Location rules](docs/configuration.md#location-rules).
 
 ### 3. Check it and run a first search
 
 ```bash
-uv run python -m job_search_pipeline --check
-uv run python -m job_search_pipeline --no-notion --no-llm-review --no-notify
+uv run job-search --check
+mkdir -p data && uv run job-search --no-notion --no-llm-review --no-notify > data/first_run.log 2>&1   # in the background
 ```
 
-Do this before the profile: the first search needs no profile, no AI and no accounts, so the person sees real matches within minutes. Warnings about missing optional AI features are fine here. Then open `data/digest.html` (`open` on macOS, `xdg-open` on Linux, `explorer.exe "$(wslpath -w data/digest.html)"` on WSL) and go through the top matches with the person. The search streams over a million job-board rows and can take several minutes: run it in the background or with a long timeout, and don't kill it and start over.
+Do this before the profile: the first search needs no profile, no AI and no accounts, so the person sees real matches within minutes. Warnings about missing optional AI features are fine here. **Use exactly that command for the first run**, not `./run_job_search.sh`: the wrapper also turns on the AI review, Notion and alerts once they are set up. (`--check` suggests the right one: the first-search command until a search has run.)
 
-**Zero or few matches is common on a first run. Find out why before changing anything:** `data/evaluated_jobs.json` lists each drop under `dropped_by_rule` with the posting and the reason, and `uv run python -m job_search_pipeline --explain 'URL'` traces one posting through every rule. The usual causes are a title spelling or word order the config doesn't have ("Software Engineer, Fullstack"), and too few skills, which leaves good postings just under the 55% score floor. Show the person the dropped postings and the reasons, then adjust the titles and skills in `config.json` ([Configuration](docs/configuration.md)) with them, rather than the code. A LinkedIn `429` (rate limited) on a first run is normal: it pauses LinkedIn for a while and the other sources carry on.
+The search streams over a million job-board rows and takes several minutes. Run it in the background with its output in a log as above (or with a long timeout), check the log now and then, and don't kill it and start over. It succeeded when the log ends with `Pipeline complete.` and `data/digest.html` exists. Then open the digest (`open` on macOS, `xdg-open` on Linux, `explorer.exe "$(wslpath -w data/digest.html)"` on WSL) and go through the top matches with the person.
+
+**Zero or few matches is common on a first run. Find out why before changing anything:** with fewer than 5 matches the run prints the rules that dropped the most postings, `data/evaluated_jobs.json` lists each drop under `dropped_by_rule` with the posting and the reason, and `uv run job-search --explain 'URL'` traces one posting through every rule. The usual causes are a title spelling or word order the config doesn't have ("Software Engineer, Fullstack"), and too few skills, which leaves good postings just under the 55% score floor. Show the person the dropped postings and the reasons, then adjust the config with them, rather than the code. A LinkedIn `429` (rate limited) on a first run is normal: it pauses LinkedIn for a while and the other sources carry on.
+
+### Tuning titles, skills and cities
+
+Each title lives in four fields that must stay in step (`sources.search_terms`, `titles.target_patterns`, `titles.strong_target_patterns` and `titles.hn_role_pattern`), as escaped regexes; a city lives in `location.local_metro_patterns`, `location.jd_local_metro_pattern` and `sources.searches`. Don't edit those by hand. Let setup do it, showing the change first:
+
+```bash
+uv run job-search setup --add-titles "Software Engineer, Fullstack" --dry-run   # prints the updated config
+uv run job-search setup --add-titles "Software Engineer, Fullstack"             # writes it, keeps config.json.bak
+uv run job-search setup --add-skills "PostgreSQL, GraphQL"                      # core_strengths + detect_stack_keywords
+uv run job-search setup --add-nearby "Round Rock"                               # needs a local city already set
+```
+
+A hand-written `hn_role_pattern` or `jd_local_metro_pattern` is left alone, with a note to update it yourself. Removing a title or skill still means editing `config.json`: remove it from every field above.
+
+**Which changes need a new fetch.** Titles, location and the pay floor are applied in Stage 1, during the fetch, so they need a full run (several minutes; any config change also makes the next full run re-download the ATS feed instead of using its cache). Skills, scoring weights and the Stage 3 drop rules only need a re-score of the postings already fetched, which takes seconds:
+
+```bash
+uv run job-search --skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify
+```
 
 ### 4. Draft `candidate_profile.md` (for AI review)
 
 The first search doesn't need this file; the AI review does. It grades every posting against it (and `--init-config` drafts settings from it), so it needs to be accurate rather than flattering. Offer it once the first search works.
 
-1. `cp candidate_profile.example.md candidate_profile.md`, then fill in the copy, never the template.
+1. `cp candidate_profile.example.md candidate_profile.md`, then fill in the copy, never the template. Replace every `[bracketed]` placeholder; the notes in `<!-- -->` comments are never sent to the reviewer and can stay or go. An unedited copy is not used: the AI review stays off until it changes.
 2. Draft it from the person's resume or answers. Use only facts they gave you: no invented accomplishments, numbers or years.
 3. **"Skills / domains with NO experience"** matters most and is easiest to get wrong. A missing skill on a resume is not proof they lack it. Draft the list, then ask the person to confirm each item.
 4. Ask them to read the whole profile, especially the years per skill, the level target and the hard blockers. Editing the profile later is fine: it makes cached reviews out of date and they are redone on the next run.
 
 ### 5. Optional: a fuller config from the profile
 
-`uv run python -m job_search_pipeline --init-config` (optionally with up to 3 posting URLs the person would want) has the AI reviewer's CLI draft career-specific settings into `config.draft.json`. It never touches `config.json`. Go through the draft with the person and copy over only what they agree to.
+`uv run job-search --init-config` (optionally with up to 3 posting URLs the person would want) has the AI reviewer's CLI draft career-specific settings into `config.draft.json`. It never touches `config.json`. Go through the draft with the person and copy over only what they agree to.
 
 ### 6. Before turning on AI review, Notion or alerts
 
-- **AI review** sends the profile and job details to the person's AI CLI provider and uses their subscription or account. Tell them that and point them to the spending caps in [Configuration](docs/configuration.md) before running without `--no-llm-review`.
-- **Notion and ntfy** need tokens in `.env`. The person adds secrets themselves: never ask them to paste a token into the chat, and never write one into a tracked file. See [Outputs](docs/outputs.md).
-- **Scheduling** with cron is in the README ([Cron](README.md#cron)). Set it up only if they ask.
+- **AI review** sends the profile and job details to the person's AI CLI provider and uses their subscription or account. Tell them that and point them to the spending caps in [Configuration](docs/configuration.md#ai-review-spend-and-caps) before running without `--no-llm-review`. By default a run reviews at most 30 postings (`llm_review.budget.max_reviews_per_run`); every other cap is off.
+- **Notion and ntfy** need tokens in `.env`. The person adds secrets themselves: never ask them to paste a token into the chat, and never write one into a tracked file. See [Outputs](docs/outputs.md). If they copy `.env.example`, tell them to uncomment only the lines they use: every line ships commented out, and a line left at its example value is ignored (`--check` warns about it). An ntfy topic is public, so it needs a long, random name.
+- **Scheduling** with cron is in the README ([Cron](README.md#cron)). Set it up only if they ask. If `--check` warns that cron would not find the AI CLI, set its full path in `llm_review` (`claude_path`, `codex_path` or `agy_path`).
 
 ## Changing the code
 
 - Run `uv run python -m unittest discover -s tests` and `uv run ruff check .` before proposing a change. CI runs both on Python 3.13 and 3.15.
 - A change that alters behavior comes with a test that fails without it.
 - Keep the docs in step with the code: the README, `docs/` and `config.example.json` (a test checks the template against `defaults.py`).
-- [`docs/files.md`](docs/files.md) says what each file does.
+- [`docs/files.md`](docs/files.md) says what each file does. In short: `sources/` fetches and pre-filters (Stage 1), `scrape.py` fetches descriptions (Stage 2), `evaluate.py` applies the drop rules and keyword score (Stage 3), `review.py` runs the AI review (Stage 4), `outputs/` writes the digest, Notion, Obsidian and text file, `pipeline.py` runs them in order, and `commands/` holds the side tools (setup, `--check`, `--explain`, `--init-config`, calibration). `__main__.py` routes `setup` and `--check` before importing `pipeline.py`.
+- **Config is read once, at import**, from `$JOB_PIPELINE_CONFIG` (else `config.json`), and many modules compile its regexes at import time. So every new test module must `import _fixture_config` before any pipeline import, or it raises; see [`tests/_fixture_config.py`](tests/_fixture_config.py). To test a different setting, patch the module-level value it was read into, or run a subprocess with its own `JOB_PIPELINE_CONFIG`.

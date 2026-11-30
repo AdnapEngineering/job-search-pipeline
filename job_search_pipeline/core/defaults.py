@@ -247,7 +247,7 @@ DEFAULTS = {
         "review_version": "1",
         "repost_similarity": 0.8,
         "budget": {
-            "max_reviews_per_run": 0,
+            "max_reviews_per_run": 30,
             "max_tokens_per_run": 0,
             "max_tokens_per_day": 0,
             "max_usd_per_run": 0,

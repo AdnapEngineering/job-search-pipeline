@@ -43,8 +43,8 @@ class GuidedSetupTest(unittest.TestCase):
 
     def test_remote_setup_is_usable_by_filters_and_scorer(self):
         self.assertEqual(self.run_setup([
-            "Product Manager", "planning, planning, SQL", "planning, SQL, budgeting",
-            "", "not a number", "$80,000", "",
+            "Product Manager", "planning, planning, SQL", "planning, SQL, budgeting", "",
+            "", "not a number", "$80,000", "", "",
         ]), 0)
         with open(self.path, encoding="utf-8") as f:
             config = json.load(f)
@@ -71,7 +71,7 @@ class GuidedSetupTest(unittest.TestCase):
 
     def test_local_setup_escapes_input_and_adds_searches(self):
         self.assertEqual(self.run_setup([
-            "C++ Developer", "C++, SQL, Git", "St. Louis, MO", "St. Charles", "", "7",
+            "C++ Developer", "C++, SQL, Git", "", "St. Louis, MO", "St. Charles", "", "7", "y",
         ]), 0)
         with open(self.path, encoding="utf-8") as f:
             config = json.load(f)
@@ -92,8 +92,8 @@ class GuidedSetupTest(unittest.TestCase):
 
     def test_titles_match_whole_phrases_and_nearby_skips_state_codes(self):
         self.assertEqual(self.run_setup([
-            "Software Engineer, .NET Developer", "C#, SQL, Azure", ", TX", "Austin, TX",
-            "Round Rock, TX, Cedar Park", "", "",
+            "Software Engineer, .NET Developer", "C#, SQL, Azure", "", ", TX", "Austin, TX",
+            "Round Rock, TX, Cedar Park", "", "", "",
         ]), 0)
         with open(self.path, encoding="utf-8") as f:
             config = json.load(f)
@@ -124,7 +124,7 @@ class GuidedSetupTest(unittest.TestCase):
 
     def test_flags_write_the_same_config_as_the_prompts(self):
         self.assertEqual(self.run_setup([
-            "C++ Developer", "C++, SQL, Git", "St. Louis, MO", "St. Charles", "$90,000", "7",
+            "C++ Developer", "C++, SQL, Git", "", "St. Louis, MO", "St. Charles", "$90,000", "7", "",
         ]), 0)
         prompted = self.read_config()
         os.remove(self.path)

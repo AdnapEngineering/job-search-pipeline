@@ -1,0 +1,217 @@
+"""First-run guard rails: example env values, config regex checks, the --check routing and closing hint,
+setup's spelling variants and --add-* updates, the few-matches hint, and the unedited-profile skip."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import _fixture_config  # noqa: F401  (must come before any pipeline import)
+
+import job_search_pipeline.commands.check as cs
+from job_search_pipeline import pipeline, review
+from job_search_pipeline.commands import setup
+from job_search_pipeline.core.env import (
+    ROOT_DIR,
+    effective_env,
+    is_placeholder,
+    placeholder_entries,
+)
+
+
+class EnvPlaceholderTest(unittest.TestCase):
+    def test_example_values_are_ignored_and_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, ".env")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write('NOTIFY_URL="https://ntfy.sh/your-private-job-search-topic"\n'
+                        'NOTION_DATABASE_ID="00000000-0000-0000-0000-000000000000"\n'
+                        'NOTION_TOKEN="ntn_real_secret"\n')
+            env = effective_env({}, files=[path])
+            self.assertNotIn("NOTIFY_URL", env)
+            self.assertNotIn("NOTION_DATABASE_ID", env)
+            self.assertEqual(env["NOTION_TOKEN"], "ntn_real_secret")
+            self.assertEqual(placeholder_entries({}, files=[path]),
+                             [(path, "NOTIFY_URL"), (path, "NOTION_DATABASE_ID")])
+
+    def test_real_values_are_not_placeholders(self):
+        self.assertFalse(is_placeholder("NOTIFY_URL", "https://ntfy.sh/k3j2h4-jobs"))
+        self.assertFalse(is_placeholder("OBSIDIAN_VAULT", "/home/me/vault"))
+        self.assertFalse(is_placeholder("OTHER", "your-value"))
+        self.assertTrue(is_placeholder("JOB_PIPELINE_CONFIG", "/path/to/your/other-config.json"))
+        self.assertFalse(is_placeholder("JOB_PIPELINE_CONFIG", "/home/me/pm-config.json"))
+
+    def test_shipped_env_example_sets_nothing(self):
+        self.assertEqual(effective_env({}, files=[os.path.join(ROOT_DIR, ".env.example")]), {})
+
+
+class RegexIssuesTest(unittest.TestCase):
+    def test_bad_patterns_are_named_by_key(self):
+        cfg = {"titles": {"target_patterns": ["ok", "(unclosed"], "hn_role_pattern": "[x"},
+               "companies": {"exclude_companies": ["a(b"]}, "sources": {"search_terms": ["(not a regex"]}}
+        issues = cs.regex_issues(cfg)
+        self.assertEqual(len(issues), 3)
+        self.assertTrue(issues[0].startswith("titles.target_patterns[1]: '(unclosed'"))
+        self.assertTrue(issues[1].startswith("titles.hn_role_pattern: '[x'"))
+        self.assertTrue(issues[2].startswith("companies.exclude_companies[0]"))
+
+    def test_bad_regex_check_reports_instead_of_crashing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"titles": {"target_patterns": ["(unclosed"]}}, f)
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("NOTION", "NOTIFY", "JOB_PIPELINE"))}
+            env.update(JOB_PIPELINE_CONFIG=path, JOB_SEARCH_ENV_FILE=os.devnull)
+            check = subprocess.run([sys.executable, "-m", "job_search_pipeline", "--check"], env=env, cwd=tmp,
+                                   capture_output=True, text=True, check=False)
+            self.assertEqual(check.returncode, 1, check.stderr)
+            self.assertNotIn("Traceback", check.stderr)
+            self.assertIn("titles.target_patterns[0]", check.stdout)
+            run = subprocess.run([sys.executable, "-m", "job_search_pipeline", "--no-notify"], env=env, cwd=tmp,
+                                 capture_output=True, text=True, check=False)
+            self.assertNotIn("Traceback", run.stderr)
+            self.assertIn("job-search --check", run.stderr)
+
+
+class NextStepTest(unittest.TestCase):
+    def config_with_results(self, exists):
+        class Config:
+            @staticmethod
+            def get_path(_):
+                return __file__ if exists else "/nonexistent/evaluated_jobs.json"
+        return Config
+
+    def test_first_search_is_suggested_before_any_run(self):
+        hint = cs.next_step(0, self.config_with_results(False), {}, ai_active=True)
+        self.assertIn(cs.FIRST_SEARCH, hint)
+        self.assertNotIn("run_job_search.sh", hint)
+
+    def test_wrapper_and_caps_after_a_run(self):
+        cfg = {"llm_review": {"budget": {"max_reviews_per_run": 50, "max_usd_per_run": 0}}}
+        hint = cs.next_step(0, self.config_with_results(True), cfg, ai_active=True)
+        self.assertIn("./run_job_search.sh", hint)
+        self.assertIn("max_reviews_per_run 50", hint)
+        self.assertNotIn("max_usd_per_run", hint)
+
+    def test_problems_come_first(self):
+        self.assertIn("Fix the problems", cs.next_step(1, None, None, ai_active=False))
+
+    def test_cli_outside_the_cron_path_is_flagged_unless_configured(self):
+        self.assertTrue(cs.missing_under_cron({}, "anthropic", "/opt/homebrew/bin/claude-test-only"))
+        self.assertFalse(cs.missing_under_cron({"claude_path": "/opt/homebrew/bin/claude"}, "anthropic",
+                                               "/opt/homebrew/bin/claude"))
+
+
+class SetupSpellingTest(unittest.TestCase):
+    def test_compound_title_words_match_every_spelling(self):
+        import re
+        pattern = re.compile(setup._phrase("Full Stack Engineer"))
+        for title in ("senior full stack engineer", "full-stack engineer", "fullstack engineer"):
+            self.assertTrue(pattern.search(title), title)
+        self.assertFalse(pattern.search("full stack engineering manager"))
+        self.assertEqual(setup._phrase("Fullstack Engineer"), setup._phrase("Full-Stack Engineer"))
+
+    def test_non_us_city_is_warned_about(self):
+        self.assertIsNone(setup.non_us_warning("Austin, TX"))
+        self.assertIsNone(setup.non_us_warning("Austin, Texas"))
+        self.assertIsNone(setup.non_us_warning(""))
+        self.assertIn("not a US state", setup.non_us_warning("London, UK"))
+
+
+class SetupExtendTest(unittest.TestCase):
+    def setUp(self):
+        self.base = setup.make_config(["Product Manager"], ["planning", "SQL", "budgeting"], "Austin, TX",
+                                      ["Round Rock"], 0, 99)
+
+    def test_new_titles_reach_every_derived_field(self):
+        updated, _ = setup.extend_config(self.base, titles=["Program Manager", "product manager"])
+        self.assertEqual(updated["sources"]["search_terms"], ["Product Manager", "Program Manager"])
+        self.assertEqual(updated["titles"]["target_patterns"],
+                         [setup._phrase("Product Manager"), setup._phrase("Program Manager")])
+        self.assertEqual(len(updated["titles"]["strong_target_patterns"]), 2)
+        self.assertEqual(updated["titles"]["hn_role_pattern"], setup._hn_pattern(updated["titles"]["target_patterns"]))
+        self.assertEqual(self.base["sources"]["search_terms"], ["Product Manager"])  # input left alone
+
+    def test_hand_written_hn_pattern_is_kept_with_a_note(self):
+        self.base["titles"]["hn_role_pattern"] = "(custom)"
+        updated, notes = setup.extend_config(self.base, titles=["Program Manager"])
+        self.assertEqual(updated["titles"]["hn_role_pattern"], "(custom)")
+        self.assertTrue(any("hand-written" in n for n in notes))
+
+    def test_skills_and_nearby_cities_are_added_once(self):
+        updated, _ = setup.extend_config(self.base, skills=["SQL", "Jira"], nearby=["Cedar Park", "TX"])
+        self.assertEqual(updated["skills_and_scoring"]["core_strengths"], ["planning", "sql", "budgeting", "jira"])
+        self.assertEqual(updated["location"]["local_metro_patterns"], ["austin", r"round\ rock", r"cedar\ park"])
+        self.assertIn(r"cedar\ park", updated["location"]["jd_local_metro_pattern"])
+
+    def test_nearby_needs_a_local_city(self):
+        remote = setup.make_config(["Product Manager"], ["a", "b", "c"], "", [], 0, 99)
+        with self.assertRaises(ValueError):
+            setup.extend_config(remote, nearby=["Round Rock"])
+
+    def test_add_flags_update_the_file_and_keep_a_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(self.base, f)
+            with patch.dict(os.environ, {"JOB_PIPELINE_CONFIG": path}), patch.object(setup, "load_env_files"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(setup.main(["--add-titles", "Program Manager"]), 0)
+            with open(path, encoding="utf-8") as f:
+                self.assertIn("Program Manager", json.load(f)["sources"]["search_terms"])
+            with open(path + ".bak", encoding="utf-8") as f:
+                self.assertEqual(json.load(f), self.base)
+
+    def test_declining_the_summary_asks_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            answers = ["Product Manager", "a, b, c", "", "", "", "", "n",
+                       "Program Manager", "a, b, c", "", "", "", "", "y"]
+            with patch.dict(os.environ, {"JOB_PIPELINE_CONFIG": path}), patch.object(setup, "load_env_files"), \
+                    patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(setup.main([]), 0)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["sources"]["search_terms"], ["Program Manager"])
+
+
+class FewMatchesHintTest(unittest.TestCase):
+    def test_top_drop_rules_are_listed_when_matches_are_few(self):
+        drops = [{"rule": f"r{i}", "label": f"Rule {i}", "count": 10 - i,
+                  "examples": [{"company": "Acme", "title": "PM", "url": "https://x/1"}]} for i in range(4)]
+        lines = pipeline.few_matches_hint({"top_matches": [], "dropped_by_rule": drops})
+        text = "\n".join(lines)
+        self.assertIn("10 × Rule 0", text)
+        self.assertIn("8 × Rule 2", text)
+        self.assertNotIn("Rule 3", text)
+        self.assertIn("--explain", text)
+
+    def test_quiet_when_matches_are_plentiful(self):
+        self.assertEqual(pipeline.few_matches_hint({"top_matches": [{}] * pipeline.FEW_MATCHES}), [])
+
+
+class UneditedProfileTest(unittest.TestCase):
+    def test_unedited_copy_is_not_sent_to_the_reviewer(self):
+        stats = {}
+        with (patch.object(review, "_cli_path", return_value="/test/cli"),
+              patch.object(review, "PROFILE_PATH", review.EXAMPLE_PROFILE_PATH),
+              patch.object(review.subprocess, "run", side_effect=AssertionError("no review of the example")),
+              contextlib.redirect_stderr(io.StringIO())):
+            _kept, skipped = review.review_matches([{"url": "https://x/1"}], "unused.json", stats=stats)
+        self.assertEqual(skipped, [])
+        self.assertIn("unedited example", stats["skipped"])
+
+    def test_comments_are_left_out_of_the_profile_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "profile.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("# Profile\n\n<!-- note to self\nsecond line -->\nSenior PM.\n")
+            with patch.object(review, "PROFILE_PATH", path):
+                self.assertEqual(review._profile_text(), "# Profile\n\nSenior PM.\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,29 +1,56 @@
-"""Dependency-free setup for a first US-based search: interactive, or driven by flags (for scripts and agents)."""
+"""Dependency-free setup for a first US-based search: interactive, or driven by flags (for scripts and agents).
+
+`--add-titles`, `--add-skills` and `--add-nearby` extend an existing config instead, keeping every
+derived field (search terms, title patterns, local-metro patterns) in step, so tuning never means editing
+escaped regexes by hand.
+"""
 import argparse
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 
-from job_search_pipeline.core.env import load_env_files
-
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from job_search_pipeline.core.defaults import DEFAULTS
+from job_search_pipeline.core.env import ROOT_DIR, load_env_files
 
 # Postal codes, so "Round Rock, TX" typed into the comma-separated nearby list does not add "TX" as a local city
 US_STATE_CODES = {"AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "PR"}
+US_STATE_NAMES = {"alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont", "virginia", "washington", "west virginia", "wisconsin", "wyoming", "district of columbia", "puerto rico", "usa", "us", "united states"}
+
+# Title words postings spell three ways ("Full Stack", "Full-Stack", "Fullstack"): each matches all three
+_COMPOUND_RE = re.compile(r"\b(full)[\s-]?(stack)\b|\b(front|back)[\s-]?(end)\b")
+_COMPOUND_PATTERNS = {"fullstack": r"full[\s-]?stack", "frontend": r"front[\s-]?end", "backend": r"back[\s-]?end"}
+GOOD_SKILL_COUNT = 6
+FIRST_SEARCH = "uv run job-search --no-notion --no-llm-review --no-notify"
+
+
+def _flexible(text):
+    """Lower-case regex for `text`: words joined by any whitespace, compound words in any common spelling."""
+    text = _COMPOUND_RE.sub(lambda m: "".join(g for g in m.groups() if g), text.lower())
+    return r"\s+".join(_COMPOUND_PATTERNS.get(word, re.escape(word)) for word in text.split())
 
 
 def _phrase(text):
     """A lower-case regex for `text` as a whole phrase: not inside a longer word, even when it starts or ends
     with punctuation (".NET Developer", "C++ Developer")."""
-    return r"(?<!\w)" + re.escape(text.lower()) + r"(?!\w)"
+    return r"(?<!\w)" + _flexible(text) + r"(?!\w)"
 
 
 def _strong_phrase(text):
     """The phrase for strong_target_patterns, which the pipeline wraps in \\b...\\b: a \\b cannot sit beside an
     edge character such as the "." in ".NET", so a multi-word title drops its edge punctuation."""
     trimmed = re.sub(r"^\W+|\W+$", "", text)
-    return re.escape((trimmed if " " in trimmed else text).lower())
+    return _flexible(trimmed) if " " in trimmed else re.escape(text.lower())
+
+
+def _hn_pattern(patterns):
+    return "(" + "|".join(patterns) + ")"
+
+
+def _metro_pattern(patterns):
+    return r"\b(?:" + "|".join(patterns) + r")\b"
 
 
 def _split(text):
@@ -50,6 +77,21 @@ def _valid_city(city):
     return not city or bool(city.split(",", 1)[0].strip())
 
 
+def non_us_warning(city):
+    """A warning when `city` names a state or country that is not a US one, else None."""
+    if "," not in city:
+        return None
+    region = city.split(",", 1)[1].strip()
+    if not region or region.upper() in US_STATE_CODES or region.lower() in US_STATE_NAMES:
+        return None
+    return (f"\"{region}\" is not a US state. Setup builds US searches (LinkedIn \"United States\", US remote "
+            "rules), so results may be poor; see docs/configuration.md#location-rules to search elsewhere.")
+
+
+def _local_names(city, nearby):
+    return [city.split(",", 1)[0].strip(), *[n for n in nearby if n.upper() not in US_STATE_CODES]]
+
+
 def _list(prompt, minimum=1):
     while True:
         values = _split(input(prompt))
@@ -72,13 +114,11 @@ def make_config(titles, skills, city, nearby, salary, years):
     searches = [["linkedin", "United States", " remote", 40], ["indeed", "Remote", "", 40]]
     location = {}
     if city:
-        nearby = [name for name in nearby if name.upper() not in US_STATE_CODES]
-        local_names = [city.split(",", 1)[0].strip(), *nearby]
-        local_patterns = [re.escape(name.lower()) for name in local_names]
+        local_patterns = [re.escape(name.lower()) for name in _local_names(city, nearby)]
         location = {
             "local_display_name": city,
             "local_metro_patterns": local_patterns,
-            "jd_local_metro_pattern": r"\b(?:" + "|".join(local_patterns) + r")\b",
+            "jd_local_metro_pattern": _metro_pattern(local_patterns),
         }
         searches += [["linkedin", city, "", 20], ["indeed", city, "", 20]]
     return {
@@ -88,7 +128,7 @@ def make_config(titles, skills, city, nearby, salary, years):
             "target_patterns": patterns,
             "strong_target_patterns": [_strong_phrase(title) for title in titles],
             "exclude_seniority_patterns": [],
-            "hn_role_pattern": "(" + "|".join(patterns) + ")",
+            "hn_role_pattern": _hn_pattern(patterns),
         },
         "skills_and_scoring": {
             "core_strengths": [skill.lower() for skill in skills],
@@ -100,34 +140,67 @@ def make_config(titles, skills, city, nearby, salary, years):
     }
 
 
+def summary(titles, skills, city, nearby, salary, years):
+    """The answers in plain words, for the confirmation before saving."""
+    where = f"remote, plus local jobs in {city}" + (f" ({', '.join(nearby)})" if nearby else "") if city \
+        else "remote only"
+    return "\n".join([
+        f"  Titles:    {', '.join(titles)}",
+        f"  Skills:    {', '.join(skills)}",
+        f"  Where:     {where}",
+        f"  Min pay:   {f'${salary:,}' if salary else 'no minimum'}",
+        f"  Max years: {years if years != 99 else 'no limit'}",
+    ])
+
+
+def _ask_once():
+    titles = _list("Job titles you want (e.g. Product Manager, Project Manager): ")
+    skills = _list("Your skills (at least 3, e.g. planning, communication, budgeting): ", minimum=3)
+    if len(skills) < GOOD_SKILL_COUNT:
+        print(f"Tip: skills drive the score, and {GOOD_SKILL_COUNT}-10 specific ones (tools, methods, domains) "
+              "find far more good matches than 3.")
+        skills += [s for s in _list("More skills to add (Enter to skip): ", minimum=0)
+                   if s.casefold() not in {k.casefold() for k in skills}]
+    while True:
+        city = input("US city and state for local jobs (e.g. Austin, TX), or Enter for remote only: ").strip()
+        if _valid_city(city):
+            break
+        print("Please start with a city name, e.g. Austin, TX.")
+    warning = non_us_warning(city)
+    if warning:
+        print(f"Note: {warning}")
+    nearby = _list("Nearby city names without the state, separated by commas (e.g. Round Rock, Cedar Park), "
+                   "or Enter for none: ", minimum=0) if city else []
+    salary = _number("Minimum annual salary in USD (Enter for no minimum): ", 0)
+    years = _number("Maximum years of experience a job may require (Enter for no limit): ", 99)
+    return titles, skills, city, nearby, salary, years
+
+
 def _ask():
-    """The six setup answers from interactive prompts, or None when cancelled."""
+    """The six setup answers from interactive prompts, confirmed by the person, or None when cancelled."""
     print("Let's set up your job search. Your answers are saved on this computer.")
     print("When you search, your titles and search location are sent to job sources.")
     print("This starter is for US-based searches. It searches remote jobs, with local jobs optional.")
-    print("Use full job titles and skills as they appear in postings; separate each with a comma.")
+    print("Use job titles and skills as they appear in postings; separate each with a comma.")
+    print("A title also matches longer ones (\"Product Manager\" finds \"Senior Product Manager\"), and "
+          "\"Full Stack\", \"Front End\" and \"Back End\" match every spelling.")
     try:
-        titles = _list("Job titles you want (e.g. Product Manager, Project Manager): ")
-        skills = _list("Your skills (at least 3, e.g. planning, communication, budgeting): ", minimum=3)
         while True:
-            city = input("US city and state for local jobs (e.g. Austin, TX), or Enter for remote only: ").strip()
-            if _valid_city(city):
-                break
-            print("Please start with a city name, e.g. Austin, TX.")
-        nearby = _list("Nearby city names without the state, separated by commas (e.g. Round Rock, Cedar Park), "
-                       "or Enter for none: ", minimum=0) if city else []
-        salary = _number("Minimum annual salary in USD (Enter for no minimum): ", 0)
-        years = _number("Maximum years of experience a job may require (Enter for no limit): ", 99)
+            answers = _ask_once()
+            print("\nYour search:\n" + summary(*answers))
+            if input("Save this search? [Y/n] ").strip().lower() in ("", "y", "yes"):
+                return answers
+            print("\nLet's go through the questions again.")
     except (EOFError, KeyboardInterrupt):
         return None
-    return titles, skills, city, nearby, salary, years
 
 
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
-        prog="python -m job_search_pipeline.commands.setup",
+        prog="job-search setup",
         description="Create a starter config.json. With no flags it asks questions; with --titles and --skills it "
-                    "runs without prompts (for scripts and AI agents). It never replaces an existing config.",
+                    "runs without prompts (for scripts and AI agents). It never replaces an existing config. "
+                    "--add-titles, --add-skills and --add-nearby extend an existing config instead.",
     )
     parser.add_argument("--titles", help='job titles, comma-separated (e.g. "Product Manager, Project Manager")')
     parser.add_argument("--skills", help="at least 3 skills, comma-separated")
@@ -137,6 +210,10 @@ def _parse_args(argv):
     parser.add_argument("--min-salary", default="", help="minimum annual salary in USD (omit for no minimum)")
     parser.add_argument("--max-years", default="", help="most years of experience a job may require "
                                                         "(omit for no limit)")
+    update = parser.add_argument_group("extend an existing config")
+    update.add_argument("--add-titles", help="job titles to add to the search, comma-separated")
+    update.add_argument("--add-skills", help="skills to add to the score, comma-separated")
+    update.add_argument("--add-nearby", help="nearby city names to count as local, comma-separated")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the config that would be written and write nothing")
     return parser, parser.parse_args(argv)
@@ -155,24 +232,162 @@ def _answers_from_flags(parser, args):
         parser.error('--city must start with a city name, e.g. "Austin, TX"')
     if salary is None or years is None:
         parser.error("--min-salary and --max-years take a whole number of 0 or more")
+    if args.nearby and not city:
+        print("Note: --nearby is ignored without --city.", file=sys.stderr)
     return titles, skills, city, _split(args.nearby) if city else [], salary, years
+
+
+def config_path():
+    """The config the pipeline will read, resolved exactly as config.py does (no ~ expansion)."""
+    return os.path.abspath(os.environ.get("JOB_PIPELINE_CONFIG") or os.path.join(ROOT_DIR, "config.json"))
+
+
+def save_config(path, config):
+    """Write `config` to `path` atomically, first copying an existing file to `<path>.bak`. Returns the backup
+    path, or None when there was nothing to back up."""
+    backup = None
+    if os.path.exists(path):
+        backup = path + ".bak"
+        shutil.copy2(path, backup)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(config, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return backup
+
+
+def _current(config, section, key):
+    """A setting from `config`, or its built-in default when the config leaves it out."""
+    value = (config.get(section) or {}).get(key)
+    return json.loads(json.dumps(DEFAULTS.get(section, {}).get(key))) if value is None else value
+
+
+def _append(values, new, key=str.casefold):
+    seen = {key(v) for v in values}
+    added = [v for v in new if key(v) not in seen]
+    return [*values, *added], added
+
+
+def extend_config(config, titles=(), skills=(), nearby=()):
+    """(updated copy of `config`, notes): `titles`, `skills` and `nearby` added to every field derived from them.
+    A hand-written hn_role_pattern or jd_local_metro_pattern is left alone, with a note."""
+    config = json.loads(json.dumps(config))
+    notes = []
+    if titles:
+        sources, title_cfg = config.setdefault("sources", {}), config.setdefault("titles", {})
+        old_patterns = _current(config, "titles", "target_patterns")
+        sources["search_terms"], added = _append(_current(config, "sources", "search_terms"), titles)
+        new = [t for t in titles if _phrase(t) not in old_patterns]
+        title_cfg["target_patterns"] = [*old_patterns, *[_phrase(t) for t in new]]
+        title_cfg["strong_target_patterns"], _ = _append(_current(config, "titles", "strong_target_patterns"),
+                                                         [_strong_phrase(t) for t in new], key=str)
+        hn = (config.get("titles") or {}).get("hn_role_pattern")
+        if hn is None or hn == _hn_pattern(old_patterns):
+            title_cfg["hn_role_pattern"] = _hn_pattern(title_cfg["target_patterns"])
+        elif new:
+            notes.append("titles.hn_role_pattern is hand-written, so it was left alone; add the new titles to it "
+                         "yourself if you want them found in Hacker News's \"Who is hiring?\" thread.")
+        notes.append(f"Added titles: {', '.join(added) or 'none (all already there)'}")
+    if skills:
+        scoring = config.setdefault("skills_and_scoring", {})
+        scoring["core_strengths"], added = _append(_current(config, "skills_and_scoring", "core_strengths"),
+                                                   [s.lower() for s in skills])
+        scoring["detect_stack_keywords"], _ = _append(
+            _current(config, "skills_and_scoring", "detect_stack_keywords"), skills)
+        notes.append(f"Added skills: {', '.join(added) or 'none (all already there)'}")
+    if nearby:
+        location = config.setdefault("location", {})
+        if not location.get("local_display_name"):
+            raise ValueError("this config has no local city (location.local_display_name), so there is nothing "
+                             "to add nearby cities to; set it up with --city first")
+        old_patterns = _current(config, "location", "local_metro_patterns")
+        location["local_metro_patterns"], added = _append(
+            old_patterns, [re.escape(n.lower()) for n in nearby if n.upper() not in US_STATE_CODES], key=str)
+        jd = location.get("jd_local_metro_pattern")
+        if jd is None or jd == _metro_pattern(old_patterns):
+            location["jd_local_metro_pattern"] = _metro_pattern(location["local_metro_patterns"])
+        elif added:
+            notes.append("location.jd_local_metro_pattern is hand-written, so it was left alone; add the new "
+                         "cities to it yourself.")
+        notes.append(f"Added nearby cities: {', '.join(n for n in nearby if re.escape(n.lower()) in added) or 'none'}")
+    return config, notes
+
+
+def _extend(parser, args, path):
+    """--add-titles / --add-skills / --add-nearby on the existing config. Returns an exit code."""
+    if args.titles is not None or args.skills is not None:
+        parser.error("use --add-titles/--add-skills/--add-nearby without --titles/--skills")
+    if not os.path.exists(path):
+        print(f"No config at {path} yet. Run `uv run job-search setup` first; the --add-* flags extend an "
+              "existing one.")
+        return 1
+    try:
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f)
+    except (OSError, ValueError) as e:
+        print(f"Could not read {path}: {e}", file=sys.stderr)
+        return 1
+    try:
+        updated, notes = extend_config(config, _split(args.add_titles or ""), _split(args.add_skills or ""),
+                                       _split(args.add_nearby or ""))
+    except ValueError as e:
+        parser.error(str(e))
+    for note in notes:
+        print(note)
+    if args.dry_run:
+        print(json.dumps(updated, indent=2, ensure_ascii=False))
+        return 0
+    if updated == config:
+        print("Nothing to change.")
+        return 0
+    backup = save_config(path, updated)
+    print(f"\nSaved {path} (previous version in {os.path.basename(backup)}).")
+    print("Title and city changes need a full search to take effect; skill changes can be re-scored in seconds "
+          "with `uv run job-search --skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`.")
+    return 0
+
+
+def _next_steps(skills):
+    lines = ["", "Next, check the setup and run your first search (it takes several minutes):",
+             "  uv run job-search --check", f"  {FIRST_SEARCH}",
+             "Then open data/digest.html in your browser.",
+             ("The starter matches title phrases and scores on keywords, so results may need tuning: add titles "
+              "or skills later with `uv run job-search setup --add-titles ...` or `--add-skills ...`.")]
+    if len(skills) < GOOD_SKILL_COUNT:
+        lines.append(f"Tip: you gave {len(skills)} skills; {GOOD_SKILL_COUNT}-10 find far more good matches.")
+    return "\n".join(lines)
 
 
 def main(argv=None):
     parser, args = _parse_args(sys.argv[1:] if argv is None else argv)
+    extending = any(v is not None for v in (args.add_titles, args.add_skills, args.add_nearby))
+    if extending:
+        load_env_files()
+        return _extend(parser, args, config_path())
     from_flags = args.titles is not None or args.skills is not None
     answers = _answers_from_flags(parser, args) if from_flags else None
     if args.dry_run and not from_flags:
-        parser.error("--dry-run needs --titles and --skills")
+        parser.error("--dry-run needs --titles and --skills (or an --add-* flag)")
+    if from_flags:
+        warning = non_us_warning(answers[2])
+        if warning:
+            print(f"Note: {warning}", file=sys.stderr)
     if args.dry_run:
         print(json.dumps(make_config(*answers), indent=2, ensure_ascii=False))
         return 0
 
     load_env_files()
-    # Resolved exactly as config.py does (no ~ expansion), so setup writes the file the pipeline will read
-    path = os.path.abspath(os.environ.get("JOB_PIPELINE_CONFIG") or os.path.join(ROOT_DIR, "config.json"))
+    path = config_path()
     if os.path.exists(path):
         print(f"Setup stopped: {path} already exists. Your settings were not changed.")
+        print("To add titles, skills or nearby cities to it, use `uv run job-search setup --add-titles ...` "
+              "(or --add-skills / --add-nearby). To start over, move it aside first.")
         return 1
 
     if answers is None:
@@ -193,8 +408,7 @@ def main(argv=None):
         print(f"Could not write {path}: {e}", file=sys.stderr)
         return 1
     print(f"\nSaved your search to {path}.")
-    print("Next: install dependencies, then run the first search shown in the README.")
-    print("The starter uses exact title phrases and keyword scores; results may need tuning.")
+    print(_next_steps(answers[1]))
     return 0
 
 

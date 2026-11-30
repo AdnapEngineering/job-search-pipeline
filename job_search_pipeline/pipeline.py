@@ -216,7 +216,7 @@ def parse_args(argv=None):
     default_min_score = int(_SKILLS_CFG["min_sync_score"])
     default_review_score = int(_SKILLS_CFG["min_review_score"])
 
-    parser = argparse.ArgumentParser(prog="python3 -m job_search_pipeline",
+    parser = argparse.ArgumentParser(prog="job-search",
                                      description="End-to-End Automated Job Search Pipeline")
     parser.add_argument("--check", action="store_true",
                         help="Check the setup (config, profile, AI reviewer, Notion, Obsidian, outputs) and exit without running")
@@ -429,6 +429,25 @@ def record_source_health(eval_results):
     return health
 
 
+FEW_MATCHES = 5
+
+
+def few_matches_hint(eval_results, limit=3):
+    """Lines saying why postings were dropped, for a run with fewer than FEW_MATCHES matches; else []."""
+    if len(eval_results["top_matches"]) >= FEW_MATCHES:
+        return []
+    drops = eval_results.get("dropped_by_rule") or []
+    lines = ["Few matches. The rules that dropped the most postings that had a matching title:"] if drops else []
+    for d in drops[:limit]:
+        lines.append(f"  {d['count']:,} × {d.get('label') or d['rule']}")
+        ex = (d.get("examples") or [None])[0]
+        if ex:
+            lines.append(f"      e.g. {ex.get('company')} · {ex.get('title')}: {ex.get('url')}")
+    lines.append("See why any posting was dropped: uv run job-search --explain 'URL'. Missing title spellings and "
+                 "too few skills are the usual causes: uv run job-search setup --add-titles ... / --add-skills ...")
+    return lines
+
+
 def print_match_summary(eval_results, min_score):
     matches = eval_results["top_matches"]
     tally = match_tally(matches, min_score)
@@ -441,6 +460,8 @@ def print_match_summary(eval_results, min_score):
     details += [f"{tally['third_party']} from third-party posters"] if tally["third_party"] else []
     print("  " + "; ".join(details))
     print(f"Manual reviews needed: {len(eval_results.get('manual_reviews', []))}")
+    for line in few_matches_hint(eval_results):
+        print(line)
 
 
 def run(args):
@@ -537,8 +558,8 @@ def main():
         from job_search_pipeline.commands.init_config import init_config
         sys.exit(init_config(args.init_config, output=args.init_output, force=args.force))
     if not os.path.exists(CONFIG_PATH):
-        sys.exit(f"No config found at {CONFIG_PATH}. Run `uv run python -m job_search_pipeline.commands.setup` to create one, "
-                 "then run `uv run python -m job_search_pipeline --check`.")
+        sys.exit(f"No config found at {CONFIG_PATH}. Run `uv run job-search setup` to create one, "
+                 "then run `uv run job-search --check`.")
     try:
         run(args)
     except Exception as e:
