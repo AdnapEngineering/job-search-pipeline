@@ -1,4 +1,9 @@
-# Candidate Profile (copy this template to `candidate_profile.md` and edit the copy; `review.py` reads it and changes automatically invalidate cached verdicts)
+# Candidate Profile
+
+<!-- Copy this template to candidate_profile.md and edit the copy, replacing every [bracketed] placeholder.
+     The AI review grades each posting against it; an unedited copy is not used. Text inside these comment
+     markers is never sent to the reviewer. Editing the profile makes cached verdicts out of date, and they
+     are redone on the next run. -->
 
 [Candidate Name / Role Summary]. Based in [Your City, State]. Seeking [Remote / Local Metro] opportunities.
 

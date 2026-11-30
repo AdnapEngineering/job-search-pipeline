@@ -5,8 +5,20 @@ The files are `$JOB_SEARCH_ENV_FILE` (optional, any path) and then `.env` in the
 Kept free of pipeline imports: it runs before config.py reads JOB_PIPELINE_CONFIG.
 """
 import os
+import re
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Variables whose example values (from .env.example or the README) must never be used: a copied-but-unedited
+# NOTIFY_URL would post matches to a public ntfy topic, and a dummy Notion id would turn the Notion sync on
+PLACEHOLDER_CHECKED_KEYS = {"NOTION_TOKEN", "NOTION_API_KEY", "NOTION_DATABASE_ID", "NOTIFY_URL", "OBSIDIAN_VAULT",
+                            "JOB_PIPELINE_CONFIG"}
+_PLACEHOLDER_RE = re.compile(r"your[-_ ]|^[0-]+$|/path/to/", re.IGNORECASE)
+
+
+def is_placeholder(key, value):
+    """True when `value` is still an example value for `key` (e.g. `ntn_your_secret_token`, an all-zero id)."""
+    return key in PLACEHOLDER_CHECKED_KEYS and bool(value) and bool(_PLACEHOLDER_RE.search(value))
 
 
 def env_files(environ=None):
@@ -34,11 +46,18 @@ def read_env_file(path):
     return values
 
 
+def placeholder_entries(environ=None, files=None):
+    """(path, key) for every env-file line still holding an example value; those lines are ignored."""
+    env = os.environ if environ is None else environ
+    return [(path, key) for path in (env_files(env) if files is None else files)
+            for key, value in read_env_file(path).items() if is_placeholder(key, value)]
+
+
 def effective_env(environ=None, files=None):
-    """The process environment with the env files laid over it."""
+    """The process environment with the env files laid over it; example values in the files are skipped."""
     env = dict(os.environ if environ is None else environ)
     for path in env_files(env) if files is None else files:
-        env.update(read_env_file(path))
+        env.update({k: v for k, v in read_env_file(path).items() if not is_placeholder(k, v)})
     return env
 
 

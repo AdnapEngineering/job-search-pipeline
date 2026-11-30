@@ -103,7 +103,7 @@ class DemoOutputTests(unittest.TestCase):
 
     def test_match_summary_leaves_out_zero_counts(self):
         output = io.StringIO()
-        with contextlib.redirect_stdout(output):
+        with contextlib.redirect_stdout(output), patch.object(run_pipeline, "FEW_MATCHES", 0):
             run_pipeline.print_match_summary({"top_matches": [{"score": 90}, {"score": 60}]}, 80)
         self.assertEqual(output.getvalue(), "\nOpen matches: 2\n  1 at 80%+\nManual reviews needed: 0\n")
 

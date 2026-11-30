@@ -19,39 +19,24 @@ Every run also writes a page of matches you can open in a browser, with no accou
 
 Get a first list in your browser without Notion, an AI account, or notifications. The guided setup is for **US-based searches**; other countries need [additional configuration](docs/configuration.md#location-rules).
 
-1. Install Git and [uv](https://docs.astral.sh/uv/getting-started/installation/) for your system ([macOS](#macos), [Windows](#windows) or [Linux](#linux) below). uv downloads a suitable Python (3.13 or newer) for you, so you don't need to install Python yourself.
-2. In a terminal, paste these commands, then answer the setup questions when prompted:
+**Using an AI coding agent?** You can skip these steps: open the clone in Claude Code, Codex or another agent and ask it to set up your search. [`AGENTS.md`](AGENTS.md) walks it through the same steps: it runs setup with flags instead of prompts, runs your first search, then drafts `candidate_profile.md` from your resume for you to check.
 
-```bash
-git clone https://github.com/AdnapEngineering/job-search-pipeline.git
-cd job-search-pipeline
-uv run python -m job_search_pipeline.commands.setup
-```
+### 1. Install Git and uv
 
-Setup never replaces an existing config. Your answers are stored locally; searches send your job titles and search location to job sources.
+uv downloads a suitable Python (3.13 or newer) for you, so you don't need to install Python yourself.
 
-**Using an AI coding agent?** Open the clone in Claude Code, Codex or another agent and ask it to set up your search. [`AGENTS.md`](AGENTS.md) walks it through the same steps: it runs setup with flags instead of prompts, runs your first search, then drafts `candidate_profile.md` from your resume for you to check.
-
-3. When setup finishes, paste these commands:
-
-```bash
-uv run python -m job_search_pipeline --check
-uv run python -m job_search_pipeline --no-notion --no-llm-review --no-notify
-```
-
-The check may warn that optional AI features are missing; that is fine for this first search. When the search finishes, open `data/digest.html` in your browser: `open data/digest.html` on macOS, `explorer.exe "$(wslpath -w data/digest.html)"` on Windows (WSL), `xdg-open data/digest.html` on Linux.
-
-`uv run` installs the locked dependencies into `.venv` on first use and runs each command with that environment's Python. If you prefer, run `uv sync` once, then `source .venv/bin/activate` and use `python3` in place of `uv run python`.
-
-#### macOS
+<details>
+<summary><b>macOS</b></summary>
 
 1. Open **Terminal** (Cmd+Space, type "Terminal").
 2. Install Apple's command-line developer tools, which include Git: run `xcode-select --install` and click **Install** in the dialog. Skip this if `git --version` already prints a version.
 3. Install uv: `curl -LsSf https://astral.sh/uv/install.sh | sh`, then close and reopen Terminal.
 
-Use `uv run python` as shown above rather than the system `python3`: the one bundled with Apple's developer tools can be older than 3.13.
+Use `uv run` as shown below rather than the system `python3`: the one bundled with Apple's developer tools can be older than 3.13.
+</details>
 
-#### Windows
+<details>
+<summary><b>Windows</b></summary>
 
 The pipeline and its scheduling scripts (`run_job_search.sh`, cron) are written for macOS and Linux, so on Windows run it inside **WSL** (Windows Subsystem for Linux):
 
@@ -65,24 +50,59 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
 Run every command in this README from the Ubuntu window. Clone into your Linux home folder (the default when Ubuntu opens), not under `/mnt/c/`, which is much slower. To open files from Windows, use `explorer.exe .` to show the current folder in File Explorer.
+</details>
 
-#### Linux
+<details>
+<summary><b>Linux</b></summary>
 
 Install Git with your package manager (for example `sudo apt install git` on Debian or Ubuntu), then install uv: `curl -LsSf https://astral.sh/uv/install.sh | sh`.
+</details>
 
-The starter looks for the exact title phrases you enter and scores jobs by matching your skills. Add title variations and several specific skills for better results. It searches remote roles, plus local roles if you enter a city; remote roles restricted to other states or time zones are not automatically excluded. Some default sources focus on software jobs, so coverage varies by career. Existing filters also reject jobs requiring security clearance or a foreign language by default. See [Configuration](docs/configuration.md) to adjust these rules or search outside the US.
+### 2. Get the code and answer the setup questions
+
+```bash
+git clone https://github.com/AdnapEngineering/job-search-pipeline.git
+cd job-search-pipeline
+uv run job-search setup
+```
+
+The first `uv run` downloads Python and the dependencies into `.venv`, which needs internet and takes a minute. Setup then asks for your job titles, skills, an optional city, pay floor and years of experience, shows a summary, and saves `config.json` when you confirm. It never replaces an existing config. Your answers are stored locally; searches send your job titles and search location to job sources.
+
+### 3. Check it and run your first search
+
+```bash
+uv run job-search --check
+uv run job-search --no-notion --no-llm-review --no-notify
+```
+
+The check may warn that optional AI features are missing; that is fine for this first search. The search streams about 1.3 million job-board rows and usually takes **several minutes**: leave it running until it prints `Pipeline complete.` Then open `data/digest.html` in your browser: `open data/digest.html` on macOS, `explorer.exe "$(wslpath -w data/digest.html)"` on Windows (WSL), `xdg-open data/digest.html` on Linux.
+
+### What to expect, and if you get few matches
+
+The starter matches the title phrases you entered (a longer title still matches: "Product Manager" finds "Senior Product Manager", and "Full Stack", "Front End" and "Back End" match every spelling) and scores jobs by your skills. It searches remote roles, plus local roles if you entered a city; remote roles restricted to other states or time zones are not automatically excluded. Some default sources focus on software jobs, so coverage varies by career, and the filters reject jobs requiring security clearance or a foreign language by default.
+
+Few or no matches on a first run is common. The run prints the rules that dropped the most postings, and `uv run job-search --explain 'URL'` traces any posting through every rule. The usual fixes are more title spellings and more skills (6-10 specific ones find far more than 3), which setup adds to your existing config without hand-editing:
+
+```bash
+uv run job-search setup --add-titles "Software Engineer, Fullstack, Product Engineer"
+uv run job-search setup --add-skills "PostgreSQL, GraphQL, AWS"
+uv run job-search setup --add-nearby "Round Rock, Cedar Park"   # more cities that count as local
+```
+
+Each keeps a copy of the previous config in `config.json.bak`. New skills can be re-scored in seconds against the postings already fetched (`uv run job-search --skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`); new titles or cities need a full search. See [Configuration](docs/configuration.md) for every other rule, or to search outside the US.
 
 ---
 
 ## Contents
 
 - [Quickstart](#quickstart)
-- [How it works](#how-it-works) and [how scores are calculated](#how-scores-are-calculated)
+- [How it works](#how-it-works)
 - [Setup](#setup): [updating](#updating), [install options](#install-options), [your config and profile](#your-config-and-profile), [environment variables](#environment-variables), [checking the setup](#checking-the-setup)
 - [Running it](#running-it): [a search](#running-a-search), [cron](#cron), [tests](#tests)
 
 More in [`docs/`](docs):
 
+- [How it works](docs/how-it-works.md): the five stages and how scores are calculated
 - [Configuration](docs/configuration.md): `candidate_profile.md`, every `config.json` setting, location rules, the AI reviewer and its spending caps
 - [Outputs](docs/outputs.md): Notion, Obsidian, a text file instead of Notion, and the HTML digest
 - [Usage](docs/usage.md): every flag, tracing why a posting was dropped, and troubleshooting
@@ -93,85 +113,7 @@ More in [`docs/`](docs):
 
 ## How it works
 
-```
-┌────────────────────────────────────────────────────────────────────────────┐
-│ 1. Fetch & filter (sources/: filter.py, linkedin_indeed.py, job_boards.py) │
-│    • Streams gzipped ATS chunks (~1.3M rows), LinkedIn, Indeed, Glassdoor  │
-│      (optional), Remote OK, Jobicy, Himalayas, We Work Remotely, and HN    │
-│      Who's Hiring.                                                         │
-│    • The ATS feed changes once a day, so its filtered result is cached     │
-│      (data/github_feed_cache.json) and reused until a new snapshot or a    │
-│      config change; later runs that day skip the download.                 │
-│    • Applies fast pre-filters (recency, company/recruiter exclusions,      │
-│      location/remote eligibility, title matching, salary floor).           │
-│    • Re-points aggregator reposts (LinkedIn/Indeed) to the company's own   │
-│      direct ATS URL and deduplicates against blocklist.json.               │
-└─────────────────────────────────────┬──────────────────────────────────────┘
-                                      ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│ 2. Fetch job descriptions (scrape.py)                                      │
-│    • Fetches each new posting's full description; ones that failed with    │
-│      an error last time are tried again.                                   │
-│    • Queries structured JSON APIs first (Ashby, Lever, Greenhouse,         │
-│      BambooHR, Workday CXS) before HTML fallback.                          │
-│    • Detects closed/expired postings, separates requirements sections      │
-│      from company boilerplate, and extracts matched skills.                │
-└─────────────────────────────────────┬──────────────────────────────────────┘
-                                      ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│ 3. Rules and keyword scoring (evaluate.py)                                 │
-│    • Runs 19 drop rules over the full description; the first that fails    │
-│      is recorded (dropped_by_rule, --explain URL).                         │
-│    • Screens JD body for hidden onsite/hybrid/foreign-residency rules,     │
-│      and remote roles limited to other states/time zones.                  │
-│    • Distinguishes hard requirements from "nice-to-have / preferred"       │
-│      sections and multi-language alternatives ("Skill A or Skill B").      │
-│    • Enforces YOE ceilings (ignoring degree-equivalency boilerplate).      │
-│    • Computes a 0–100% keyword score and deduplicates by company|title.    │
-└─────────────────────────────────────┬──────────────────────────────────────┘
-                                      ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│ 4. AI review (review.py)                                                   │
-│    • Reuses cached reviews (also for reposts), records token/USD spend,    │
-│      and stops at the configured per-run / per-day caps.                   │
-│    • Optional two-pass fleet (triage_model): fast Pass-1 triage screens    │
-│      out hard blockers before Pass-2 runs deep 12-point rubric grading.    │
-│    • Drops roles already in Notion blocklists before spending LLM quota.   │
-│    • Grades each match against candidate_profile.md on a 12-point rubric:  │
-│      hard_reqs (0–4), core_work (0–3), evidence (0–3), level (0–2).        │
-│    • Verifies verbatim evidence_quote against the JD to prevent            │
-│      made-up evidence; Python computes the final Match % and verdict.      │
-└─────────────────────────────────────┬──────────────────────────────────────┘
-                                      ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│ 5. Outputs and notifications (outputs/: notion.py, obsidian.py,            │
-│    text_export.py, html_digest.py)                                         │
-│    • Rewrites data/digest.html, a self-contained page of matches.          │
-│    • Syncs qualified matches (>= min_score) to a Notion database, writes   │
-│      them as notes in an Obsidian vault, and/or appends them to a .txt log.│
-│    • Appends output URLs and company|title keys to persistent blocklists.  │
-│    • Updates the Notion Callout / Obsidian summary note, saves Markdown    │
-│      summary, and sends a push notification with source-health warnings.   │
-└────────────────────────────────────────────────────────────────────────────┘
-```
-
-### How scores are calculated
-
-A posting gets two scores. Stage 3 computes a **keyword score** from the JD text; Stage 4's AI review then replaces it with the final **Match %**, which is what `--min-score` and the outputs use. Default values are shown; every one is a setting in `config.json`.
-
-| | Stage 3: keyword score (`evaluate.py`) | Stage 4: Match % (`review.py`) |
-| :--- | :--- | :--- |
-| **Start** | `base_score` (20) | `round(100 × (hard_reqs + core_work + evidence + level) / 12)`, graded 0–4, 0–3, 0–3, 0–2 (`llm_review.components`) |
-| **Add** | Title credit: a `primary_role_groups` match (its `points`, 20) or a `strong_target_patterns` match (20); a generic title with your core stack scores 10, or 20 when the JD shows enough target work (`generic_body_signal_min`) |  |
-| | `core_strengths`: 5 each (`core_strength_points`, or a skill's own weight in `core_strength_weights`), up to `core_strengths_cap` (40) |  |
-| | `focus_keywords`: their weights, up to `domain_score_cap` (30); synonyms listed together in `focus_keyword_groups` count once, at the group's highest weight |  |
-| **Subtract** | `soft_skill_penalty` (5) for each excluded skill listed as optional, up to `soft_skill_penalty_cap` (15); each `penalized_keywords` weight (not when the term is only offered beside an accepted skill, as in "React, Vue or Angular"); each matching `hard_ask_penalties` entry; `top_yoe_penalty` (10) when the JD asks `max_min_yoe`+ years | `pay_midpoint_penalty` (10) when the pay band's midpoint is under `min_salary` (unless its top reaches `pay_midpoint_max_cap`); an evidence grade of 3 without a verbatim quote from the JD counts as 2 |
-| **Cap** | 100 | `blocker_cap` (30) when hard_reqs is 0 or logistics fail; `level_mismatch_cap` when level is 0; `core_work_caps` per core_work grade (default 30 at 0, 65 at 1); the pay-floor cap when the band tops out under `min_salary` (see [`compensation`](docs/configuration.md)) |
-| **Then** | ≥ `strong_floor` (75): Strong; ≥ `secondary_floor` (55): Secondary; below: dropped. Matches ≥ `--review-min-score` (55) go to the AI review | ≥ `apply_min_score` (follows `min_sync_score`, 80): **APPLY**; ≥ `stretch_min_score` (50): **STRETCH**; below: **SKIP** (listed as filtered by AI review). APPLY is what gets synced at the default `--min-score`. Equal Match % sort by keyword score |
-
-For example, a posting whose title matches a primary role group, that names 6 of your core strengths (5 points each) and one 15-point focus keyword, and that asks for `max_min_yoe`+ years scores 20 + 20 + 30 + 15 − 10 = **75** (Strong), so it goes to review. The reviewer grades hard_reqs 3, core_work 3, evidence 3 (with a verified quote) and level 2: 11/12 = **92%**, APPLY, synced. Had its pay midpoint been under your floor, it would be 82%: still APPLY. Had the reviewer graded hard_reqs 0, it would be capped at 30%: SKIP.
-
-With `--no-llm-review` (or no AI reviewer installed), the keyword score is the Match %. Cached reviews are rescored from their stored grades on every run, so changing these settings never requires new reviews.
+Each run goes through five stages: **fetch and filter** postings from every source on your location, title, pay and company rules; **fetch the full description** of each new one; apply **drop rules and a keyword score** from your skills; have an **AI reviewer** grade the best matches against `candidate_profile.md` (optional); and write the **outputs** (HTML digest, Notion, Obsidian, text file, phone notification). [How it works](docs/how-it-works.md) has a diagram of the stages and [how scores are calculated](docs/how-it-works.md#how-scores-are-calculated).
 
 ---
 
@@ -190,7 +132,7 @@ Your settings live in `config.json` and your background in `candidate_profile.md
 
 ### Install options
 
-The Quickstart's `uv sync` is all a run needs ([install uv](https://docs.astral.sh/uv/getting-started/installation/) first). It installs the exact versions pinned in `uv.lock` into `.venv`, the same ones CI tests, plus ruff for development (`uv sync --no-dev` leaves it out) and a `job-search` command, same as `python3 -m job_search_pipeline`. `run_job_search.sh` uses `.venv`'s Python automatically when it exists, even from cron, and runs `uv sync --locked` first when uv is installed, so a pull that changes `uv.lock` reaches cron on its next run.
+The Quickstart's first `uv run` is all a run needs ([install uv](https://docs.astral.sh/uv/getting-started/installation/) first); `uv sync` does the same without running anything. It installs the exact versions pinned in `uv.lock` into `.venv`, the same ones CI tests, plus ruff for development (`uv sync --no-dev` leaves it out) and the `job-search` command (`uv run job-search`, or plain `job-search` with `.venv` activated), same as `python3 -m job_search_pipeline`. `run_job_search.sh` uses `.venv`'s Python automatically when it exists, even from cron, and runs `uv sync --locked` first when uv is installed, so a pull that changes `uv.lock` reaches cron on its next run.
 
 Without uv, install into a virtualenv with pip. This resolves the version ranges in `pyproject.toml` instead of the lockfile, so it can pick newer releases than CI has tested:
 
@@ -202,9 +144,17 @@ pip install ruff==0.17.6      # for development (see Tests)
 
 ### Your config and profile
 
-For a guided first config, run `uv run python -m job_search_pipeline.commands.setup` (or `python3 -m job_search_pipeline.commands.setup` inside an activated `.venv`). It creates a small `config.json` without requiring AI or editing JSON. It does not replace an existing config. To skip the questions (in a script, or for an AI agent), pass the answers as flags: `--titles`, `--skills` (at least 3), and optionally `--city`, `--nearby`, `--min-salary` and `--max-years`; add `--dry-run` to print the config without writing it. `--help` lists them. To change it later, edit it as described in [Configuration](docs/configuration.md); to start over, first move or rename your existing config.
+There are three ways to make `config.json`:
 
-Alternatively, create the full template and optional profile manually:
+| You are | Use |
+| :--- | :--- |
+| Starting out (US search) | `uv run job-search setup`: a few questions, no AI or JSON editing |
+| Ready to let the AI reviewer tune it | `--init-config` (below), once `candidate_profile.md` is written |
+| Searching outside the US, or want every setting | copy `config.example.json` and edit it ([Configuration](docs/configuration.md)) |
+
+Setup asks its questions, shows a summary and writes a small `config.json` when you confirm; it never replaces an existing one. To skip the questions (in a script, or for an AI agent), pass the answers as flags: `--titles`, `--skills` (at least 3), and optionally `--city`, `--nearby`, `--min-salary` and `--max-years`; add `--dry-run` to print the config without writing it. `--help` lists them. Titles, skills and nearby cities can be added to an existing config later with `--add-titles`, `--add-skills` and `--add-nearby` (each with `--dry-run` too), which keep the search terms and every title and city pattern in step and save the previous version as `config.json.bak`. For anything else, edit it as described in [Configuration](docs/configuration.md); to start over, first move or rename your existing config.
+
+To create the full template and optional profile manually:
 
 ```bash
 cp config.example.json config.json         # or draft it with --init-config (below)
@@ -218,11 +168,11 @@ Edit the copies, not the templates: see [Configuration](docs/configuration.md).
 To skip most of the hand-editing, write `candidate_profile.md` first and let the AI reviewer's CLI draft the career-specific settings from it, optionally reading up to three postings you would want:
 
 ```bash
-uv run python -m job_search_pipeline --init-config                       # from candidate_profile.md alone
-uv run python -m job_search_pipeline --init-config URL1 URL2 URL3        # also learn from sample postings
+uv run job-search --init-config                       # from candidate_profile.md alone
+uv run job-search --init-config URL1 URL2 URL3        # also learn from sample postings
 ```
 
-It fills in `sources.search_terms`, the title patterns, `core_strengths` and their weights, `focus_keywords`, `hard_exclude_skills`, `max_min_yoe`, the AI review's `calibration_examples` and, when the profile says where you live, the location settings, on top of the template's career settings. Each field is type-checked and every regex compiled before anything is written; invalid ones are dropped and listed. The draft goes to `config.draft.json` (ignored by git), never over your `config.json`: review it, copy it over or merge in the parts you want, and run `--check`, which flags anything still at a placeholder (`sources.searches` always needs your city). It makes one call to the [configured provider](docs/configuration.md#ai-reviewer), with up to 10 minutes to answer. Until `config.json` exists a search run stops and says how to create it. Until `candidate_profile.md` exists the AI review is skipped (the placeholder profile is never sent to the LLM) and matches are output on their keyword scores.
+It fills in `sources.search_terms`, the title patterns, `core_strengths` and their weights, `focus_keywords`, `hard_exclude_skills`, `max_min_yoe`, the AI review's `calibration_examples` and, when the profile says where you live, the location settings, on top of the template's career settings. Each field is type-checked and every regex compiled before anything is written; invalid ones are dropped and listed. The draft goes to `config.draft.json` (ignored by git), never over your `config.json`: review it, copy it over or merge in the parts you want, and run `--check`, which flags anything still at a placeholder (`sources.searches` always needs your city). It makes one call to the [configured provider](docs/configuration.md#ai-reviewer), with up to 10 minutes to answer. Until `config.json` exists a search run stops and says how to create it. Until `candidate_profile.md` exists, and while it is still an unedited copy of the example, the AI review is skipped and matches are output on their keyword scores. Text inside `<!-- -->` comments in the profile is never sent to the reviewer.
 
 ### Environment variables
 
@@ -230,16 +180,9 @@ Secrets and machine-specific values go in `.env`, never in git:
 
 ```bash
 cp .env.example .env
-chmod +x run_job_search.sh
 ```
 
-```bash
-NOTION_TOKEN="ntn_your_secret_token"
-NOTION_DATABASE_ID="your-32-char-database-id"
-NOTIFY_URL="https://ntfy.sh/your-topic"
-```
-
-Every variable is optional; without them the pipeline still runs end to end and writes the HTML digest.
+Every line in `.env.example` is commented out: uncomment only the ones you use and put in your own values. Every variable is optional; without them the pipeline still runs end to end and writes the HTML digest. A line left at its example value (an all-zero database id, a value containing `your-`) is ignored and `--check` warns about it, so an unedited copy never turns on Notion or posts to the example ntfy topic. **ntfy topics are public:** anyone who knows the name can read it, so pick a long, random one.
 
 | Variable | What it sets | Config equivalent |
 | :--- | :--- | :--- |
@@ -248,18 +191,21 @@ Every variable is optional; without them the pipeline still runs end to end and 
 | `OBSIDIAN_VAULT` | Path of the Obsidian vault to write notes to (`obsidian.enabled` must still be true). | `obsidian.vault_path` |
 | `NOTIFY_URL` | `ntfy` topic URL for push notifications. | `notifications.notify_url` |
 | `JOB_PIPELINE_CONFIG` | Path of a different config file, e.g. one per career. |  |
+| `JOB_PIPELINE_PROXY` | HTTP proxy for LinkedIn and Glassdoor only, overriding `sources.proxy` (see [Data sources](docs/data-sources.md)). | `sources.proxy` (prefer the setting to keep it) |
 | `JOB_SEARCH_ENV_FILE` | Path of an extra env file read before `.env`, for secrets kept outside the clone. Set it in the environment (e.g. the crontab line), not in `.env`. |  |
 | `JOB_SEARCH_LOG_MAX_BYTES` | Size at which `data/cron_job_search.log` is trimmed (default 5 MB; `0` turns trimming off). Read by `run_job_search.sh` only, from the environment (not `.env`). |  |
 
-Every way of starting the pipeline (`run_job_search.sh`, cron, `python3 -m job_search_pipeline`, `job-search`, `--check`) reads `$JOB_SEARCH_ENV_FILE` when set and then `.env`. A value in `.env` wins over the other file, and a value in either file wins over one already exported in your shell.
+Every way of starting the pipeline (`run_job_search.sh`, cron, `python3 -m job_search_pipeline`, `job-search`, `--check`) reads `$JOB_SEARCH_ENV_FILE` when set and then `.env`. A value in `.env` wins over the other file, and a value in either file wins over one already exported in your shell, so a one-off `NOTIFY_URL=... uv run job-search` is overridden by a `NOTIFY_URL` in `.env`.
+
+The AI review needs no API key: it uses the CLI's own sign-in. Don't put `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` in `.env`: the env files are passed on to the CLI the review starts, which could then bill your API account instead of your subscription.
 
 ### Checking the setup
 
 ```bash
-uv run python -m job_search_pipeline --check
+uv run job-search --check
 ```
 
-The check fetches no jobs, spends no AI quota and writes nothing. It reports, one line each: Python version and installed dependencies; which config file is read, unknown keys (with a "did you mean" for typos) and career settings still at the template's placeholder values; whether `candidate_profile.md` exists; whether the AI reviewer's CLI is found; when Notion is configured, whether the token works and the database has every property the sync writes (its only network call); and, when Obsidian is on, whether the vault folder exists and is writable. It reads the same env files as a run: `$JOB_SEARCH_ENV_FILE` when set, then `.env`. It exits 1 when something would make a run fail (✗), and 0 when there are only warnings (!).
+The check fetches no jobs, spends no AI quota and writes nothing. It reports, one line each: Python version and installed dependencies; which config file is read, unknown keys (with a "did you mean" for typos), career settings still at the template's placeholder values, and any pattern that is not a valid regular expression (named by its key); `.env` lines still at an example value; whether `candidate_profile.md` exists; whether the AI reviewer's CLI is found, and whether cron would find it too; when Notion is configured, whether the token works and the database has every property the sync writes (its only network call); and, when Obsidian is on, whether the vault folder exists and is writable. It reads the same env files as a run: `$JOB_SEARCH_ENV_FILE` when set, then `.env`. It exits 1 when something would make a run fail (✗), and 0 when there are only warnings (!). Its last line says what to run next: the no-AI first search until one has run, then `./run_job_search.sh` with the AI review's spending caps.
 
 ---
 
@@ -271,23 +217,25 @@ The check fetches no jobs, spends no AI quota and writes nothing. It reports, on
 ./run_job_search.sh
 ```
 
-Or invoke the package directly with flags (`job-search` works the same after `pip install -e .`):
+The wrapper runs every configured output and, once `candidate_profile.md` exists, the AI review, which uses your AI CLI's subscription or account. By default it reviews at most 30 postings a run (the rest wait for later runs); see the [spending caps](docs/configuration.md#ai-review-spend-and-caps).
+
+Or run the package directly with flags:
 
 ```bash
 # Dry run: evaluate and generate Markdown without syncing to Notion or sending notifications
-uv run python -m job_search_pipeline --no-notion --no-notify --md-output data/latest_job_summary.md
+uv run job-search --no-notion --no-notify --md-output data/latest_job_summary.md
 
 # Re-evaluate already-scraped jobs in data/enriched_jobs.json after tweaking config.json
-uv run python -m job_search_pipeline --skip-fetch --skip-scrape --no-notion --no-notify --md-output data/latest_job_summary.md
+uv run job-search --skip-fetch --skip-scrape --no-notion --no-notify --md-output data/latest_job_summary.md
 
 # Skip the LLM review step (use Stage 3 keyword scores only)
-uv run python -m job_search_pipeline --no-llm-review --min-score 75
+uv run job-search --no-llm-review --min-score 75
 
 # Two-pass AI review fleet: use a fast model for Pass-1 blocker triage before Pass-2 deep grading
-uv run python -m job_search_pipeline --triage-model haiku
+uv run job-search --triage-model haiku
 
 # Auto-calibrate Stage 3 rules against cached AI reviews (Mine -> Propose -> Replay & Verify)
-uv run python -m job_search_pipeline --auto-calibrate
+uv run job-search --auto-calibrate
 ```
 
 ### Cron
@@ -299,6 +247,8 @@ To run at 7:10, 12:10 and 19:10:
 ```
 
 The wrapper appends every run to `data/cron_job_search.log` and writes the latest summary table to `data/latest_job_summary.md`. When the log passes 5 MB, the wrapper keeps its newest half at the start of the next run. Set `JOB_SEARCH_LOG_MAX_BYTES` on the crontab line to change the limit, or to `0` to turn trimming off (for example, to manage the file with `logrotate` instead).
+
+`run_job_search.sh` sets cron's `PATH` to the system folders plus `~/.local/bin`. An AI CLI installed elsewhere (through npm, nvm, or Homebrew on Apple silicon in `/opt/homebrew/bin`) is not found there, and a scheduled run then skips the AI review: set its full path in `llm_review` (`claude_path`, `codex_path` or `agy_path`; `--check` warns when this applies). On macOS, cron does not run while the laptop sleeps, and a missed run is not made up; a `launchd` agent with `StartCalendarInterval` runs it on wake instead.
 
 The ATS feed is refreshed once a day, usually between about 15:00 and 19:00 UTC; runs before that see the previous day's snapshot, and the pipeline warns when the feed is more than `sources.feed_stale_hours` (36) old.
 

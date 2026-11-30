@@ -1,19 +1,33 @@
 #!/usr/bin/env python3
 """Check that the pipeline is set up: dependencies, config, profile, AI reviewer, Notion, Obsidian, outputs.
 
-Run `uv run python -m job_search_pipeline --check` (or `uv run python -m job_search_pipeline.commands.check`). It fetches no jobs, spends no AI
+Run `uv run job-search --check` (or `uv run python -m job_search_pipeline.commands.check`). It fetches no jobs, spends no AI
 quota and writes nothing to Notion; the only network call is one read of the Notion database, when
 Notion is configured. Exits 1 when something would make a run fail, 0 otherwise.
 """
 import difflib
 import importlib.util
 import os
+import re
+import shutil
 import sys
 from urllib.parse import urlparse
 
-from job_search_pipeline.core.env import effective_env, read_env_file  # noqa: F401  (read_env_file: tests)
+from job_search_pipeline.core.env import (  # noqa: F401  (read_env_file: tests)
+    ROOT_DIR,
+    effective_env,
+    placeholder_entries,
+    read_env_file,
+)
 
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FIRST_SEARCH = "uv run job-search --no-notion --no-llm-review --no-notify"
+
+# The PATH run_job_search.sh sets, which is all cron gives it
+CRON_PATH = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin",
+             os.path.expanduser("~/.local/bin")]
+
+# Lists of regexes whose key names don't say "pattern"
+REGEX_LIST_KEYS = {"exclude_companies", "exclude_recruiters", "allow_recruiters"}
 
 # pip package -> import name, for every runtime dependency in pyproject.toml
 DEPENDENCIES = {"requests": "requests", "beautifulsoup4": "bs4", "aiohttp": "aiohttp", "pandas": "pandas",
@@ -68,6 +82,26 @@ def placeholder_issues(cfg, template):
             if (cfg.get(s) or {}).get(k) is not None and (cfg.get(s) or {}).get(k) == (template.get(s) or {}).get(k)]
 
 
+def regex_issues(cfg, where=""):
+    """"key: error" for every config regex that does not compile (keys naming a pattern, at any depth)."""
+    issues = []
+    for key, value in cfg.items():
+        path = f"{where}.{key}" if where else key
+        if isinstance(value, dict):
+            issues += regex_issues(value, path)
+        elif "pattern" in key or key in REGEX_LIST_KEYS:
+            items = value if isinstance(value, list) else [value]
+            for i, pattern in enumerate(items):
+                if not isinstance(pattern, str) or not pattern:
+                    continue
+                try:
+                    re.compile(pattern)
+                except re.error as e:
+                    label = f"{path}[{i}]" if isinstance(value, list) else path
+                    issues.append(f"{label}: {pattern!r} is not a valid regular expression ({e})")
+    return issues
+
+
 def check_python(report):
     v = sys.version_info
     if v < (3, 13):
@@ -98,7 +132,7 @@ def check_config(report):
     cfg = config.CFG
     if not os.path.exists(path):
         report.add(FAIL, "Config", f"no {os.path.relpath(path, ROOT_DIR) if path.startswith(ROOT_DIR) else path} yet; "
-                                   "run `uv run python -m job_search_pipeline.commands.setup` to create one")
+                                   "run `uv run job-search setup` to create one")
         return config, cfg
     report.add(OK, "Config", os.path.relpath(path, ROOT_DIR) if path.startswith(ROOT_DIR) else path)
     raw = config.load_json(path, default={}) or {}
@@ -107,7 +141,16 @@ def check_config(report):
     placeholders = placeholder_issues(raw, template)
     if placeholders:
         report.add(WARN, "Config", f"still the template's placeholder value: {', '.join(placeholders)}")
+    for issue in regex_issues(cfg):
+        report.add(FAIL, "Config", issue)
     return config, cfg
+
+
+def check_env_placeholders(report):
+    """Warn about env-file lines still holding an example value (they are ignored)."""
+    for path, key in placeholder_entries():
+        report.add(WARN, "Env file", f"{key} in {os.path.basename(path)} is still the example value, so it is "
+                                     "ignored; set your own value or comment the line out")
 
 
 def check_profile(report, config):
@@ -134,7 +177,7 @@ def check_ai_review(report, cfg, has_profile):
         executable = llm_review._cli_path(provider)
     except ValueError as e:
         report.add(FAIL, "AI review", str(e))
-        return
+        return False
     if not executable:
         if auto:
             report.add(WARN, "AI review", "no supported CLI (agy, claude or codex) was found, so matches go out on "
@@ -144,14 +187,49 @@ def check_ai_review(report, cfg, has_profile):
             report.add(WARN, "AI review", f"provider {provider!r} is set but its CLI was not found, so matches go "
                                           "out on keyword scores only; install and sign in to it, set its *_path "
                                           "in llm_review, or pick another provider (or \"auto\")")
-        return
+        return False
     detail = f"{provider}{' (auto-detected)' if auto else ''} via {executable}"
     model = llm_review.resolve_model(llm, provider)
     detail += f" (model {model})" if model else " (the CLI's default model)"
-    if has_profile:
-        report.add(OK, "AI review", detail)
-    else:
+    if not has_profile:
         report.add(WARN, "AI review", f"{detail} found, but skipped until candidate_profile.md exists")
+        return False
+    report.add(OK, "AI review", detail)
+    if missing_under_cron(llm, provider, executable):
+        key = f"llm_review.{llm_review.CLI_NAMES[provider]}_path"
+        report.add(WARN, "AI review", f"{executable} is not on the PATH run_job_search.sh uses under cron, so a "
+                                      f"scheduled run would skip the AI review; if you schedule it, set {key} "
+                                      f"to \"{executable}\"")
+    return True
+
+
+def missing_under_cron(llm, provider, executable):
+    """True when run_job_search.sh, with cron's PATH, would not find the CLI that was found here."""
+    import job_search_pipeline.review as llm_review
+    if llm.get(f"{llm_review.CLI_NAMES[provider]}_path"):
+        return False
+    if provider == "agy" and executable == os.path.expanduser(llm_review.DEFAULT_AGY):
+        return False
+    return shutil.which(os.path.basename(executable), path=os.pathsep.join(CRON_PATH)) is None
+
+
+def budget_line(cfg):
+    """The AI review caps in plain words."""
+    budget = (cfg.get("llm_review") or {}).get("budget") or {}
+    caps = [f"{k} {v}" for k, v in budget.items() if v]
+    return ("AI review caps: " + ", ".join(caps)) if caps else "AI review has no spending caps"
+
+
+def next_step(errors, config, cfg, ai_active):
+    """The closing hint, depending on whether a search has run yet."""
+    if errors:
+        return "Fix the problems (✗) before running."
+    if config is None or not os.path.exists(config.get_path("evaluated_jobs")):
+        return f"Ready for a first search (several minutes; no AI, Notion or alerts):\n  {FIRST_SEARCH}"
+    hint = "Ready to run: ./run_job_search.sh (every output that is configured, plus the AI review)"
+    if ai_active:
+        hint += f"\n{budget_line(cfg)} (llm_review.budget in config.json; see docs/configuration.md)"
+    return hint
 
 
 def check_notion(report, cfg, env):
@@ -166,8 +244,11 @@ def check_notion(report, cfg, env):
         report.add(FAIL, "Notion", f"{missing} is missing; set it in .env, or run with --no-notion")
         return
     import requests
-
-    import job_search_pipeline.outputs.notion as sync
+    try:
+        import job_search_pipeline.outputs.notion as sync
+    except re.error:  # it imports the rules, which compile the config's regexes; reported under Config
+        report.add(WARN, "Notion", "not checked until the invalid config pattern above is fixed")
+        return
     headers = {"Authorization": token if token.startswith("Bearer ") else f"Bearer {token}",
                "Notion-Version": notion.get("notion_version", sync.NOTION_VERSION)}
     try:
@@ -254,18 +335,19 @@ def run_checks():
     print("Setup check")
     report = Report()
     check_python(report)
+    config, cfg, ai_active = None, None, False
     if check_dependencies(report):
         env = effective_env()
         config, cfg = check_config(report)
+        check_env_placeholders(report)
         if config is not None:
             has_profile = check_profile(report, config)
-            check_ai_review(report, cfg, has_profile)
+            ai_active = check_ai_review(report, cfg, has_profile)
             check_notion(report, cfg, env)
             check_obsidian(report, cfg, env)
             check_outputs(report, cfg, env, config)
     errors, warnings = report.count(FAIL), report.count(WARN)
-    print(f"\n{errors} problem(s), {warnings} warning(s). "
-          + ("Fix the problems (✗) before running." if errors else "Ready to run: ./run_job_search.sh"))
+    print(f"\n{errors} problem(s), {warnings} warning(s). " + next_step(errors, config, cfg, ai_active))
     return 1 if errors else 0
 
 
