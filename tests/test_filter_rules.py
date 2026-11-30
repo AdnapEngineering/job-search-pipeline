@@ -88,14 +88,6 @@ class TitleTests(unittest.TestCase):
             ("whether they are working on-site, in a hybrid model, or fully remotely.", False),
             ("This role is 100% onsite in Hawthorne, CA.", True),
             ("you are welcome to drop by, though it is entirely optional and not a hybrid requirement.", False),
-        ]
-        for desc, want in cases:
-            with self.subTest(desc=desc[:60]):
-                self.assertEqual(logistics(desc), want)
-
-    def test_hybrid_onsite_and_foreign_only_remote_phrasings(self):
-        """Postings that reached the AI review in Nov 2026 although they were not eligible remote roles."""
-        cases = [
             ("Location: Durham, NC (Hybrid \u2013 2 Weeks Onsite / 2 Weeks Remote)", True),
             ("Location: Hybrid \u2013 Washington, DC Metro Area - 2 days onsite per week.", True),
             ("Location: Onsite; Lanham, Maryland", True),

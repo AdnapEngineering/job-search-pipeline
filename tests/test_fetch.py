@@ -4,6 +4,8 @@ import contextlib
 import io
 import json
 import logging
+import os
+import tempfile
 import unittest
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -25,24 +27,19 @@ from job_search_pipeline.core.config import ROOT_DIR, display_path
 class PipelineStepTests(unittest.TestCase):
     def test_step_reports_skipped_only_when_disabled(self):
         cases = [
-            (True, False, True, ""),
-            (False, False, False, "  Fetch & Filter: skipped.\n"),
-            (True, True, True, "\n=== Fetch & Filter ===\n"),
+            ("Fetch & Filter", True, "", False, True, ""),
+            ("Fetch & Filter", False, "", False, False, "  Fetch & Filter: skipped.\n"),
+            ("Fetch & Filter", True, "", True, True, "\n=== Fetch & Filter ===\n"),
+            ("AI Review", False, " (--no-llm-review flag passed)", False, False,
+             "  AI Review: skipped (--no-llm-review flag passed).\n"),
         ]
-        for enabled, banner, expected_result, expected_output in cases:
-            with self.subTest(enabled=enabled, banner=banner):
+        for name, enabled, skip_note, banner, expected_result, expected_output in cases:
+            with self.subTest(name=name, enabled=enabled, banner=banner):
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
-                    result = run_pipeline.step("Fetch & Filter", enabled, banner=banner)
+                    result = run_pipeline.step(name, enabled, skip_note, banner=banner)
                 self.assertEqual(result, expected_result)
                 self.assertEqual(output.getvalue(), expected_output)
-
-    def test_disabled_ai_review_shows_the_flag(self):
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            result = run_pipeline.step("AI Review", False, " (--no-llm-review flag passed)", banner=False)
-        self.assertFalse(result)
-        self.assertEqual(output.getvalue(), "  AI Review: skipped (--no-llm-review flag passed).\n")
 
     def test_subprocess_banner_precedes_execution_and_reports_duration(self):
         output = io.StringIO()
@@ -261,7 +258,6 @@ class LinkedInRateLimitTests(unittest.TestCase):
             calls.append(kwargs["search_term"])
             return pd.DataFrame()
 
-        import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             path = f"{tmp}/throttle.json"
             stats = {}
@@ -314,7 +310,6 @@ class BlockCooldownTests(unittest.TestCase):
                 logging.getLogger(f"jobspy.{site}").error("response status code 429 (blocked: use a proxy)")
             return pd.DataFrame()
 
-        import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             path = f"{tmp}/throttle.json"
             if state is not None:
@@ -435,6 +430,8 @@ class FeedOutageTests(unittest.TestCase):
                 self.assertEqual([j["url"] for j in saved], ["https://www.linkedin.com/jobs/view/42"])
                 self.assertIn(type(error).__name__, stats["github_feed"]["error"])
                 self.assertIn("GitHub feed fetch failed", err)
+                health = run_pipeline.source_health(ff.SOURCE_STATS_PATH)
+                self.assertTrue(any("GitHub feed fetch failed" in w for w in health["warnings"]))
 
     def test_jobspy_crash_is_recorded_for_every_searched_site(self):
         searches = [["linkedin", "United States", " remote", 10], ["glassdoor", "Remote", "", 10]]
@@ -445,11 +442,6 @@ class FeedOutageTests(unittest.TestCase):
             self.assertEqual(ff.fetch_jobspy(stats), [])
         self.assertEqual(sorted(stats), ["glassdoor", "linkedin"])
         self.assertEqual(stats["glassdoor"]["error"], "boom")
-
-    def test_feed_failure_is_a_source_warning(self):
-        _, _stats, _ = self.run_main(aiohttp.ClientError("503"))
-        health = run_pipeline.source_health(ff.SOURCE_STATS_PATH)
-        self.assertTrue(any("GitHub feed fetch failed" in w for w in health["warnings"]))
 
 
 class FeedCacheTests(unittest.TestCase):
@@ -472,7 +464,6 @@ class FeedCacheTests(unittest.TestCase):
             return self.body
 
     def setUp(self):
-        import os
         if os.path.exists(ff.FEED_CACHE_PATH):
             os.remove(ff.FEED_CACHE_PATH)
         self.chunk_calls = 0
@@ -545,9 +536,6 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
     """The cache wraps a private jobspy method; these fail when a jobspy release renames or reshapes it."""
 
     def test_cache_round_trips_a_job_page_through_json(self):
-        import tempfile
-
-        from jobspy.linkedin import LinkedIn
         from jobspy.model import CompensationInterval, JobType
         page = {"description": "Build React apps", "job_type": [JobType.FULL_TIME],
                 "interval": CompensationInterval.YEARLY, "min_amount": 150000.0, "max_amount": 180000.0}
@@ -571,10 +559,6 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
         self.assertEqual(cached, page)
 
     def test_job_pages_stop_after_a_429_and_the_search_is_ended(self):
-        import tempfile
-        from types import SimpleNamespace
-
-        from jobspy.linkedin import LinkedIn
         method = "_fetch_details"
         calls, sleeps = [], []
         counter = fi._ErrorCounter()
@@ -596,10 +580,6 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
 
 
     def test_uncached_job_pages_stop_at_the_cap_and_cached_ones_are_still_served(self):
-        import tempfile
-        from types import SimpleNamespace
-
-        from jobspy.linkedin import LinkedIn
         method = "_fetch_details"
         calls = []
         budget = fi._DetailBudget(2)

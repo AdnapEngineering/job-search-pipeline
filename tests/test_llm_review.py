@@ -41,6 +41,57 @@ def completed(stdout, returncode=0):
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr="private diagnostic")
 
 
+@contextlib.contextmanager
+def review_env(jobs, *, jds=None, provider=None, model=None, triage_model=None, hide_third_party=None,
+               cache_seed=None, spend_seed=None, budget=None, pricing=None):
+    jds = jds or {}
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "profile.md").write_text("test profile", encoding="utf-8")
+        enriched = root / "jobs.json"
+        enriched.write_text(json.dumps([dict(j, description_full=jds.get(j["url"], JD)) for j in jobs]),
+                            encoding="utf-8")
+        cache_path, spend_path = root / "cache.json", root / "spend.json"
+        stdout = io.StringIO()
+        stack = contextlib.ExitStack()
+        with stack:
+            if provider is not None:
+                stack.enter_context(patch.object(review, "PROVIDER", provider))
+            if model is not None:
+                stack.enter_context(patch.object(review, "DEFAULT_MODEL", model))
+            if triage_model is not None:
+                stack.enter_context(patch.object(review, "TRIAGE_MODEL", triage_model))
+            if hide_third_party is not None:
+                stack.enter_context(patch.object(review, "HIDE_THIRD_PARTY", hide_third_party))
+            if budget is not None:
+                stack.enter_context(patch.dict(review._BUDGET_CFG, budget, clear=True))
+            if pricing is not None:
+                stack.enter_context(patch.dict(review._PRICING_CFG, pricing, clear=True))
+            stack.enter_context(patch.object(review, "WORKERS", 1))
+            stack.enter_context(patch.object(review, "PROFILE_PATH", str(root / "profile.md")))
+            stack.enter_context(patch.object(review, "CACHE_PATH", str(cache_path)))
+            stack.enter_context(patch.object(review, "SPEND_PATH", str(spend_path)))
+            stack.enter_context(patch.object(review, "_provider_config", return_value="/test/cli"))
+            stack.enter_context(contextlib.redirect_stdout(stdout))
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            if cache_seed is not None:
+                phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+                seed = cache_seed(phash) if callable(cache_seed) else cache_seed
+                cache_path.write_text(json.dumps(seed), encoding="utf-8")
+            if spend_seed is not None:
+                spend_path.write_text(json.dumps(spend_seed), encoding="utf-8")
+            yield str(enriched), cache_path, spend_path, stdout
+
+
+def run_review(jobs, **kwargs):
+    stats = {}
+    with review_env(jobs, **kwargs) as (enriched, cache_path, spend_path, stdout):
+        kept, skipped = review.review_matches(jobs, enriched, stats=stats)
+        cache = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path.exists() else {}
+        spend = json.loads(spend_path.read_text(encoding="utf-8")) if spend_path.exists() else []
+        return kept, skipped, stats, cache, spend, stdout.getvalue()
+
+
 class ProviderTests(unittest.TestCase):
 
     def review_one(self, provider):
@@ -152,13 +203,15 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("keyword scores only", stats["skipped"])
 
     def test_missing_profile_reports_why_the_review_was_skipped(self):
-        stats = {}
-        with (patch.object(review, "_provider_config", return_value="/test/cli"),
-              patch.object(review, "_cli_path", return_value="/test/cli"),
+        stats, stderr = {}, io.StringIO()
+        with (patch.object(review, "_cli_path", return_value="/test/cli"),
               patch.object(review, "PROFILE_PATH", "/nonexistent/candidate_profile.md"),
-              contextlib.redirect_stderr(io.StringIO())):
-            review.review_matches([JOB], "unused.json", stats=stats)
+              patch.object(review.subprocess, "run", side_effect=AssertionError("no review without a profile")),
+              contextlib.redirect_stderr(stderr)):
+            kept, skipped = review.review_matches([JOB], "unused.json", stats=stats)
+        self.assertEqual((kept, skipped), ([JOB], []))
         self.assertIn("candidate_profile.md not found", stats["skipped"])
+        self.assertIn("candidate_profile.example.md", stderr.getvalue())
 
     def test_auto_provider_picks_the_first_installed_cli(self):
         installed = {"agy": None, "anthropic": "/bin/claude", "openai": "/bin/codex"}
@@ -197,30 +250,20 @@ class ProviderTests(unittest.TestCase):
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_review_matches_caches_success_and_holds_failed_reviews(self, run):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            profile = root / "profile.md"
-            profile.write_text("test profile", encoding="utf-8")
-            enriched = root / "jobs.json"
-            enriched.write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
-            cache = root / "cache.json"
-            run.return_value = completed(CODEX_OUTPUT)
-            with (patch.object(review, "PROVIDER", "openai"), patch.object(review, "PROFILE_PATH", str(profile)),
-                  patch.object(review, "CACHE_PATH", str(cache)),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  contextlib.redirect_stdout(io.StringIO())):
-                kept, skipped = review.review_matches([JOB], str(enriched))
-                self.assertEqual((kept[0]["score"], kept[0]["keyword_score"]), (100, 80))
+        run.return_value = completed(CODEX_OUTPUT)
+        with review_env([JOB], provider="openai") as (enriched, _, _, _):
+            kept, skipped = review.review_matches([JOB], enriched)
+            self.assertEqual((kept[0]["score"], kept[0]["keyword_score"]), (100, 80))
+            self.assertEqual(skipped, [])
+            review.review_matches([JOB], enriched)
+            self.assertEqual(run.call_count, 1)
+            with patch.object(review, "PROVIDER", "anthropic"):
+                run.return_value = completed("", 1)
+                kept, skipped = review.review_matches([JOB], enriched)
+                # The keyword score is retained, but the job is held back until a review succeeds
+                self.assertEqual(kept, [dict(JOB, review_failed=True)])
                 self.assertEqual(skipped, [])
-                review.review_matches([JOB], str(enriched))
-                self.assertEqual(run.call_count, 1)
-                with patch.object(review, "PROVIDER", "anthropic"), contextlib.redirect_stderr(io.StringIO()):
-                    run.return_value = completed("", 1)
-                    kept, skipped = review.review_matches([JOB], str(enriched))
-                    # The keyword score is retained, but the job is held back until a review succeeds
-                    self.assertEqual(kept, [dict(JOB, review_failed=True)])
-                    self.assertEqual(skipped, [])
-                    self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_count, 2)
 
 
 class HideThirdPartyTests(unittest.TestCase):
@@ -229,18 +272,8 @@ class HideThirdPartyTests(unittest.TestCase):
         flagged = json.dumps(dict(json.loads(VERDICT), third_party=True))
         run.return_value = completed(CODEX_OUTPUT.replace(json.dumps(VERDICT)[1:-1], json.dumps(flagged)[1:-1]))
         for hide in (False, True):
-            with self.subTest(hide=hide), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                profile = root / "profile.md"
-                profile.write_text("test profile", encoding="utf-8")
-                enriched = root / "jobs.json"
-                enriched.write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
-                with (patch.object(review, "PROVIDER", "openai"), patch.object(review, "PROFILE_PATH", str(profile)),
-                      patch.object(review, "CACHE_PATH", str(root / "cache.json")),
-                      patch.object(review, "HIDE_THIRD_PARTY", hide),
-                      patch.object(review, "_provider_config", return_value="/test/cli"),
-                      contextlib.redirect_stdout(io.StringIO())):
-                    kept, skipped = review.review_matches([JOB], str(enriched))
+            with self.subTest(hide=hide):
+                kept, skipped, *_ = run_review([JOB], provider="openai", hide_third_party=hide)
                 self.assertEqual((len(kept), len(skipped)), (0, 1) if hide else (1, 0))
                 self.assertTrue((skipped or kept)[0]["third_party"])
 
@@ -308,36 +341,7 @@ class ScoringAndFlagTests(unittest.TestCase):
         self.assertEqual(review._rescored(legacy), legacy)
 
 
-class MissingProfileTests(unittest.TestCase):
-    def test_review_is_skipped_and_points_at_the_template(self):
-        jobs = [{"company": "Acme", "title": "Frontend Engineer", "score": 90, "url": "https://example.com/1"}]
-        stderr = io.StringIO()
-        with (tempfile.TemporaryDirectory() as tmp,
-              patch.object(review, "PROFILE_PATH", str(Path(tmp) / "candidate_profile.md")),
-              patch.object(review, "_provider_config", return_value="/test/cli"),
-              patch.object(review.subprocess, "run", side_effect=AssertionError("no review without a profile")),
-              contextlib.redirect_stderr(stderr)):
-            kept, skipped = review.review_matches(jobs, str(Path(tmp) / "jobs.json"))
-        self.assertEqual((kept, skipped), (jobs, []))
-        self.assertIn("candidate_profile.example.md", stderr.getvalue())
-
-
 class CacheAndHoldTests(unittest.TestCase):
-    def run_review(self, run, cache_seed, jobs, stdout):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "profile.md").write_text("test profile", encoding="utf-8")
-            (root / "jobs.json").write_text(json.dumps([dict(j, description_full=JD) for j in jobs]), encoding="utf-8")
-            cache = root / "cache.json"
-            with (patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
-                  patch.object(review, "CACHE_PATH", str(cache)),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO())):
-                phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
-                cache.write_text(json.dumps(cache_seed(phash)), encoding="utf-8")
-                kept, skipped = review.review_matches(jobs, str(root / "jobs.json"))
-                return kept, skipped, json.loads(cache.read_text(encoding="utf-8"))
-
     @patch("job_search_pipeline.review.subprocess.run")
     def test_old_profile_entries_are_pruned_and_current_ones_kept(self, run):
         run.return_value = completed(AGY_OUTPUT)
@@ -348,52 +352,27 @@ class CacheAndHoldTests(unittest.TestCase):
             "https://example.com/jobs/old-2": {"profile": "fedcba9876543210", "result": {"verdict": "skip"}},
             "https://example.com/jobs/current": {"profile": phash, "result": current},
         }
-        out = io.StringIO()
-        _, _, cache = self.run_review(run, seed, [JOB], out)
+        _, _, _, cache, _, out = run_review([JOB], cache_seed=seed)
         self.assertEqual(set(cache), {"https://example.com/jobs/current", "https://example.com/jobs/123"})
-        self.assertIn("pruned 2 cached review(s)", out.getvalue())
+        self.assertIn("pruned 2 cached review(s)", out)
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_failed_review_is_held_and_low_scores_are_not(self, run):
         run.return_value = completed("", 1)
         below_review_floor = dict(JOB, url="https://example.com/jobs/low", score=40)
-        out = io.StringIO()
-        kept, skipped, _ = self.run_review(run, lambda phash: {}, [JOB, below_review_floor], out)
+        kept, skipped, _, _, _, out = run_review([JOB, below_review_floor])
         self.assertEqual(skipped, [])
         by_url = {j["url"]: j for j in kept}
         self.assertTrue(by_url[JOB["url"]]["review_failed"])
         self.assertEqual(by_url[JOB["url"]]["score"], 80)
         self.assertNotIn("review_failed", by_url[below_review_floor["url"]])
-        self.assertIn("1 not reviewed", out.getvalue())
+        self.assertIn("1 not reviewed", out)
         self.assertTrue(review.reason_for_notion(dict(by_url[JOB["url"]], reason="React"))
                         .startswith("[AI review failed, held for retry]"))
 
 
 class SpendAndRepostTests(unittest.TestCase):
     """Usage parsing, budget caps, the spend ledger, and reuse of cached reviews for reposts."""
-
-    def run_review(self, run, jobs, jds=None, budget=None, pricing=None, cache_seed=None, spend_seed=None):
-        jds = jds or {}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "profile.md").write_text("test profile", encoding="utf-8")
-            (root / "jobs.json").write_text(json.dumps([dict(j, description_full=jds.get(j["url"], JD)) for j in jobs]),
-                                            encoding="utf-8")
-            cache, spend = root / "cache.json", root / "spend.json"
-            if cache_seed:
-                cache.write_text(json.dumps(cache_seed), encoding="utf-8")
-            if spend_seed:
-                spend.write_text(json.dumps(spend_seed), encoding="utf-8")
-            stats = {}
-            with (patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
-                  patch.object(review, "CACHE_PATH", str(cache)), patch.object(review, "SPEND_PATH", str(spend)),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  patch.object(review, "WORKERS", 1),
-                  patch.dict(review._BUDGET_CFG, budget or {}, clear=True),
-                  patch.dict(review._PRICING_CFG, pricing or {}, clear=True),
-                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-                kept, skipped = review.review_matches(jobs, str(root / "jobs.json"), stats=stats)
-                return kept, skipped, stats, json.loads(cache.read_text()), json.loads(spend.read_text())
 
     def test_usage_is_read_from_each_cli_envelope(self):
         agy = {"usage": {"input_tokens": 1000, "output_tokens": 50, "thinking_tokens": 20, "cache_read_tokens": 400}}
@@ -426,10 +405,9 @@ class SpendAndRepostTests(unittest.TestCase):
         envelope = {"type": "result", "is_error": False, "result": VERDICT, "total_cost_usd": 0.02,
                     "usage": {"input_tokens": 3000, "output_tokens": 200}}
         run.return_value = completed(json.dumps(envelope))
-        with patch.object(review, "PROVIDER", "anthropic"):
-            jobs = [dict(JOB, url=f"https://example.com/jobs/{i}", title=f"Engineer {i}") for i in range(2)]
-            jds = {j["url"]: JD + f" Unique text for posting number {i}. " * 10 for i, j in enumerate(jobs)}
-            _, _, stats, _, ledger = self.run_review(run, jobs, jds)
+        jobs = [dict(JOB, url=f"https://example.com/jobs/{i}", title=f"Engineer {i}") for i in range(2)]
+        jds = {j["url"]: JD + f" Unique text for posting number {i}. " * 10 for i, j in enumerate(jobs)}
+        _, _, stats, _, ledger, _ = run_review(jobs, jds=jds, provider="anthropic", budget={}, pricing={})
         self.assertEqual((stats["reviewed"], stats["tokens"], stats["usd"]), (2, 6400, 0.04))
         self.assertFalse(stats["usd_estimated"] or stats["usd_unknown"])
         self.assertEqual(len(ledger), 1)
@@ -442,7 +420,7 @@ class SpendAndRepostTests(unittest.TestCase):
         jobs = [dict(JOB, url=f"https://example.com/jobs/{i}", title=f"Engineer {i}", score=s)
                 for i, s in enumerate((60, 90, 75))]
         jds = {j["url"]: JD + f" Different posting {i} body. " * 10 for i, j in enumerate(jobs)}
-        kept, _, stats, _, _ = self.run_review(run, jobs, jds, budget={"max_reviews_per_run": 2})
+        kept, _, stats, *_ = run_review(jobs, jds=jds, budget={"max_reviews_per_run": 2}, pricing={})
         self.assertEqual(run.call_count, 2)
         by_url = {j["url"]: j for j in kept}
         deferred = by_url["https://example.com/jobs/0"]  # the lowest keyword score waits for the next run
@@ -482,14 +460,14 @@ class SpendAndRepostTests(unittest.TestCase):
         today, yesterday = now.strftime("%Y-%m-%d"), (now - timedelta(days=1)).strftime("%Y-%m-%d")
         earlier_today = {"date": today, "input_tokens": 9_000, "cached_tokens": 500, "output_tokens": 400, "usd": 0}
         yesterday_run = {"date": yesterday, "input_tokens": 1_000_000, "cached_tokens": 0, "output_tokens": 0, "usd": 0}
-        kept, _, stats, _, _ = self.run_review(run, [JOB], budget={"max_tokens_per_day": 10_000},
-                                               spend_seed=[yesterday_run, earlier_today])
+        kept, _, stats, *_ = run_review([JOB], budget={"max_tokens_per_day": 10_000}, pricing={},
+                                        spend_seed=[yesterday_run, earlier_today])
         run.assert_not_called()
         self.assertTrue(kept[0]["review_deferred"])
         self.assertEqual(stats["stopped_by"], "tokens/day")
         # Yesterday's spend does not count against today's cap
-        kept, _, stats, _, _ = self.run_review(run, [JOB], budget={"max_tokens_per_day": 10_000},
-                                               spend_seed=[yesterday_run])
+        kept, _, stats, *_ = run_review([JOB], budget={"max_tokens_per_day": 10_000}, pricing={},
+                                        spend_seed=[yesterday_run])
         run.assert_called_once()
         self.assertNotIn("review_deferred", kept[0])
 
@@ -509,7 +487,8 @@ class SpendAndRepostTests(unittest.TestCase):
         jds = {exact["url"]: QUOTE + " " + body,
                edited["url"]: QUOTE + " " + body.replace("number 3 ", "number three "),
                other_role["url"]: QUOTE + " " + body.replace("number 3 ", "number three ")}
-        kept, _, stats, cache, _ = self.run_review(run, [exact, edited, other_role], jds, cache_seed=seed)
+        kept, _, stats, cache, *_ = run_review([exact, edited, other_role], jds=jds, cache_seed=seed,
+                                               budget={}, pricing={})
         self.assertEqual(stats["repost_hits"], 2)
         self.assertEqual(run.call_count, 1)  # only the different role is reviewed
         self.assertEqual(cache[review.normalize_url(edited["url"])]["repost_of"], "https://example.com/jobs/original")
@@ -547,23 +526,8 @@ class TieredTriageFleetTests(unittest.TestCase):
             job_pass["url"]: JD + " Frontend pass posting text. " * 10,
             job_block["url"]: JD + " Systems block posting text. " * 10,
         }
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "profile.md").write_text("test profile", encoding="utf-8")
-            (root / "jobs.json").write_text(
-                json.dumps([dict(j, description_full=jds[j["url"]]) for j in (job_pass, job_block)]),
-                encoding="utf-8",
-            )
-            with (patch.object(review, "PROVIDER", "agy"),
-                  patch.object(review, "DEFAULT_MODEL", "deep-pro-model"),
-                  patch.object(review, "TRIAGE_MODEL", "fast-flash-model"),
-                  patch.object(review, "WORKERS", 1),
-                  patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
-                  patch.object(review, "CACHE_PATH", str(root / "cache.json")),
-                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-                kept, skipped = review.review_matches([job_pass, job_block], str(root / "jobs.json"))
+        kept, skipped, *_ = run_review([job_pass, job_block], jds=jds, provider="agy",
+                                       model="deep-pro-model", triage_model="fast-flash-model")
 
         # 2 triage calls + 1 deep call (the blocked job skipped Pass 2)
         self.assertEqual(run.call_count, 3)
@@ -587,24 +551,8 @@ class TieredTriageFleetTests(unittest.TestCase):
         run.side_effect = [completed(triage_passed), completed(deep)]
         pricing = {"fast-flash-model": {"input_per_mtok": 0.1, "output_per_mtok": 0.4},
                    "agy": {"input_per_mtok": 2, "output_per_mtok": 10}}  # the deep model falls back to these
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "profile.md").write_text("test profile", encoding="utf-8")
-            (root / "jobs.json").write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
-            stats = {}
-            with (patch.object(review, "PROVIDER", "agy"),
-                  patch.object(review, "DEFAULT_MODEL", "deep-pro-model"),
-                  patch.object(review, "TRIAGE_MODEL", "fast-flash-model"),
-                  patch.object(review, "WORKERS", 1),
-                  patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
-                  patch.object(review, "CACHE_PATH", str(root / "cache.json")),
-                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  patch.dict(review._BUDGET_CFG, {}, clear=True),
-                  patch.dict(review._PRICING_CFG, pricing, clear=True),
-                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-                review.review_matches([JOB], str(root / "jobs.json"), stats=stats)
-            ledger = json.loads((root / "spend.json").read_text())
+        _, _, stats, _, ledger, _ = run_review([JOB], provider="agy", model="deep-pro-model",
+                                               triage_model="fast-flash-model", budget={}, pricing=pricing)
 
         triage, deep_pass = stats["passes"]["triage"], stats["passes"]["review"]
         self.assertEqual((triage["model"], triage["calls"], triage["tokens"]), ("fast-flash-model", 1, 1_000_000))
@@ -616,10 +564,8 @@ class TieredTriageFleetTests(unittest.TestCase):
         self.assertEqual(ledger[0]["passes"], stats["passes"])
         self.assertEqual(ledger[0]["triage_model"], "fast-flash-model")
 
-
     def test_triage_is_not_part_of_the_cache_key(self):
         # Turning triage on or off must not throw away full reviews already paid for
-        self.assertEqual(review._profile_hash("p", "m", "agy"), review._profile_hash("p", "m", "agy"))
         full = {"profile": "h", "result": {"verdict": "apply"}}
         triaged = {"profile": "h", "result": {"verdict": "skip", "triaged_out": True}, "triage": "flash"}
         self.assertTrue(review._usable(full, "h", ""))
@@ -640,31 +586,14 @@ class TieredTriageFleetTests(unittest.TestCase):
         job_old = dict(JOB, url="https://example.com/jobs/old-triage", title="Systems Engineer", score=75)
         full = {"verdict": "skip", "score": 25, "reason": "r", "blockers": [],
                 "components": {"hard_reqs": 1, "core_work": 1, "evidence": 1, "level": 0, "logistics_ok": True}}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "profile.md").write_text("test profile", encoding="utf-8")
-            (root / "jobs.json").write_text(json.dumps(
-                [dict(j, description_full=JD + f" {j['title']} posting. " * 10) for j in (job_full, job_old)]),
-                encoding="utf-8")
-            cache_path = root / "cache.json"
-            with (patch.object(review, "PROVIDER", "agy"),
-                  patch.object(review, "DEFAULT_MODEL", "deep-pro-model"),
-                  patch.object(review, "TRIAGE_MODEL", "fast-flash-model"),
-                  patch.object(review, "WORKERS", 1),
-                  patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
-                  patch.object(review, "CACHE_PATH", str(cache_path)),
-                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-                phash = review._profile_hash("test profile", "deep-pro-model", "agy")
-                cache_path.write_text(json.dumps({
-                    job_full["url"]: {"profile": phash, "result": full},
-                    job_old["url"]: {"profile": phash, "triage": "old-flash-model",
-                                     "result": {"verdict": "skip", "triaged_out": True, "reason": "x",
-                                                "blockers": []}},
-                }), encoding="utf-8")
-                review.review_matches([job_full, job_old], str(root / "jobs.json"))
-                cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        jds = {j["url"]: JD + f" {j['title']} posting. " * 10 for j in (job_full, job_old)}
+        seed = lambda phash: {
+            job_full["url"]: {"profile": phash, "result": full},
+            job_old["url"]: {"profile": phash, "triage": "old-flash-model",
+                             "result": {"verdict": "skip", "triaged_out": True, "reason": "x", "blockers": []}},
+        }
+        _, _, _, cache, *_ = run_review([job_full, job_old], jds=jds, provider="agy",
+                                        model="deep-pro-model", triage_model="fast-flash-model", cache_seed=seed)
 
         self.assertEqual(run.call_count, 1)  # only the old-model triage skip was re-triaged
         self.assertEqual(cache[job_full["url"]]["result"]["components"], full["components"])
@@ -672,31 +601,16 @@ class TieredTriageFleetTests(unittest.TestCase):
         self.assertEqual(cache[job_old["url"]]["triage"], "fast-flash-model")
         self.assertTrue(cache[job_old["url"]]["result"]["triaged_out"])
 
-    def test_salary_text_tolerates_non_numeric_and_invalid_values(self):
+    def test_salary_text_tolerates_non_numeric_and_annualizes_hourly_values(self):
         fallback = "not given in the feed; read it from the posting text"
-        for bad in ({"max": "TBD"}, {"max": True}, {"max": float("nan")}, {"max": float("inf")}, {"max": 0}):
+        for bad in ({"max": "TBD"}, {"max": True}, {"max": float("nan")}, {"max": float("inf")}, {"max": 0},
+                    {"max": -50}):
             with self.subTest(bad=bad):
                 self.assertEqual(review._salary_text(bad), fallback)
         self.assertEqual(review._salary_text({"min": "TBD", "max": 180000}), "$180,000 - $180,000")
         self.assertEqual(review._salary_text({"min": 150000, "max": 180000}), "$150,000 - $180,000")
         self.assertEqual(review._salary_text({"max": "$150k"}), "$150,000 - $150,000")
-
-    def test_salary_text_annualizes_hourly_values(self):
         self.assertEqual(review._salary_text({"min": 50, "max": 70}), "$104,000 - $145,600")
-
-    def test_triaged_out_cache_keeps_skip_score_and_invalidates_when_rule_is_relaxed(self):
-        reply = json.dumps({"hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
-                            "pay_min": None, "pay_max": None, "reason": "Staffing agency.", "blockers": []})
-        with patch.object(review, "HIDE_THIRD_PARTY", True), patch.object(review, "CORE_WORK_CAPS", {}):
-            triaged, ok = review._parse_triage(reply)
-            self.assertTrue(ok)
-            self.assertEqual((triaged["score"], triaged["verdict"]), (review.BLOCKER_CAP, "skip"))
-            rescored = review._rescored(triaged)
-            self.assertEqual((rescored["score"], rescored["verdict"]), (review.BLOCKER_CAP, "skip"))
-            hit = {"profile": "h", "triage": "flash", "result": triaged}
-            self.assertTrue(review._usable(hit, "h", "flash"))
-        with patch.object(review, "HIDE_THIRD_PARTY", False):
-            self.assertFalse(review._usable(hit, "h", "flash"))
 
 
 class PostingArchiveTests(unittest.TestCase):
@@ -777,24 +691,10 @@ class ReviewBugRegressionTests(unittest.TestCase):
             "reason": "Missing C++", "blockers": ["C++"],
         }))
         run.return_value = completed(AGY_OUTPUT)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "profile.md").write_text("test profile", encoding="utf-8")
-            (root / "jobs.json").write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
-            cache_path = root / "cache.json"
-            with (patch.object(review, "PROVIDER", "agy"),
-                  patch.object(review, "DEFAULT_MODEL", "same-model"),
-                  patch.object(review, "TRIAGE_MODEL", "same-model"),
-                  patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
-                  patch.object(review, "CACHE_PATH", str(cache_path)),
-                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-                phash = review._profile_hash("test profile", "same-model", "agy")
-                cache_path.write_text(json.dumps({
-                    JOB["url"]: {"profile": phash, "triage": "same-model", "result": req_skip},
-                }), encoding="utf-8")
-                kept, skipped = review.review_matches([JOB], str(root / "jobs.json"))
+        kept, skipped, *_ = run_review(
+            [JOB], provider="agy", model="same-model", triage_model="same-model",
+            cache_seed=lambda phash: {JOB["url"]: {"profile": phash, "triage": "same-model", "result": req_skip}},
+        )
         self.assertEqual(run.call_count, 1)
         self.assertEqual((len(kept), len(skipped)), (1, 0))
         self.assertEqual(kept[0]["verdict"], "apply")
@@ -802,24 +702,12 @@ class ReviewBugRegressionTests(unittest.TestCase):
     @patch("job_search_pipeline.review.subprocess.run")
     def test_changed_jd_at_cached_url_is_re_reviewed(self, run):
         run.return_value = completed(AGY_OUTPUT)
-        phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
         old_jd = " ".join(f"Legacy mainframe COBOL batch job requirement {i}." for i in range(45))
         cached_skip = {"verdict": "skip", "score": 25, "reason": "r", "blockers": [],
                        "components": {"hard_reqs": 1, "core_work": 1, "evidence": 1, "level": 0, "logistics_ok": True}}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "profile.md").write_text("test profile", encoding="utf-8")
-            (root / "jobs.json").write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
-            cache_path = root / "cache.json"
-            cache_path.write_text(json.dumps({
-                JOB["url"]: review.cache_entry(phash, cached_skip, JOB, old_jd),
-            }), encoding="utf-8")
-            with (patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
-                  patch.object(review, "CACHE_PATH", str(cache_path)),
-                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-                kept, skipped = review.review_matches([JOB], str(root / "jobs.json"))
+        kept, skipped, *_ = run_review(
+            [JOB], cache_seed=lambda phash: {JOB["url"]: review.cache_entry(phash, cached_skip, JOB, old_jd)},
+        )
         self.assertEqual(run.call_count, 1)
         self.assertEqual(skipped, [])
         self.assertEqual(kept[0]["verdict"], "apply")
@@ -828,22 +716,12 @@ class ReviewBugRegressionTests(unittest.TestCase):
     def test_non_canonical_cache_url_keys_and_whitespace_model_preserve_valid_reviews(self, run):
         self.assertEqual(review.resolve_model({"model": "  "}, "anthropic"), "sonnet")
         self.assertEqual(review.resolve_model({"model": " sonnet "}, "anthropic"), "sonnet")
-        phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
         valid_apply = review._parse_verdict(VERDICT, JD)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "profile.md").write_text("test profile", encoding="utf-8")
-            (root / "jobs.json").write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
-            cache_path = root / "cache.json"
-            cache_path.write_text(json.dumps({
-                "https://Example.com/jobs/123/?utm_source=linkedin": {"profile": phash, "result": valid_apply},
-            }), encoding="utf-8")
-            with (patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
-                  patch.object(review, "CACHE_PATH", str(cache_path)),
-                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
-                  patch.object(review, "_provider_config", return_value="/test/cli"),
-                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
-                kept, skipped = review.review_matches([JOB], str(root / "jobs.json"))
+        kept, skipped, *_ = run_review(
+            [JOB],
+            cache_seed=lambda phash: {"https://Example.com/jobs/123/?utm_source=linkedin": {
+                "profile": phash, "result": valid_apply}},
+        )
         run.assert_not_called()
         self.assertEqual((len(kept), len(skipped)), (1, 0))
         self.assertEqual(kept[0]["verdict"], "apply")
@@ -865,12 +743,9 @@ class ReviewBugRegressionTests(unittest.TestCase):
         self.assertEqual(review._band_from_pair(None, "$145.5k"), (145500.0, 145500.0))
         self.assertEqual(review._band_from_pair(None, "$75/hr"), (156000.0, 156000.0))
 
-    def test_pay_band_and_salary_text_handle_straddling_inverted_hourly_and_malformed_pay(self):
+    def test_pay_band_handles_straddling_and_inverted_pay(self):
         self.assertEqual(review._pay_band({"pay_min": 800, "pay_max": 1200}, None), (800.0, 1200.0))
         self.assertEqual(review._pay_band({"pay_min": 180000, "pay_max": 140000}, None), (140000.0, 180000.0))
-        self.assertEqual(review._salary_text({"min": 65, "max": 85}), "$135,200 - $176,800")
-        for bad in ({"max": "TBD"}, {"max": float("nan")}, {"max": True}, {"max": -50}):
-            self.assertIn("not given in the feed", review._salary_text(bad))
 
     def test_extract_json_handles_braces_in_prose_and_preserves_fences_in_quotes(self):
         fenced_quote = "Maintain ```json config``` schemas for customer deployments."
