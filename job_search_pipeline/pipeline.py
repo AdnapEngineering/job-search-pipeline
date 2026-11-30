@@ -133,7 +133,7 @@ def source_health(path=SOURCE_STATS_PATH):
             warnings.append(f"{label} fetch failed: {s['error']}")
         elif key in ("linkedin", "indeed", "glassdoor") and not cooling and s.get("raw", 0) == 0:
             warnings.append(f"{label} returned no rows at all (blocked, or jobspy needs an update?)")
-    return {"line": "Sources (postings that passed filters): " + " · ".join(parts), "warnings": warnings}
+    return {"line": "Sources (rows passed filters, before deduplication): " + " · ".join(parts), "warnings": warnings}
 
 
 def prefilter_drops(path=SOURCE_STATS_PATH):
@@ -177,17 +177,18 @@ def send_notification(title: str, message: str, priority: int = PRIORITY_DEFAULT
 
 
 def print_banner(step_name, detail=""):
-    print("\n==========================================")
-    print(f"--> [Step: {step_name}]" + (f" {detail}" if detail else ""))
-    print("==========================================")
+    print(f"\n=== {step_name} ===", flush=True)
+    if detail:
+        print(f"  {detail}", flush=True)
 
 
 def run_step(step_name, cmd, cwd=ROOT_DIR):
     """Run a stage script as a subprocess; returns True on exit code 0."""
-    print_banner(step_name, f"Running: {' '.join(cmd)}")
+    print_banner(step_name, f"Command: {' '.join(cmd)}")
     started = time.monotonic()
     res = subprocess.run(cmd, cwd=cwd, check=False)
-    print(f"--> [Step: {step_name}] took {time.monotonic() - started:.0f}s")
+    status = "completed" if res.returncode == 0 else "failed"
+    print(f"  {step_name}: {status} in {time.monotonic() - started:.0f}s")
     if res.returncode != 0:
         print(f"Error during step '{step_name}' (exit code {res.returncode})", file=sys.stderr)
         return False
@@ -325,7 +326,7 @@ def ai_review(eval_results, min_score, triage_model=None):
         eval_results["ai_review_skipped"] = spend.pop("skipped")
     elif spend:
         eval_results["ai_spend"] = spend
-    print(f"--> [Step: AI Review] took {time.monotonic() - started:.0f}s")
+    print(f"  AI Review: completed in {time.monotonic() - started:.0f}s")
     for job in top_matches:
         if job.get("verdict") or job.get("review_failed"):
             job["keyword_reason"] = job.get("reason", "")
@@ -401,10 +402,10 @@ def notify_results(eval_results, synced_urls, exported_urls, health, notion_enab
 def step(name, enabled, skip_note="", banner_note="", banner=True):
     """Print the step's banner (unless the step prints its own) and return True, or print that it was
     skipped and return False."""
-    if enabled and banner:
+    if not enabled:
+        print(f"  {name}: skipped{skip_note}.")
+    elif banner:
         print_banner(name + banner_note)
-    else:
-        print(f"\n--> [Step: {name}] Skipped{skip_note}.")
     return enabled
 
 
@@ -424,11 +425,11 @@ def print_match_summary(eval_results, min_score):
     matches = eval_results["top_matches"]
     tally = match_tally(matches, min_score)
     deferred = sum(1 for j in matches if j.get("review_deferred"))
-    print(f"Open matches: {len(matches)} ({tally['at_threshold']} at {min_score}%+, "
-          f"{tally['held'] - deferred} held for a failed AI review, "
-          + (f"{deferred} held by the AI review budget, " if deferred else "")
-          + f"{tally['third_party']} from third-party posters)")
-    print(f"Total manual reviews needed: {len(eval_results.get('manual_reviews', []))}")
+    print(f"\nOpen matches: {len(matches)}")
+    print(f"  {tally['at_threshold']} at {min_score}%+; {tally['held'] - deferred} held for a failed AI review"
+          + (f"; {deferred} held by the AI review budget" if deferred else "")
+          + f"; {tally['third_party']} from third-party posters")
+    print(f"Manual reviews needed: {len(eval_results.get('manual_reviews', []))}")
 
 
 def run(args):
@@ -499,7 +500,7 @@ def run(args):
         notify_results(eval_results, synced_urls, exported_urls, health, notion_enabled=notion_active,
                        min_score=args.min_score, digest_path=digest_path, obsidian_urls=obsidian_urls)
 
-    print("\n[Pipeline Complete] Done.")
+    print("\nPipeline complete.")
 
 
 def main():

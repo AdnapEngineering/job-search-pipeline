@@ -7,6 +7,7 @@ import logging
 import unittest
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
@@ -17,6 +18,70 @@ from jobspy.linkedin import LinkedIn
 import job_search_pipeline.pipeline as run_pipeline
 import job_search_pipeline.sources.filter as ff
 import job_search_pipeline.sources.linkedin_indeed as fi
+
+
+class PipelineStepTests(unittest.TestCase):
+    def test_step_reports_skipped_only_when_disabled(self):
+        cases = [
+            (True, False, True, ""),
+            (False, False, False, "  Fetch & Filter: skipped.\n"),
+            (True, True, True, "\n=== Fetch & Filter ===\n"),
+        ]
+        for enabled, banner, expected_result, expected_output in cases:
+            with self.subTest(enabled=enabled, banner=banner):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    result = run_pipeline.step("Fetch & Filter", enabled, banner=banner)
+                self.assertEqual(result, expected_result)
+                self.assertEqual(output.getvalue(), expected_output)
+
+    def test_disabled_ai_review_shows_the_flag(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            result = run_pipeline.step("AI Review", False, " (--no-llm-review flag passed)", banner=False)
+        self.assertFalse(result)
+        self.assertEqual(output.getvalue(), "  AI Review: skipped (--no-llm-review flag passed).\n")
+
+    def test_subprocess_banner_precedes_execution_and_reports_duration(self):
+        output = io.StringIO()
+        command = ["python", "-m", "example"]
+
+        def fake_run(*args, **kwargs):
+            self.assertEqual(output.getvalue(), "\n=== Fetch & Filter ===\n  Command: python -m example\n")
+            return SimpleNamespace(returncode=0)
+
+        with contextlib.redirect_stdout(output), patch.object(run_pipeline.subprocess, "run", side_effect=fake_run), \
+                patch.object(run_pipeline.time, "monotonic", side_effect=[10, 12]):
+            self.assertTrue(run_pipeline.run_step("Fetch & Filter", command))
+        self.assertIn("  Fetch & Filter: completed in 2s\n", output.getvalue())
+
+    def test_failed_subprocess_is_not_reported_as_completed(self):
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), \
+                patch.object(run_pipeline.subprocess, "run", return_value=SimpleNamespace(returncode=1)), \
+                patch.object(run_pipeline.time, "monotonic", side_effect=[10, 12]):
+            self.assertFalse(run_pipeline.run_step("Fetch & Filter", ["python"]))
+        self.assertIn("Fetch & Filter: failed in 2s", output.getvalue())
+        self.assertIn("exit code 1", errors.getvalue())
+
+    def test_source_summary_identifies_counts_before_deduplication(self):
+        with patch.object(run_pipeline, "load_json", return_value={"indeed": {"kept": 3, "raw": 3}}):
+            health = run_pipeline.source_health()
+        self.assertEqual(health["line"], "Sources (rows passed filters, before deduplication): Indeed 3")
+
+    def test_jobspy_summary_counts_unique_urls_across_sites(self):
+        def scrape(site, *args):
+            jobs = [{"url": "https://example.com/shared"}, {"url": f"https://example.com/{site}"}]
+            return jobs, {"raw": 2, "kept": 2, "onsite_dropped": 0, "cached_details": 0,
+                          "rate_limited": 0, "failed_queries": 0}
+
+        output = io.StringIO()
+        with patch.object(fi, "searched_sites", return_value=["indeed", "glassdoor"]), \
+                patch.object(fi, "load_json", return_value={}), patch.object(fi, "_scrape_site", side_effect=scrape), \
+                contextlib.redirect_stdout(output):
+            jobs = fi.fetch_indeed_jobs(terms=["Engineer"])
+        self.assertEqual(len(jobs), 3)
+        self.assertIn("JobSpy: 3 unique postings after URL deduplication.", output.getvalue())
 
 
 class RemoteEvidenceTests(unittest.TestCase):

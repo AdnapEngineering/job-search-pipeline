@@ -28,6 +28,10 @@
 | `--html-output PATH` | Write the HTML digest to `PATH` (overrides `html_digest` in `config.json`). |
 | `--no-html` | Skip the HTML digest even when enabled in `config.json`. Cannot be combined with `--html-output`. |
 
+The terminal shows each stage, skipped steps, source counts and warnings. Source counts are rows that passed each
+source's filters **before deduplication**, so they can add up to more than the combined total. The JobSpy total counts
+unique URLs across its configured sites; final deduplication happens when the sources are merged.
+
 ## Why was a posting dropped?
 
 Every run counts what each deterministic rule dropped: the Stage 1 pre-filters per source (title, location, company, pay and, for LinkedIn/Indeed, the keyword gate) and every Stage 3 rule (seniority, title, feed location, missing JD location, `hard_exclude_skills`, `avoid_keywords`, `conditional_require_any`, clearance, language, `specialty_reject_rules`, `max_min_yoe`, `max_min_secondary_yoe`, `off_center_role_check`, `max_senior_role_years`, and scoring under `secondary_floor`). The HTML digest shows this as a collapsed **Dropped by deterministic rules** table, and `--md-output` as a collapsible section, each with the count per rule and an example posting with the exact phrase that matched. A rule dropping far more than you expect is the first place to look when matches dry up. Title rules run before scoring, so both also list, collapsed, the Stage 3 title drops whose keyword score still reached `strong_floor`, with the pattern that fired: a fitting role there (say `\bembedded\b` dropping "Fullstack Engineer - Embedded Payments") means the pattern is too broad. Stage 3 counts cover every posting in the lookback window, so a posting is counted again on each run it stays in the window. Stage 1 leaves out the ATS feed's rows older than `lookback_days`, which are most of the feed's archive.

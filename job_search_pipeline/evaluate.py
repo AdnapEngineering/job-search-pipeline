@@ -1121,10 +1121,11 @@ def evaluate_jobs(input_path, output_path=None):
 
     if output_path:
         atomic_write_json(output_path, result)
-        print(f"Evaluated {len(jobs)} jobs. Top matches: {len(evaluated_matches)}, Manual reviews: {len(manual_reviews)}, "
-              f"dropped for onsite/hybrid/ineligible location wording: {len(location_filtered)}, "
+        print(f"Evaluated: {len(jobs):,} jobs")
+        print(f"  Top matches: {len(evaluated_matches):,}; manual reviews: {len(manual_reviews):,}")
+        print(f"  Location-filtered roles (deduplicated): {len(location_filtered):,}; "
               f"dropped by other deterministic rules: "
-              f"{sum(d['count'] for rule, d in drops.items() if rule != 'jd_logistics')}.")
+              f"{sum(d['count'] for rule, d in drops.items() if rule != 'jd_logistics'):,}")
 
     return result
 
