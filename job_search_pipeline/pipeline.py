@@ -486,7 +486,8 @@ def run(args):
     if step("Write Notes to Obsidian", bool(vault), banner_note=min_score):
         obsidian_urls = sync_jobs_to_obsidian(matches, vault, min_score=args.min_score,
                                               record_in_blocklist=last_output == "obsidian")
-    if step("Batch Sync to Notion", not args.no_notion, " (--no-notion flag passed)", min_score):
+    notion_skip = " (--no-notion flag passed)" if args.no_notion else " (no Notion database_id configured)"
+    if step("Batch Sync to Notion", notion_active, notion_skip, min_score):
         synced_urls = sync_jobs_to_notion(matches, min_score=args.min_score)
         print(f"Successfully synced {len(synced_urls)} new prospect(s) to Notion.")
 

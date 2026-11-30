@@ -672,6 +672,28 @@ class TieredTriageFleetTests(unittest.TestCase):
         self.assertEqual(cache[job_old["url"]]["triage"], "fast-flash-model")
         self.assertTrue(cache[job_old["url"]]["result"]["triaged_out"])
 
+    def test_salary_text_tolerates_non_numeric_and_invalid_values(self):
+        fallback = "not given in the feed; read it from the posting text"
+        for bad in ({"max": "$150k"}, {"max": True}, {"max": float("nan")}, {"max": float("inf")}, {"max": 0}):
+            with self.subTest(bad=bad):
+                self.assertEqual(review._salary_text(bad), fallback)
+        self.assertEqual(review._salary_text({"min": "TBD", "max": 180000}), "$180,000 - $180,000")
+        self.assertEqual(review._salary_text({"min": 150000, "max": 180000}), "$150,000 - $180,000")
+
+    def test_triaged_out_cache_keeps_skip_score_and_invalidates_when_rule_is_relaxed(self):
+        reply = json.dumps({"hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
+                            "pay_min": None, "pay_max": None, "reason": "Staffing agency.", "blockers": []})
+        with patch.object(review, "HIDE_THIRD_PARTY", True), patch.object(review, "CORE_WORK_CAPS", {}):
+            triaged, ok = review._parse_triage(reply)
+            self.assertTrue(ok)
+            self.assertEqual((triaged["score"], triaged["verdict"]), (review.BLOCKER_CAP, "skip"))
+            rescored = review._rescored(triaged)
+            self.assertEqual((rescored["score"], rescored["verdict"]), (review.BLOCKER_CAP, "skip"))
+            hit = {"profile": "h", "triage": "flash", "result": triaged}
+            self.assertTrue(review._usable(hit, "h", "flash"))
+        with patch.object(review, "HIDE_THIRD_PARTY", False):
+            self.assertFalse(review._usable(hit, "h", "flash"))
+
 
 class PostingArchiveTests(unittest.TestCase):
     """data/reviewed_postings.json keeps the text of reviewed postings after they age out of enriched_jobs."""

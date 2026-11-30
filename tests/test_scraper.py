@@ -279,6 +279,36 @@ class FetchJdTests(unittest.TestCase):
     def test_missing_url(self):
         self.assertEqual(asyncio.run(bs.fetch_jd(_RoutedSession({}), {})), "No description extracted")
 
+    def test_null_fields_in_ats_api_responses_do_not_crash(self):
+        cases = [
+            ("https://jobs.ashbyhq.com/acme/abc-123",
+             "https://api.ashbyhq.com/posting-api/job-board/acme",
+             {"jobs": [{"id": None, "jobUrl": None}, None]}),
+            ("https://jobs.lever.co/acme/abc-123",
+             "https://api.lever.co/v0/postings/acme/abc-123",
+             {"description": None, "lists": None, "additional": None}),
+            ("https://acme.bamboohr.com/careers/42",
+             "https://acme.bamboohr.com/careers/42/detail",
+             {"result": None}),
+            ("https://acme.wd5.myworkdayjobs.com/ext/job/abc",
+             "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/ext/job/abc",
+             {"jobPostingInfo": None}),
+        ]
+        for url, api, payload in cases:
+            with self.subTest(url=url):
+                desc, _ = self.fetch(url, {api: _RoutedResponse(payload=payload),
+                                           url: _RoutedResponse(text="<p>" + LONG_JD + "</p>")})
+                self.assertIn("design team", desc)
+
+    def test_prescraped_jd_mentioning_current_openings_is_kept(self):
+        jd = LONG_JD + " View all current openings at Acme."
+        job = {"url": "https://www.linkedin.com/jobs/view/123", "ats": "Linkedin", "description_ai": jd}
+        session = _RoutedSession({})
+        out = asyncio.run(bs.process_job(asyncio.Semaphore(1), session, job))
+        self.assertEqual(out["description_ai"], jd)
+        self.assertEqual(out["description_full"], jd)
+        self.assertEqual(session.requested, [])
+
 
 if __name__ == "__main__":
     unittest.main()
