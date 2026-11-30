@@ -674,11 +674,12 @@ class TieredTriageFleetTests(unittest.TestCase):
 
     def test_salary_text_tolerates_non_numeric_and_invalid_values(self):
         fallback = "not given in the feed; read it from the posting text"
-        for bad in ({"max": "$150k"}, {"max": True}, {"max": float("nan")}, {"max": float("inf")}, {"max": 0}):
+        for bad in ({"max": "TBD"}, {"max": True}, {"max": float("nan")}, {"max": float("inf")}, {"max": 0}):
             with self.subTest(bad=bad):
                 self.assertEqual(review._salary_text(bad), fallback)
         self.assertEqual(review._salary_text({"min": "TBD", "max": 180000}), "$180,000 - $180,000")
         self.assertEqual(review._salary_text({"min": 150000, "max": 180000}), "$150,000 - $180,000")
+        self.assertEqual(review._salary_text({"max": "$150k"}), "$150,000 - $150,000")
 
     def test_salary_text_annualizes_hourly_values(self):
         self.assertEqual(review._salary_text({"min": 50, "max": 70}), "$104,000 - $145,600")
@@ -740,6 +741,219 @@ class PostingArchiveTests(unittest.TestCase):
         self.assertEqual(list(saved), ["https://example.com/jobs/2"])
         self.archive.unlink()
         self.assertEqual(self.run_archive(cache, postings, limit=0), (0, {}))
+
+
+class ReviewBugRegressionTests(unittest.TestCase):
+
+    def test_relaxed_triage_rules_invalidate_cached_triage_skips(self):
+        with patch.object(review, "HIDE_THIRD_PARTY", True):
+            tp_skip, _ = review._parse_triage(json.dumps({
+                "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
+                "reason": "Agency", "blockers": [],
+            }))
+        pay_skip, _ = review._parse_triage(json.dumps({
+            "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": False,
+            "pay_min": 120000, "pay_max": 120000, "reason": "Low pay", "blockers": [],
+        }))
+        req_skip, _ = review._parse_triage(json.dumps({
+            "hard_reqs": 0, "level": 2, "logistics_ok": True, "third_party": False,
+            "reason": "Missing C++", "blockers": ["C++"],
+        }))
+        tp_hit = {"profile": "h", "triage": "flash", "result": tp_skip}
+        pay_hit = {"profile": "h", "triage": "flash", "result": pay_skip}
+        req_hit = {"profile": "h", "triage": "flash", "result": req_skip}
+        with patch.object(review, "HIDE_THIRD_PARTY", False):
+            self.assertFalse(review._usable(tp_hit, "h", "flash"))
+        with patch.object(review, "MIN_SALARY", 110000.0):
+            self.assertFalse(review._usable(pay_hit, "h", "flash"))
+            self.assertTrue(review._usable(req_hit, "h", "flash"))
+        self.assertFalse(review._usable({"profile": "h", "result": None}, "h", ""))
+        self.assertFalse(review._usable({"profile": "h", "result": {}}, "h", ""))
+
+    @patch("job_search_pipeline.review.subprocess.run")
+    def test_triage_model_equal_to_default_model_does_not_reuse_triage_skips(self, run):
+        req_skip, _ = review._parse_triage(json.dumps({
+            "hard_reqs": 0, "level": 2, "logistics_ok": True, "third_party": False,
+            "reason": "Missing C++", "blockers": ["C++"],
+        }))
+        run.return_value = completed(AGY_OUTPUT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "profile.md").write_text("test profile", encoding="utf-8")
+            (root / "jobs.json").write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
+            cache_path = root / "cache.json"
+            with (patch.object(review, "PROVIDER", "agy"),
+                  patch.object(review, "DEFAULT_MODEL", "same-model"),
+                  patch.object(review, "TRIAGE_MODEL", "same-model"),
+                  patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
+                  patch.object(review, "CACHE_PATH", str(cache_path)),
+                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
+                  patch.object(review, "_provider_config", return_value="/test/cli"),
+                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
+                phash = review._profile_hash("test profile", "same-model", "agy")
+                cache_path.write_text(json.dumps({
+                    JOB["url"]: {"profile": phash, "triage": "same-model", "result": req_skip},
+                }), encoding="utf-8")
+                kept, skipped = review.review_matches([JOB], str(root / "jobs.json"))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual((len(kept), len(skipped)), (1, 0))
+        self.assertEqual(kept[0]["verdict"], "apply")
+
+    @patch("job_search_pipeline.review.subprocess.run")
+    def test_changed_jd_at_cached_url_is_re_reviewed(self, run):
+        run.return_value = completed(AGY_OUTPUT)
+        phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+        old_jd = " ".join(f"Legacy mainframe COBOL batch job requirement {i}." for i in range(45))
+        cached_skip = {"verdict": "skip", "score": 25, "reason": "r", "blockers": [],
+                       "components": {"hard_reqs": 1, "core_work": 1, "evidence": 1, "level": 0, "logistics_ok": True}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "profile.md").write_text("test profile", encoding="utf-8")
+            (root / "jobs.json").write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
+            cache_path = root / "cache.json"
+            cache_path.write_text(json.dumps({
+                JOB["url"]: review.cache_entry(phash, cached_skip, JOB, old_jd),
+            }), encoding="utf-8")
+            with (patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
+                  patch.object(review, "CACHE_PATH", str(cache_path)),
+                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
+                  patch.object(review, "_provider_config", return_value="/test/cli"),
+                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
+                kept, skipped = review.review_matches([JOB], str(root / "jobs.json"))
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(skipped, [])
+        self.assertEqual(kept[0]["verdict"], "apply")
+
+    @patch("job_search_pipeline.review.subprocess.run")
+    def test_non_canonical_cache_url_keys_and_whitespace_model_preserve_valid_reviews(self, run):
+        self.assertEqual(review.resolve_model({"model": "  "}, "anthropic"), "sonnet")
+        self.assertEqual(review.resolve_model({"model": " sonnet "}, "anthropic"), "sonnet")
+        phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+        valid_apply = review._parse_verdict(VERDICT, JD)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "profile.md").write_text("test profile", encoding="utf-8")
+            (root / "jobs.json").write_text(json.dumps([dict(JOB, description_full=JD)]), encoding="utf-8")
+            cache_path = root / "cache.json"
+            cache_path.write_text(json.dumps({
+                "https://Example.com/jobs/123/?utm_source=linkedin": {"profile": phash, "result": valid_apply},
+            }), encoding="utf-8")
+            with (patch.object(review, "PROFILE_PATH", str(root / "profile.md")),
+                  patch.object(review, "CACHE_PATH", str(cache_path)),
+                  patch.object(review, "SPEND_PATH", str(root / "spend.json")),
+                  patch.object(review, "_provider_config", return_value="/test/cli"),
+                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO())):
+                kept, skipped = review.review_matches([JOB], str(root / "jobs.json"))
+        run.assert_not_called()
+        self.assertEqual((len(kept), len(skipped)), (1, 0))
+        self.assertEqual(kept[0]["verdict"], "apply")
+
+    def test_empty_normalized_jd_does_not_match_unrelated_postings_as_reposts(self):
+        non_ascii_a = "フロントエンドエンジニア募集要項と業務内容の詳細説明です。" * 15
+        non_ascii_b = "バックエンド基盤開発およびインフラ運用の担当者募集です。" * 15
+        phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+        cached_skip = {"verdict": "skip", "score": 25, "reason": "r", "blockers": [],
+                       "components": {"hard_reqs": 1, "core_work": 1, "evidence": 1, "level": 0, "logistics_ok": True}}
+        repost_cache = {"https://other.example/1": review.cache_entry(
+            phash, cached_skip, {"company": "OtherCo", "title": "DBA"}, non_ascii_a)}
+        self.assertIsNone(review._find_repost(JOB, non_ascii_b, repost_cache, phash))
+
+    def test_pay_number_rejects_booleans_and_non_finite_and_parses_formatted_strings(self):
+        self.assertIsNone(review._pay_number(True))
+        self.assertIsNone(review._pay_number(False))
+        self.assertIsNone(review._pay_number("nan"))
+        self.assertIsNone(review._pay_number("inf"))
+        self.assertIsNone(review._pay_number(float("nan")))
+        self.assertEqual(review._pay_number("$150,000"), 150000.0)
+        self.assertEqual(review._pay_number("$145.5k"), 145500.0)
+        self.assertEqual(review._pay_number("$75/hr"), 156000.0)
+
+    def test_pay_band_and_salary_text_handle_straddling_inverted_hourly_and_malformed_pay(self):
+        self.assertEqual(review._pay_band({"pay_min": 800, "pay_max": 1200}, None), (800.0, 1200.0))
+        self.assertEqual(review._pay_band({"pay_min": 180000, "pay_max": 140000}, None), (140000.0, 180000.0))
+        self.assertEqual(review._salary_text({"min": 65, "max": 85}), "$135,200 - $176,800")
+        for bad in ({"max": "TBD"}, {"max": float("nan")}, {"max": True}, {"max": -50}):
+            self.assertIn("not given in the feed", review._salary_text(bad))
+
+    def test_extract_json_handles_braces_in_prose_and_preserves_fences_in_quotes(self):
+        fenced_quote = "Maintain ```json config``` schemas for customer deployments."
+        fenced_jd = fenced_quote + " Extra context words here. " * 15
+        prose_wrapped = (
+            "Checking {candidate_profile} after draft {\"note\": 1}:\n"
+            + json.dumps({
+                "hard_reqs": 4, "core_work": 3, "evidence": 3, "evidence_quote": fenced_quote,
+                "level": 2, "logistics_ok": True, "verdict": "apply", "reason": "Strong fit", "blockers": [],
+            })
+            + "\nDone {end}."
+        )
+        parsed = review._parse_verdict(prose_wrapped, fenced_jd)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["evidence_quote"], fenced_quote)
+        self.assertEqual(parsed["score"], 100)
+
+    def test_verdict_and_triage_parsers_handle_nulls_booleans_infinity_and_null_jd(self):
+        self.assertIsNone(review._parse_verdict(
+            '{"hard_reqs": true, "core_work": 3, "evidence": 2, "level": 2}', JD))
+        self.assertIsNone(review._parse_verdict(
+            '{"hard_reqs": Infinity, "core_work": 3, "evidence": 2, "level": 2}', JD))
+        parsed = review._parse_verdict(json.dumps({
+            "hard_reqs": 4, "core_work": 3, "evidence": 2, "level": 2,
+            "logistics_ok": "false", "third_party": "true",
+            "verdict": None, "reason": None, "blockers": [None, "   ", "Onsite required"],
+        }), JD)
+        self.assertFalse(parsed["components"]["logistics_ok"])
+        self.assertTrue(parsed["third_party"])
+        self.assertEqual(parsed["reason"], "")
+        self.assertEqual(parsed["blockers"], ["Onsite required"])
+
+        triage_skip, ok = review._parse_triage(json.dumps({
+            "hard_reqs": 0, "level": None, "logistics_ok": "false", "third_party": "true",
+            "reason": None, "blockers": [None, "  "],
+        }))
+        self.assertTrue(ok)
+        self.assertEqual(triage_skip["reason"], "Pass-1 triage: missing a hard requirement, location or onsite.")
+        self.assertEqual(triage_skip["blockers"], [])
+        self.assertTrue(triage_skip["third_party"])
+        self.assertFalse(review.quote_in_jd(QUOTE, None))
+
+    def test_rescored_and_score_components_agree_with_first_review(self):
+        with patch.object(review, "HIDE_THIRD_PARTY", True), patch.object(review, "CORE_WORK_CAPS", {}):
+            triage_first, ok = review._parse_triage(json.dumps({
+                "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
+                "reason": "Agency", "blockers": [],
+            }))
+            self.assertTrue(ok)
+            triage_cached = review._rescored(triage_first)
+            self.assertEqual((triage_first["score"], triage_first["verdict"]), (30, "skip"))
+            self.assertEqual((triage_cached["score"], triage_cached["verdict"]), (30, "skip"))
+
+        parsed_ok = review._parse_verdict(VERDICT, JD)
+        self.assertEqual(review.score_components(parsed_ok["components"]), (100, "apply"))
+        parsed_bad_loc = review._parse_verdict(json.dumps(dict(json.loads(VERDICT), logistics_ok=False)), JD)
+        self.assertEqual(review.score_components(parsed_bad_loc["components"]), (30, "skip"))
+        zero_parts = {"hard_reqs": 0, "core_work": 0, "evidence": 0, "level": 0}
+        self.assertEqual(review.score_components(zero_parts, pay=(120000.0, 135000.0)), (0, "skip"))
+
+        smaller_components = {"hard_reqs": 4, "core_work": 3, "evidence": 2, "level": 2}
+        with patch.object(review, "COMPONENTS", smaller_components), patch.object(review, "MAX_TOTAL", 11):
+            fresh = review._parse_verdict(VERDICT, JD)
+            rescored = review._rescored(parsed_ok)
+            self.assertEqual((fresh["score"], fresh["verdict"]), (100, "apply"))
+            self.assertEqual((rescored["score"], rescored["verdict"]), (100, "apply"))
+
+        low_pay_reply = json.dumps(dict(json.loads(VERDICT), pay_min=120000, pay_max=120000))
+        with patch.object(review, "MIN_SALARY", 130000.0):
+            cached_under_floor = review._parse_verdict(low_pay_reply, JD)
+            self.assertIn("pay tops out at $120k", cached_under_floor["blockers"])
+        with patch.object(review, "MIN_SALARY", 100000.0):
+            fresh_relaxed = review._parse_verdict(low_pay_reply, JD)
+            rescored_relaxed = review._rescored(cached_under_floor)
+            self.assertEqual(rescored_relaxed["blockers"], fresh_relaxed["blockers"])
+            self.assertEqual(rescored_relaxed["blockers"], [])
+        with patch.object(review, "MIN_SALARY", 130000.0):
+            rescored_tightened = review._rescored(fresh_relaxed)
+            self.assertEqual(rescored_tightened["blockers"], cached_under_floor["blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()

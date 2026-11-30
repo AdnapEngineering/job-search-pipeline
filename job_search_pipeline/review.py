@@ -153,15 +153,17 @@ def _usable(hit, phash, triage_model=""):
     if not isinstance(hit, dict) or hit.get("profile") != phash:
         return False
     result = hit.get("result")
-    if isinstance(result, dict) and result.get("triaged_out"):
+    if not isinstance(result, dict) or result.get("verdict") not in VERDICTS:
+        return False
+    if result.get("triaged_out"):
         if not (triage_model and hit.get("triage") == triage_model):
             return False
         parts = result.get("components")
         if isinstance(parts, dict) and "hard_reqs" in parts:
-            pay = tuple(result["pay"]) if result.get("pay") else None
+            raw_pay = result.get("pay")
+            pay = _band_from_pair(raw_pay[0], raw_pay[1]) if isinstance(raw_pay, (list, tuple)) and len(raw_pay) == 2 else None
             return bool(_triage_rules(parts["hard_reqs"], parts.get("logistics_ok") is not False,
                                       pay, bool(result.get("third_party"))))
-        return True
     return True
 
 
@@ -184,7 +186,7 @@ def resolve_provider(llm_cfg):
 
 
 def resolve_model(llm_cfg, provider):
-    return llm_cfg.get("model") or PROVIDER_MODELS.get(provider, "")
+    return (llm_cfg.get("model") or "").strip() or PROVIDER_MODELS.get(provider, "")
 
 
 def _find_agy():
@@ -237,27 +239,76 @@ def quote_in_jd(quote, jd):
     return m.size >= QUOTE_MATCH_RATIO * len(q)
 
 
-def _pay_number(v):
-    if isinstance(v, bool):
-        return None
-    try:
-        n = float(v)
-    except (TypeError, ValueError):
-        return None
+_PAY_STR_RE = re.compile(
+    r"^\$?\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)\s*([kK])?"
+    r"(?:\s*(?:/\s*|per\s+)?(hr|hour|hourly|yr|year|annual|annually|usd))?\s*$",
+    re.IGNORECASE,
+)
+_PAY_BLOCKER_RE = re.compile(r"^pay (?:tops out at|midpoint) \$\d+k$")
+
+
+def _raw_pay(v):
+    """(positive finite float, 'hour'|'year'|None), or (None, None) when unparseable."""
+    if isinstance(v, bool) or v is None:
+        return None, None
+    unit = None
+    if isinstance(v, str):
+        m = _PAY_STR_RE.match(v)
+        if not m:
+            return None, None
+        n = float(m.group(1).replace(",", ""))
+        if m.group(2):
+            n *= 1000
+            unit = "year"
+        period = (m.group(3) or "").lower()
+        if period in ("hr", "hour", "hourly"):
+            unit = "hour"
+        elif period in ("yr", "year", "annual", "annually"):
+            unit = "year"
+    else:
+        try:
+            n = float(v)
+        except (TypeError, ValueError):
+            return None, None
     if not math.isfinite(n) or n <= 0:
+        return None, None
+    return n, unit
+
+
+def _pay_number(v):
+    n, unit = _raw_pay(v)
+    if n is None:
         return None
-    return n * HOURS_PER_YEAR if n < 1000 else n
+    if unit == "hour" or (unit is None and n < 1000):
+        return n * HOURS_PER_YEAR
+    return n
+
+
+def _band_from_pair(raw_min, raw_max):
+    hi, hi_unit = _raw_pay(raw_max)
+    if hi is None:
+        return None
+    lo, lo_unit = _raw_pay(raw_min)
+    if lo is None:
+        lo, lo_unit = hi, hi_unit
+    if lo_unit is None and hi_unit is None:
+        lo, hi = min(lo, hi), max(lo, hi)
+        return (lo * HOURS_PER_YEAR, hi * HOURS_PER_YEAR) if hi < 1000 else (lo, hi)
+    lo_unit, hi_unit = lo_unit or hi_unit, hi_unit or lo_unit
+    if lo_unit == "hour" or (lo_unit is None and lo < 1000):
+        lo *= HOURS_PER_YEAR
+    if hi_unit == "hour" or (hi_unit is None and hi < 1000):
+        hi *= HOURS_PER_YEAR
+    return min(lo, hi), max(lo, hi)
 
 
 def _pay_band(obj, salary):
     """(min, max) annual base pay: the feed's structured salary when present, else what the model read."""
-    if isinstance(salary, dict) and _pay_number(salary.get("max")):
-        top = _pay_number(salary.get("max"))
-        return _pay_number(salary.get("min")) or top, top
-    top = _pay_number(obj.get("pay_max"))
-    if not top:
-        return None
-    return _pay_number(obj.get("pay_min")) or top, top
+    if isinstance(salary, dict):
+        band = _band_from_pair(salary.get("min"), salary.get("max"))
+        if band:
+            return band
+    return _band_from_pair(obj.get("pay_min"), obj.get("pay_max"))
 
 
 def _below_pay_midpoint(pay):
@@ -283,21 +334,54 @@ def pay_floor_cap(pay):
 
 def _extract_json(text):
     """The JSON object in a model reply, tolerating code fences and stray prose; None when there isn't one."""
-    text = re.sub(r"```(?:json)?", "", text or "")
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
+    if not isinstance(text, str):
+        return None
+    decoder = json.JSONDecoder()
+    objs = []
+    i = text.find("{")
+    while i >= 0:
+        try:
+            obj, end = decoder.raw_decode(text, i)
+        except ValueError:
+            i = text.find("{", i + 1)
+            continue
+        if isinstance(obj, dict):
+            objs.append(obj)
+            i = text.find("{", end)
+        else:
+            i = text.find("{", i + 1)
+    if not objs:
+        return None
+    return next((o for o in reversed(objs) if "hard_reqs" in o), objs[-1])
+
+
+def _grade(v, top, default=None):
+    if v is None:
+        return default
+    if isinstance(v, bool):
         return None
     try:
-        obj = json.loads(text[start:end + 1])
-    except ValueError:
+        if isinstance(v, float) and not math.isfinite(v):
+            return None
+        return max(0, min(top, int(v)))
+    except (TypeError, ValueError, OverflowError):
         return None
-    return obj if isinstance(obj, dict) else None
+
+
+def _bool_flag(v, default):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+        return v.strip().lower() == "true"
+    return default
 
 
 def _blockers(obj, pay, midpoint=False):
     """The model's blocker phrases, trimmed, plus a pay line when the band is under the floor (or midpoint)."""
-    blockers = obj.get("blockers") or []
-    blockers = [str(b)[:60] for b in blockers][:6] if isinstance(blockers, list) else []
+    raw = obj.get("blockers") if isinstance(obj, dict) else obj
+    blockers = [str(b).strip()[:60] for b in (raw or [])
+                if b is not None and str(b).strip() and not _PAY_BLOCKER_RE.match(str(b).strip())][:6] \
+        if isinstance(raw, list) else []
     if _below_pay_floor(pay):
         blockers.append(f"pay tops out at ${pay[1] / 1000:.0f}k")
     elif midpoint and _below_pay_midpoint(pay):
@@ -312,49 +396,54 @@ def _parse_verdict(text, jd="", salary=None):
         return None
     parts = {}
     for name, top in COMPONENTS.items():
-        try:
-            parts[name] = max(0, min(top, int(obj.get(name))))
-        except (TypeError, ValueError):
+        graded = _grade(obj.get(name), top)
+        if graded is None:
             return None
+        parts[name] = graded
     quote = str(obj.get("evidence_quote") or "").strip()
     quote_ok = quote_in_jd(quote, jd)
     if parts["evidence"] == COMPONENTS["evidence"] and not quote_ok:
         parts["evidence"] -= 1
-    logistics_ok = obj.get("logistics_ok") is not False
+    logistics_ok = _bool_flag(obj.get("logistics_ok"), True)
     pay = _pay_band(obj, salary)
     score, verdict = score_components(parts, logistics_ok, pay)
-    model_verdict = str(obj.get("verdict", "")).strip().lower()
+    model_verdict = str(obj.get("verdict") or "").strip().lower()
     blockers = _blockers(obj, pay, midpoint=True)
     return {
         "verdict": verdict,
         "score": score,
         "components": dict(parts, logistics_ok=logistics_ok),
         "evidence_quote": quote[:300] if quote_ok else "",
-        "third_party": obj.get("third_party") is True,
+        "third_party": _bool_flag(obj.get("third_party"), False),
         "pay": list(pay) if pay else None,
         "model_verdict": model_verdict if model_verdict in VERDICTS else "",
-        "reason": str(obj.get("reason", "")).strip()[:200],
+        "reason": str(obj.get("reason") or "").strip()[:200],
         "blockers": blockers,
     }
 
 
-def score_components(parts, logistics_ok=True, pay=None):
+def score_components(parts, logistics_ok=None, pay=None):
     """Match % and verdict from the graded rubric. The verdict follows the score, not the model's own label."""
-    score = round(100 * sum(parts.values()) / MAX_TOTAL)
+    if logistics_ok is None:
+        logistics_ok = parts.get("logistics_ok") is not False
+    clamped = {name: max(0, min(top, int(parts[name]))) for name, top in COMPONENTS.items()}
+    score = round(100 * sum(clamped.values()) / MAX_TOTAL)
     if _below_pay_midpoint(pay):
-        score -= PAY_MIDPOINT_PENALTY
-    if parts["hard_reqs"] == 0 or not logistics_ok:
+        score = max(0, score - PAY_MIDPOINT_PENALTY)
+    if clamped["hard_reqs"] == 0 or not logistics_ok:
         score = min(score, BLOCKER_CAP)
-    if parts.get("level") == 0:
+    if clamped.get("level") == 0:
         score = min(score, LEVEL_MISMATCH_CAP)
-    if parts.get("core_work") in CORE_WORK_CAPS:
-        score = min(score, CORE_WORK_CAPS[parts["core_work"]])
+    if clamped.get("core_work") in CORE_WORK_CAPS:
+        score = min(score, CORE_WORK_CAPS[clamped["core_work"]])
     score = min(score, pay_floor_cap(pay))
     verdict = "apply" if score >= APPLY_MIN else "stretch" if score >= STRETCH_MIN else "skip"
     return score, verdict
 
 
 def _strip_html(text):
+    if not text:
+        return ""
     if "<" not in text and "&lt;" not in text:
         return text
     text = html_lib.unescape(text)
@@ -376,13 +465,10 @@ def jd_for_review(full, requirements=""):
 
 
 def _salary_text(salary):
-    if not isinstance(salary, dict):
+    band = _pay_band({}, salary)
+    if not band:
         return "not given in the feed; read it from the posting text"
-    top = _pay_number(salary.get("max"))
-    if not top:
-        return "not given in the feed; read it from the posting text"
-    low = _pay_number(salary.get("min")) or top
-    return f"${int(low):,} - ${int(top):,}"
+    return f"${int(band[0]):,} - ${int(band[1]):,}"
 
 
 def _provider_config(provider):
@@ -527,13 +613,12 @@ def _parse_triage(text, salary=None):
     obj = _extract_json(text)
     if obj is None:
         return None, False
-    try:
-        hard_reqs = max(0, min(COMPONENTS["hard_reqs"], int(obj.get("hard_reqs"))))
-        level = max(0, min(COMPONENTS["level"], int(obj.get("level", COMPONENTS["level"]))))
-    except (TypeError, ValueError):
+    hard_reqs = _grade(obj.get("hard_reqs"), COMPONENTS["hard_reqs"])
+    level = _grade(obj.get("level"), COMPONENTS["level"], default=COMPONENTS["level"])
+    if hard_reqs is None or level is None:
         return None, False
-    logistics_ok = obj.get("logistics_ok") is not False
-    third_party = obj.get("third_party") is True
+    logistics_ok = _bool_flag(obj.get("logistics_ok"), True)
+    third_party = _bool_flag(obj.get("third_party"), False)
     pay = _pay_band(obj, salary)
     rules = _triage_rules(hard_reqs, logistics_ok, pay, third_party)
     if not rules:
@@ -550,7 +635,7 @@ def _parse_triage(text, salary=None):
         "pay": list(pay) if pay else None,
         "model_verdict": "skip",
         # The rule that fired comes first: the model's own reason may point somewhere else
-        "reason": (f"Pass-1 triage: {', '.join(rules)}. " + str(obj.get("reason", "")).strip()[:200]).strip(),
+        "reason": (f"Pass-1 triage: {', '.join(rules)}. " + str(obj.get("reason") or "").strip()[:200]).strip(),
         "triage_rules": rules,
         "blockers": blockers,
         "triaged_out": True,
@@ -617,16 +702,20 @@ def _rescored(result):
     parts = result.get("components")
     if not isinstance(parts, dict) or any(name not in parts for name in COMPONENTS):
         return result
-    pay = tuple(result["pay"]) if result.get("pay") else None
-    score, verdict = score_components({name: parts[name] for name in COMPONENTS},
-                                      parts.get("logistics_ok") is not False, pay)
-    if result.get("triaged_out"):
-        return dict(result, score=min(score, BLOCKER_CAP), verdict="skip")
-    return dict(result, score=score, verdict=verdict)
+    raw_pay = result.get("pay")
+    pay = _band_from_pair(raw_pay[0], raw_pay[1]) if isinstance(raw_pay, (list, tuple)) and len(raw_pay) == 2 else None
+    score, verdict = score_components(parts, parts.get("logistics_ok") is not False, pay)
+    triaged = bool(result.get("triaged_out"))
+    updated = dict(result, score=min(score, BLOCKER_CAP) if triaged else score,
+                   verdict="skip" if triaged else verdict)
+    if "blockers" in result:
+        updated["blockers"] = _blockers(result, pay, midpoint=not triaged)
+    return updated
 
 
 def _jd_hash(jd):
-    return hashlib.sha256(_norm_quote(jd).encode()).hexdigest()[:16]
+    norm = _norm_quote(_strip_html(jd or ""))
+    return hashlib.sha256(norm.encode()).hexdigest()[:16] if norm else ""
 
 
 def jd_signature(jd):
@@ -652,12 +741,13 @@ def signature_similarity(a, b):
 def _find_repost(job, jd, cache, phash, triage_model=""):
     """Key of a current-profile cached review of the same posting under another URL, or None:
     the same JD text, or the same company|title with JD text at least REPOST_SIMILARITY alike."""
+    own_key = _url_key(job)
     h, role = _jd_hash(jd), role_key(job.get("company"), job.get("title"))
     sig = None
     for key, hit in cache.items():
-        if not _usable(hit, phash, triage_model):
+        if key == own_key or not _usable(hit, phash, triage_model):
             continue
-        if hit.get("jd") == h:
+        if h and hit.get("jd") == h:
             return key
         if role and hit.get("role") == role and hit.get("sig"):
             sig = sig if sig is not None else jd_signature(jd)
@@ -849,15 +939,26 @@ def _url_key(job):
     return normalize_url(job.get("url", ""))
 
 
-def _split_cached(due, cache, phash, triage_model=""):
+def _jd_matches(hit, jd):
+    """True unless both the cache entry and current input have reviewable JDs that no longer match."""
+    if not jd or len(jd) < 200 or not hit.get("jd"):
+        return True
+    if hit["jd"] == _jd_hash(jd):
+        return True
+    return bool(hit.get("sig")) and signature_similarity(jd_signature(jd), hit["sig"]) >= REPOST_SIMILARITY
+
+
+def _split_cached(due, cache, phash, triage_model="", jd_by_url=None):
     """({url key: rescored result} for jobs with a usable cached review, [jobs without one])."""
-    results, misses = {}, []
+    results, misses, seen = {}, [], set()
     for job in due:
         key = _url_key(job)
-        hit = cache.get(key)
-        if _usable(hit, phash, triage_model):
+        hit = cache.get(key) if key else None
+        if key and _usable(hit, phash, triage_model) and _jd_matches(hit, (jd_by_url or {}).get(key)):
             results[key] = _rescored(hit["result"])
-        else:
+        elif not key or key not in seen:
+            if key:
+                seen.add(key)
             misses.append(job)
     return results, misses
 
@@ -884,7 +985,7 @@ def _reuse_reposts(misses, jd_by_url, cache, phash, results, triage_model=""):
     for job in misses:
         key = _url_key(job)
         jd = jd_by_url.get(key) or ""
-        source = _find_repost(job, jd, cache, phash, triage_model) if len(jd) >= 200 else None
+        source = _find_repost(job, jd, cache, phash, triage_model) if key and len(jd) >= 200 else None
         if source:
             results[key] = _rescored(cache[source]["result"])
             cache[key] = dict(cache[source], repost_of=source)
@@ -1039,23 +1140,35 @@ def review_matches(matches, enriched_path, min_score=55, stats=None):
             stats["skipped"] = skip_message(PROVIDER)
         return matches, []
 
-    model, triage_model, profile = DEFAULT_MODEL, TRIAGE_MODEL, _profile_text()
+    model, profile = DEFAULT_MODEL, _profile_text()
+    triage_model = TRIAGE_MODEL if TRIAGE_MODEL != model else ""
     phash = _profile_hash(profile, model, PROVIDER)
-    cache = load_json(CACHE_PATH, default={})
-    if not isinstance(cache, dict):
-        cache = {}
+    raw_cache = load_json(CACHE_PATH, default={})
+    raw_cache = raw_cache if isinstance(raw_cache, dict) else {}
+    cache, cache_dirty = {}, False
+    for raw_key, hit in raw_cache.items():
+        norm_key = normalize_url(raw_key) or raw_key
+        if norm_key != raw_key:
+            cache_dirty = True
+        if norm_key not in cache or _usable(hit, phash, triage_model):
+            cache[norm_key] = hit
     due = sorted((j for j in matches if j.get("score", 0) >= min_score),
                  key=lambda j: j.get("score", 0), reverse=True)
 
-    results, misses = _split_cached(due, cache, phash, triage_model)
+    jd_by_url, salary_by_url = _load_review_inputs(due, enriched_path)
+    results, misses = _split_cached(due, cache, phash, triage_model, jd_by_url)
+    for job in misses:
+        key = _url_key(job)
+        if key in cache and not _jd_matches(cache[key], jd_by_url.get(key)):
+            del cache[key]
+            cache_dirty = True
     cache_hits = len(results)
-    jd_by_url, salary_by_url = _load_review_inputs(misses, enriched_path)
     todo = _reuse_reposts(misses, jd_by_url, cache, phash, results, triage_model)
     repost_hits = len(misses) - len(todo)
 
     today = datetime.now().strftime("%Y-%m-%d")
     budget = Budget(*spent_on(today, load_spend()))
-    tier_note = f" (Pass-1 triage: {triage_model} -> Pass-2 deep: {model})" if triage_model and triage_model != model else f" with {model}"
+    tier_note = f" (Pass-1 triage: {triage_model} -> Pass-2 deep: {model})" if triage_model else f" with {model}"
     print(f"[AI review] {cache_hits} cached, "
           + (f"{repost_hits} reposts of cached reviews, " if repost_hits else "")
           + f"{len(todo)} to review{tier_note} via {PROVIDER}."
@@ -1066,10 +1179,10 @@ def review_matches(matches, enriched_path, min_score=55, stats=None):
                        if todo else ({}, set()))
     for job in todo:
         key = _url_key(job)
-        if key in fresh:
+        if key and key in fresh:
             cache[key] = cache_entry(phash, fresh[key], job, jd_by_url.get(key) or "", triage_model)
     results.update(fresh)
-    _save_cache(cache, phash, changed=bool(todo or repost_hits), triage_model=triage_model)
+    _save_cache(cache, phash, changed=bool(todo or repost_hits or cache_dirty), triage_model=triage_model)
     try:
         archive_postings(cache, enriched_path)
     except OSError as error:  # the archive only feeds --calibrate; never fail a run over it
@@ -1078,7 +1191,7 @@ def review_matches(matches, enriched_path, min_score=55, stats=None):
     kept, skipped, failed, hidden = _apply_results(matches, results, deferred, min_score)
     summary = {
         "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "date": today, "provider": PROVIDER, "model": model,
-        "triage_model": triage_model if triage_model and triage_model != model else "",
+        "triage_model": triage_model,
         "reviewed": len(fresh), "failed": failed, "deferred": len(deferred), "cache_hits": cache_hits,
         "repost_hits": repost_hits, **budget.totals(),
     }
