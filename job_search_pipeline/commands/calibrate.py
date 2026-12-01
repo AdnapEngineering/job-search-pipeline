@@ -30,7 +30,6 @@ from job_search_pipeline.commands.init_config import (
     ROLE_GROUPS,
     STR_LIST,
     _clean,
-    parse_reply,
 )
 from job_search_pipeline.core.config import (
     CFG,
@@ -55,6 +54,7 @@ from job_search_pipeline.review import (
     _cli_path,
     _cli_response,
     _rescored,
+    extract_json,
     priced_usd,
 )
 
@@ -451,7 +451,7 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
         out(f"[Auto-Calibrate] CLI failed ({type(e).__name__}: {e}).")
         return 1
 
-    reply = parse_reply(reply_text)
+    reply = extract_json(reply_text)
     if not reply:
         out("[Auto-Calibrate] Agent reply did not contain a valid JSON object.")
         return 1

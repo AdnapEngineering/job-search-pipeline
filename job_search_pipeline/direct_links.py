@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from job_search_pipeline.core.blocklist import canon_company, load_blocklist
+from job_search_pipeline.core.blocklist import company_key, load_blocklist
 from job_search_pipeline.core.config import CFG, get_path, load_json
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.scrape import HEADERS
@@ -58,21 +58,17 @@ def board_from_url(url):
     return None
 
 
-def _company_key(name):
-    return canon_company(_NON_ALNUM_RE.sub('', (name or '').lower().replace('&', 'and')))
-
-
 def known_boards(jobs, urls=()):
     """company key -> boards seen in direct links, from saved jobs (with their company names)."""
     boards = {}
     for job in jobs:
         board = board_from_url(job.get('url'))
         if board:
-            boards.setdefault(_company_key(job.get('company')), []).append(board)
+            boards.setdefault(company_key(job.get('company')), []).append(board)
     for url in urls:  # blocklisted links carry no company name, only the board slug
         board = board_from_url(url)
         if board:
-            boards.setdefault(_company_key(board[1]), []).append(board)
+            boards.setdefault(company_key(board[1]), []).append(board)
     return boards
 
 
@@ -153,7 +149,7 @@ class Resolver:
 
     def candidates(self, job):
         """[((ats, slug), trusted)]: boards already seen for the company first, then guessed slugs."""
-        out = {board: True for board in self.boards.get(_company_key(job.get('company')), [])}
+        out = {board: True for board in self.boards.get(company_key(job.get('company')), [])}
         for slug, trusted in slug_guesses(job.get('company'), job.get('company_site')):
             for ats in ATS_NAMES:
                 out[(ats, slug)] = out.get((ats, slug), False) or trusted

@@ -7,12 +7,12 @@ applied or hidden is remembered in that browser only.
 """
 import html
 import json
-import os
 from datetime import UTC, datetime, timedelta
 
 from job_search_pipeline.core.config import (
     CFG,
     atomic_write_json,
+    atomic_write_text,
     display_path,
     get_path,
     load_json,
@@ -124,11 +124,7 @@ def write_digest(eval_results, synced_urls=(), exported_urls=(), path=None, min_
     path = path or HTML_DIGEST_PATH
     now = datetime.now(UTC).isoformat(timespec="seconds")
     store = update_store(eval_results, synced_urls, exported_urls, now=now)
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(render_html(page_data(eval_results, store, now, min_score, spend)))
-    os.replace(tmp, path)
+    atomic_write_text(path, render_html(page_data(eval_results, store, now, min_score, spend)))
     print(f"Saved HTML digest ({len(store)} match(es)) to: {display_path(path)}")
     return path
 

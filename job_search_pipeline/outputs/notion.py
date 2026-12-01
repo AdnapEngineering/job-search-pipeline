@@ -166,10 +166,8 @@ def match_tally(top_matches, min_score):
             "third_party": sum(1 for j in top_matches if j.get("third_party"))}
 
 
-def _truncate_text(text, max_len=120):
-    if not text:
-        return ""
-    text = text.strip().replace("\n", " ")
+def truncate_text(text, max_len=120):
+    text = (text or "").strip().replace("\n", " ")
     return (text[:max_len] + "...") if len(text) > max_len else text
 
 
@@ -234,7 +232,7 @@ def _build_summary_rich_text(eval_results, synced_urls, min_score=65, history=No
         rich_text.append(_text(f"⚠️ Manual Reviews Required ({len(manual_reviews)} failed scrapes):\n",
                                bold=True, color="orange"))
         for mr in manual_reviews[:5]:
-            reason = _truncate_text(mr.get("reason", "Failed scrape / missing description"), 80)
+            reason = truncate_text(mr.get("reason", "Failed scrape / missing description"), 80)
             rich_text.extend(_role_line(mr, f" ({reason})\n"))
         rich_text.append(_text("\n"))
 
@@ -242,7 +240,7 @@ def _build_summary_rich_text(eval_results, synced_urls, min_score=65, history=No
         shown = top_matches[:5]
         rich_text.append(_text(f"🎯 Open Matches, best first (showing {len(shown)} of {len(top_matches)}):\n", bold=True))
         for tm in shown:
-            reason = _truncate_text(tm.get("reason", ""), 85)
+            reason = truncate_text(tm.get("reason", ""), 85)
             rich_text.extend(_role_line(tm, f" ({tm.get('score', 0)}%) — {reason}\n"))
         rich_text.append(_text("\n"))
 
@@ -251,7 +249,7 @@ def _build_summary_rich_text(eval_results, synced_urls, min_score=65, history=No
         rich_text.append(_text(f"🚫 Filtered by AI Review ({len(ai_skipped)}):\n", bold=True, color="gray"))
         for sk in shown:
             company = (sk.get("company") or "Unknown").title()
-            why = _truncate_text(skip_reason(sk), 110)
+            why = truncate_text(skip_reason(sk), 110)
             rich_text.append(_text(f"• {company} ({sk.get('title') or 'Role'}): {why}\n", color="gray"))
         if len(ai_skipped) > len(shown):
             rich_text.append(_text(f"• ...and {len(ai_skipped) - len(shown)} more filtered roles\n",

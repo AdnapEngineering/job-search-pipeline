@@ -225,12 +225,12 @@ REPLY = """Here you go:
 
 
 class InitConfigTests(unittest.TestCase):
-    def test_parse_reply_strips_fences_and_prose(self):
-        self.assertEqual(ic.parse_reply(REPLY)["experience"], {"max_min_yoe": 8})
-        self.assertIsNone(ic.parse_reply("no json here"))
+    def test_extract_json_strips_fences_and_prose(self):
+        self.assertEqual(ic.extract_json(REPLY)["experience"], {"max_min_yoe": 8})
+        self.assertIsNone(ic.extract_json("no json here"))
 
     def test_build_draft_validates_fields(self):
-        draft, filled, problems = ic.build_draft(ic.parse_reply(REPLY), {"html_digest": {"enabled": True}})
+        draft, filled, problems = ic.build_draft(ic.extract_json(REPLY), {"html_digest": {"enabled": True}})
         skills = draft["skills_and_scoring"]
         self.assertEqual(skills["core_strengths"], ["react", "typescript"])
         self.assertEqual(skills["detect_stack_keywords"], ["React", "Typescript"])

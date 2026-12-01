@@ -126,10 +126,10 @@ def check_config(report):
     template = config.load_json(config.EXAMPLE_CONFIG_PATH, default={}) or {}
     cfg = config.CFG
     if not os.path.exists(path):
-        report.add(FAIL, "Config", f"no {os.path.relpath(path, ROOT_DIR) if path.startswith(ROOT_DIR) else path} yet; "
+        report.add(FAIL, "Config", f"no {config.display_path(path)} yet; "
                                    "run `uv run job-search setup` to create one")
         return config, cfg
-    report.add(OK, "Config", os.path.relpath(path, ROOT_DIR) if path.startswith(ROOT_DIR) else path)
+    report.add(OK, "Config", config.display_path(path))
     raw = config.load_json(path, default={}) or {}
     for issue in config_key_issues(raw, template):
         report.add(WARN, "Config", issue)
@@ -308,13 +308,12 @@ def check_outputs(report, cfg, env, config):
     while not os.path.exists(probe):
         probe = os.path.dirname(probe)
     if os.access(probe, os.W_OK):
-        report.add(OK, "Data folder", os.path.relpath(data_dir, ROOT_DIR) if data_dir.startswith(ROOT_DIR) else data_dir)
+        report.add(OK, "Data folder", config.display_path(data_dir))
     else:
         report.add(FAIL, "Data folder", f"{data_dir} is not writable")
     outputs = []
     if cfg["html_digest"]["enabled"]:
-        outputs.append("HTML digest (" + config.get_path("html_digest")
-                       .removeprefix(ROOT_DIR + os.sep) + ")")
+        outputs.append(f"HTML digest ({config.display_path(config.get_path('html_digest'))})")
     if cfg["text_export"]["enabled"]:
         outputs.append("text export")
     if outputs:

@@ -319,15 +319,8 @@ def ai_review(eval_results, min_score, triage_model=None):
     print_banner(f"AI Review ({PROVIDER})")
     started = time.monotonic()
     spend = {}
-    import job_search_pipeline.review as rev_mod
-    old_triage = rev_mod.TRIAGE_MODEL
-    if triage_model is not None:
-        rev_mod.TRIAGE_MODEL = triage_model.strip()
-    try:
-        top_matches, ai_skipped = review_matches(eval_results["top_matches"], ENRICHED_JOBS, min_score=min_score,
-                                                 stats=spend)
-    finally:
-        rev_mod.TRIAGE_MODEL = old_triage
+    top_matches, ai_skipped = review_matches(eval_results["top_matches"], ENRICHED_JOBS, min_score=min_score,
+                                             stats=spend, triage_model=triage_model)
     if spend.get("skipped"):
         eval_results["ai_review_skipped"] = spend.pop("skipped")
     elif spend:

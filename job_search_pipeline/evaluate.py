@@ -63,9 +63,6 @@ def strip_markdown(text):
     return _MARKDOWN_NOISE_RE.sub('', text)
 
 
-_term_re = term_regex
-
-
 _ALL_TERMS = set(
     CORE_STRENGTHS
     + HARD_EXCLUDE_SKILLS
@@ -75,14 +72,14 @@ _ALL_TERMS = set(
     + _CONDITIONAL_REQUIRE_ANY
     + [s.lower() for s in (_TITLES_CFG.get("generic_role_required_skills") or [])]
 )
-_TERM_RES = {t: _term_re(t) for t in _ALL_TERMS}
-_FOCUS_TERM_RES = {kw: _term_re(kw, allow_suffix=True) for kw in FOCUS_KEYWORDS}
+_TERM_RES = {t: term_regex(t) for t in _ALL_TERMS}
+_FOCUS_TERM_RES = {kw: term_regex(kw, allow_suffix=True) for kw in FOCUS_KEYWORDS}
 
 
 def _term(term):
     pat = _TERM_RES.get(term)
     if pat is None:
-        pat = _TERM_RES[term] = _term_re(term)
+        pat = _TERM_RES[term] = term_regex(term)
     return pat
 
 
@@ -93,7 +90,7 @@ def _has(term, text):
 def _has_focus(term, text):
     pat = _FOCUS_TERM_RES.get(term)
     if pat is None:
-        pat = _FOCUS_TERM_RES[term] = _term_re(term, allow_suffix=True)
+        pat = _FOCUS_TERM_RES[term] = term_regex(term, allow_suffix=True)
     return bool(pat.search(text))
 
 

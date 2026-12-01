@@ -21,6 +21,7 @@ from job_search_pipeline.core.config import (
     display_path,
     get_path,
     load_json,
+    term_regex,
 )
 
 _SKILLS_CFG = CFG["skills_and_scoring"]
@@ -32,6 +33,7 @@ DETECT_STACK_KEYWORDS = (
     or _SKILLS_CFG.get("core_strengths")
     or []
 )
+_STACK_TERM_RES = [(kw, term_regex(kw.lower())) for kw in DETECT_STACK_KEYWORDS]
 
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
@@ -121,10 +123,7 @@ def extract_requirements(full_text):
 
 def detect_stack(text):
     text_lower = (text or "").lower()
-    return [
-        kw for kw in DETECT_STACK_KEYWORDS
-        if re.search(r'(?<![\w.+#])' + re.escape(kw.lower()) + r'(?![\w+#])', text_lower)
-    ]
+    return [kw for kw, pat in _STACK_TERM_RES if pat.search(text_lower)]
 
 
 _api_failures = {}  # host -> count of ATS API calls that failed for a reason other than "no such posting"
