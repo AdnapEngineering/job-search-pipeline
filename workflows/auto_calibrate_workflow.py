@@ -61,8 +61,8 @@ async def run_auto_calibrate():
 
     train, held = split_holdout(labeled, float(WORKFLOW_ARGS.get("holdout", HOLDOUT_FRACTION)))
     check = held or train
-    baseline_metrics = metrics_for_analysis(analyze(labeled), len(labeled))
-    baseline_check = metrics_for_analysis(analyze(check), len(check))
+    baseline_metrics = metrics_for_analysis(analyze(labeled))
+    baseline_check = metrics_for_analysis(analyze(check))
     telemetry = calibration_telemetry(analyze(train))  # agents only ever see the training reviews
     log(f"Split: {len(train)} reviews shown to the agents, {len(held)} held out to verify.")
     log(
@@ -164,8 +164,8 @@ async def run_auto_calibrate():
         log("Specialists proposed no config changes.")
         return
 
-    proposed_metrics = metrics_for_analysis(replay_with_config(candidate_cfg, labeled), len(labeled))
-    proposed_check = metrics_for_analysis(replay_with_config(candidate_cfg, check), len(check))
+    proposed_metrics = metrics_for_analysis(replay_with_config(candidate_cfg, labeled))
+    proposed_check = metrics_for_analysis(replay_with_config(candidate_cfg, check))
 
     for r in rationale:
         log(f"• {r}")

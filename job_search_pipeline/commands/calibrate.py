@@ -279,13 +279,12 @@ def calibration_telemetry(analysis):
     }
 
 
-def metrics_for_analysis(analysis, total_labeled):
+def metrics_for_analysis(analysis):
     """Summary metrics for comparing baseline vs proposed rules on the same labeled set."""
     apply_drops = sum(1 for hits in analysis["gates"].values() for v, _, _ in hits if v == "apply")
     stretch_drops = sum(1 for hits in analysis["gates"].values() for v, _, _ in hits if v == "stretch")
     skip_Gate_catches = sum(1 for hits in analysis["gates"].values() for v, _, _ in hits if v == "skip")
     return {
-        "total_labeled": total_labeled,
         "apply_drops": apply_drops,
         "stretch_drops": stretch_drops,
         "skip_gate_catches": skip_Gate_catches,
@@ -412,8 +411,8 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
 
     train, held = split_holdout(labeled, holdout)
     check = held or train
-    baseline_all = metrics_for_analysis(analyze(labeled), len(labeled))
-    baseline_check = metrics_for_analysis(analyze(check), len(check))
+    baseline_all = metrics_for_analysis(analyze(labeled))
+    baseline_check = metrics_for_analysis(analyze(check))
     telemetry = calibration_telemetry(analyze(train))
     out(f"\n[Auto-Calibrate · Stage 1] Split {len(labeled)} review(s): {len(train)} shown to the agent, "
         + (f"{len(held)} held out to verify." if held else "none held out (verifying on the same reviews)."))
@@ -467,8 +466,8 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
 
     out(f"[Auto-Calibrate · Stage 3] Replaying proposed changes ({', '.join(changed_keys)}) across "
         f"{len(labeled)} cached review(s)...")
-    proposed_all = metrics_for_analysis(replay_with_config(candidate_cfg, labeled), len(labeled))
-    proposed_check = metrics_for_analysis(replay_with_config(candidate_cfg, check), len(check))
+    proposed_all = metrics_for_analysis(replay_with_config(candidate_cfg, labeled))
+    proposed_check = metrics_for_analysis(replay_with_config(candidate_cfg, check))
 
     for r in rationale:
         out(f"  • {r}")

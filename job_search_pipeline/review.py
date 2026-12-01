@@ -420,7 +420,6 @@ def _parse_verdict(text, jd="", salary=None):
     logistics_ok = _bool_flag(obj.get("logistics_ok"), True)
     pay = _pay_band(obj, salary)
     score, verdict = score_components(parts, logistics_ok, pay)
-    model_verdict = str(obj.get("verdict") or "").strip().lower()
     blockers = _blockers(obj, pay, midpoint=True)
     return {
         "verdict": verdict,
@@ -429,7 +428,6 @@ def _parse_verdict(text, jd="", salary=None):
         "evidence_quote": quote[:300] if quote_ok else "",
         "third_party": _bool_flag(obj.get("third_party"), False),
         "pay": list(pay) if pay else None,
-        "model_verdict": model_verdict if model_verdict in VERDICTS else "",
         "reason": str(obj.get("reason") or "").strip()[:200],
         "blockers": blockers,
     }
@@ -649,7 +647,6 @@ def _parse_triage(text, salary=None):
         "evidence_quote": "",
         "third_party": third_party,
         "pay": list(pay) if pay else None,
-        "model_verdict": "skip",
         # The rule that fired comes first: the model's own reason may point somewhere else
         "reason": (f"Pass-1 triage: {', '.join(rules)}. " + str(obj.get("reason") or "").strip()[:200]).strip(),
         "triage_rules": rules,
