@@ -49,10 +49,7 @@ _SKILLS_CFG = CFG["skills_and_scoring"]
 _SOURCES_CFG = CFG["sources"]
 
 _EXCLUDE_TECH_PATTERNS = compile_regex_list(_TITLES_CFG["exclude_tech_patterns"])
-_EXCLUDE_SENIORITY = compile_alternation(
-    _TITLES_CFG["exclude_seniority_patterns"],
-    word_bounded=True
-)
+_EXCLUDE_SENIORITY = compile_alternation(_TITLES_CFG["exclude_seniority_patterns"])
 
 _JD_STRONG_REMOTE_RE = re.compile(
     r'\b(?:fully|100%|completely|entirely) remote\b|\bremote[- ](?:first|friendly)\b'
@@ -103,9 +100,9 @@ BLOCK_COOLDOWN_MAX_FACTOR = 4
 PROXY = (os.environ.get("JOB_PIPELINE_PROXY") or _SOURCES_CFG.get("proxy") or "").strip()
 
 
-def throttle_key(site, proxy=None):
+def throttle_key(site):
     """The throttle_state.json key for a site: separate entries for direct and proxied requests."""
-    return f"{site} via proxy" if (PROXY if proxy is None else proxy) else site
+    return f"{site} via proxy" if PROXY else site
 
 
 def cooldown_until(site, state, now=None):
@@ -478,8 +475,9 @@ def _cooling_stats(site, until, terms):
     return [], {"raw": 0, "kept": 0, "cooldown_until": until.isoformat(), "cooldown_queries": queries}
 
 
-def fetch_indeed_jobs(lookback_hours=LOOKBACK_DAYS * 24, stats=None, terms=None):
+def fetch_indeed_jobs(stats=None, terms=None):
     terms = terms or SEARCH_TERMS
+    lookback_hours = LOOKBACK_DAYS * 24
     sites = searched_sites()
     throttle_state = load_json(THROTTLE_STATE_PATH, default={})
     if not isinstance(throttle_state, dict):

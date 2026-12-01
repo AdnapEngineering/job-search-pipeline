@@ -78,10 +78,10 @@ def _get_json(url, timeout=30):
         return json.load(r)
 
 
-def _get_text(url, timeout=30):
+def _get_text(url):
     req = urllib.request.Request(url, headers={'User-Agent': HEADERS['User-Agent'],
                                                'Accept': 'application/rss+xml, application/xml'})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=30) as r:
         return r.read().decode('utf-8', errors='replace')
 
 

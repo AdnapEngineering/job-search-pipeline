@@ -118,15 +118,13 @@ def term_regex(term: str, allow_suffix: bool = False) -> re.Pattern:
     return re.compile(r'(?<![\w.+#])' + re.escape(term) + tail)
 
 
-def compile_regex_list(patterns: list[str] | None, flags: int = 0) -> list[re.Pattern]:
-    return [re.compile(p, flags) for p in (patterns or []) if p]
+def compile_regex_list(patterns: list[str] | None) -> list[re.Pattern]:
+    return [re.compile(p) for p in (patterns or []) if p]
 
 
-def compile_alternation(patterns: list[str] | None, word_bounded: bool = True, flags: int = 0) -> re.Pattern | None:
-    """One regex matching any of `patterns` (optionally wrapped in word boundaries), or None when empty."""
+def compile_alternation(patterns: list[str] | None) -> re.Pattern | None:
+    """One word-bounded regex matching any of `patterns`, or None when empty."""
     cleaned = [p for p in (patterns or []) if p]
     if not cleaned:
         return None
-    joined = "|".join(cleaned)
-    expr = rf"\b({joined})\b" if word_bounded else f"({joined})"
-    return re.compile(expr, flags)
+    return re.compile(rf"\b({'|'.join(cleaned)})\b")

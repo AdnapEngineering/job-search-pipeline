@@ -858,15 +858,12 @@ class ReviewBugRegressionTests(unittest.TestCase):
             phash, cached_skip, {"company": "OtherCo", "title": "DBA"}, non_ascii_a)}
         self.assertIsNone(review._find_repost(JOB, non_ascii_b, repost_cache, phash))
 
-    def test_pay_number_rejects_booleans_and_non_finite_and_parses_formatted_strings(self):
-        self.assertIsNone(review._pay_number(True))
-        self.assertIsNone(review._pay_number(False))
-        self.assertIsNone(review._pay_number("nan"))
-        self.assertIsNone(review._pay_number("inf"))
-        self.assertIsNone(review._pay_number(float("nan")))
-        self.assertEqual(review._pay_number("$150,000"), 150000.0)
-        self.assertEqual(review._pay_number("$145.5k"), 145500.0)
-        self.assertEqual(review._pay_number("$75/hr"), 156000.0)
+    def test_raw_pay_and_band_reject_booleans_and_non_finite_and_parse_formatted_strings(self):
+        for bad in (True, False, "nan", "inf", float("nan")):
+            self.assertIsNone(review._band_from_pair(None, bad))
+        self.assertEqual(review._band_from_pair(None, "$150,000"), (150000.0, 150000.0))
+        self.assertEqual(review._band_from_pair(None, "$145.5k"), (145500.0, 145500.0))
+        self.assertEqual(review._band_from_pair(None, "$75/hr"), (156000.0, 156000.0))
 
     def test_pay_band_and_salary_text_handle_straddling_inverted_hourly_and_malformed_pay(self):
         self.assertEqual(review._pay_band({"pay_min": 800, "pay_max": 1200}, None), (800.0, 1200.0))

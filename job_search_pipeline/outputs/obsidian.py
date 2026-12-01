@@ -26,8 +26,8 @@ MAX_NAME_LEN = 120
 _UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|#^\[\]]+')
 
 
-def notes_dir(vault_path=VAULT_PATH, folder=FOLDER) -> str:
-    return os.path.join(vault_path, folder) if folder else vault_path
+def notes_dir(vault_path: str) -> str:
+    return os.path.join(vault_path, FOLDER) if FOLDER else vault_path
 
 
 def note_name(job: dict) -> str:
@@ -81,8 +81,7 @@ def _write_new(path: str, content: str) -> bool:
         return False
 
 
-def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, folder=FOLDER, min_score=75,
-                          record_in_blocklist=True):
+def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, record_in_blocklist=True):
     """Write a note for each qualified job (score >= min_score, not blocklisted); returns their URLs.
 
     A note that already exists (from an interrupted run, or a same-named role) is left untouched, so
@@ -100,7 +99,7 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, folder=FOLDER, 
     if not candidates:
         return []
 
-    target = notes_dir(vault_path, folder)
+    target = notes_dir(vault_path)
     try:
         os.makedirs(target, exist_ok=True)
     except OSError as e:
@@ -193,12 +192,11 @@ def build_summary(eval_results, written_urls, min_score=65, history=None) -> str
     return "\n".join(out)
 
 
-def log_run_summary_to_obsidian(eval_results, written_urls, min_score=65, history=None,
-                                vault_path=VAULT_PATH, folder=FOLDER, summary_note=SUMMARY_NOTE):
+def log_run_summary_to_obsidian(eval_results, written_urls, min_score=65, history=None, vault_path=VAULT_PATH):
     """Rewrite the run-summary note in the vault; returns its path, or None when it could not be written."""
     if not vault_path or not os.path.isdir(vault_path):
         return None
-    path = os.path.join(notes_dir(vault_path, folder), f"{summary_note}.md")
+    path = os.path.join(notes_dir(vault_path), f"{SUMMARY_NOTE}.md")
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.tmp"

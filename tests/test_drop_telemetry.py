@@ -55,7 +55,6 @@ class StructuredRejectionTests(unittest.TestCase):
         self.assertTrue(all(step["passed"] for step in trace))
         self.assertEqual(trace[-1]["rule"], "jd_logistics")
         self.assertEqual(min(100, sum(p for _, p in parts)), result["score"])
-        self.assertEqual(ev.evaluate_single_job(job()), result)
 
     def test_score_breakdown_works_for_a_dropped_job(self):
         score, parts = ev.score_breakdown(job(title="Staff Frontend Engineer"))

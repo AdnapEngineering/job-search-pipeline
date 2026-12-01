@@ -152,11 +152,8 @@ def _width():
     return max(40, min(shutil.get_terminal_size((80, 24)).columns, MAX_WIDTH) - 1)
 
 
-def _say(text="", indent=0):
+def _say(text, indent=0):
     """Print `text` wrapped to the terminal (at most MAX_WIDTH), every line indented by `indent` spaces."""
-    if not text:
-        print()
-        return
     pad = " " * indent
     print(textwrap.fill(text, _width(), initial_indent=pad, subsequent_indent=pad))
 

@@ -10,8 +10,8 @@ import sys
 from job_search_pipeline.core.env import load_env_files
 
 
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
+def main():
+    argv = sys.argv[1:]
     if argv[:1] == ["setup"]:
         from job_search_pipeline.commands.setup import main as setup
         sys.exit(setup(argv[1:]))

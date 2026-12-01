@@ -346,10 +346,10 @@ def _remember_summary_block(block_id):
         print(f"[Notion Log] Could not save summary_block_id to {CONFIG_PATH}: {e}", file=sys.stderr)
 
 
-def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, database_id=DEFAULT_DB_ID, history=None):
+def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=None):
     """Creates or updates the Callout run summary block on the parent page of the Job Prospects DB.
     `history` is the previous runs from record_run; when None, this run is recorded here."""
-    if not database_id:
+    if not DEFAULT_DB_ID:
         return None
     headers = _notion_headers()
 
@@ -364,12 +364,12 @@ def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, database_
     if summary_block_id and _update_summary_block(summary_block_id, rich_text, headers):
         return summary_block_id
 
-    parent_page_id = notion_cfg.get("summary_page_id") or _database_parent_page(database_id, headers)
+    parent_page_id = notion_cfg.get("summary_page_id") or _database_parent_page(DEFAULT_DB_ID, headers)
     if not parent_page_id:
         print("[Notion Log] Unable to determine parent page for run summary.", file=sys.stderr)
         return None
 
-    new_block_id = _create_summary_block(parent_page_id, database_id, rich_text, headers)
+    new_block_id = _create_summary_block(parent_page_id, DEFAULT_DB_ID, rich_text, headers)
     if new_block_id:
         _remember_summary_block(new_block_id)
         print(f"[Notion Log] Run summary created in Notion (block {new_block_id}).")

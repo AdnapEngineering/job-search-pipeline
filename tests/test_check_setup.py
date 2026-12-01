@@ -7,6 +7,12 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.commands.check as cs
 import job_search_pipeline.outputs.notion as sync
+from job_search_pipeline.core.env import (
+    ROOT_DIR,
+    effective_env,
+    env_files,
+    read_env_file,
+)
 
 TEMPLATE = {
     "sources": {"lookback_days": 3, "search_terms": ["Target Role Title 1"]},
@@ -58,11 +64,10 @@ class EnvFileTest(unittest.TestCase):
 
     def test_parses_shell_style_lines(self):
         path = self._write(".env", '# comment\nNOTION_TOKEN="ntn_abc"\nexport NOTIFY_URL=\'https://ntfy.sh/t\'\n\nBARE=1\n')
-        self.assertEqual(cs.read_env_file(path),
+        self.assertEqual(read_env_file(path),
                          {"NOTION_TOKEN": "ntn_abc", "NOTIFY_URL": "https://ntfy.sh/t", "BARE": "1"})
 
     def test_env_file_variable_is_read_before_dot_env(self):
-        from job_search_pipeline.core.env import ROOT_DIR, env_files
         dot_env = os.path.join(ROOT_DIR, ".env")
         self.assertEqual(env_files({}), [dot_env])
         self.assertEqual(env_files({"JOB_SEARCH_ENV_FILE": "/etc/job.env"}), ["/etc/job.env", dot_env])
@@ -70,13 +75,13 @@ class EnvFileTest(unittest.TestCase):
     def test_later_files_win(self):
         global_env = self._write("global.env", "NOTION_TOKEN=global\nNOTION_DATABASE_ID=db1\n")
         local_env = self._write(".env", "NOTION_TOKEN=local\n")
-        env = cs.effective_env({"NOTION_TOKEN": "process", "HOME": "/h"}, [global_env, local_env])
+        env = effective_env({"NOTION_TOKEN": "process", "HOME": "/h"}, [global_env, local_env])
         self.assertEqual(env["NOTION_TOKEN"], "local")
         self.assertEqual(env["NOTION_DATABASE_ID"], "db1")
         self.assertEqual(env["HOME"], "/h")
 
     def test_missing_files_are_skipped(self):
-        self.assertEqual(cs.effective_env({}, [os.path.join(self.dir, "nope.env")]), {})
+        self.assertEqual(effective_env({}, [os.path.join(self.dir, "nope.env")]), {})
 
 
 class NotionPropertiesTest(unittest.TestCase):

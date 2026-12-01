@@ -127,7 +127,7 @@ class SetupSpellingTest(unittest.TestCase):
         from job_search_pipeline.core.config import compile_alternation
         places = setup.local_places("Dundee, OR", ["Portland", "Vancouver", "WA"])
         self.assertEqual(places, [("Dundee", "OR"), ("Portland", "OR"), ("Vancouver", "WA")])
-        exclude = compile_alternation(setup.other_state_patterns(places), word_bounded=True)
+        exclude = compile_alternation(setup.other_state_patterns(places))
         for loc in ("portland, me", "portland, maine", "vancouver, or", "dundee, il"):
             self.assertTrue(exclude.search(loc), loc)
         for loc in ("portland, or", "portland, oregon", "vancouver, wa", "portland", "portland or 97201"):

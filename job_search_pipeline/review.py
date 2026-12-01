@@ -157,7 +157,7 @@ def profile_is_unedited():
         return False
 
 
-def _profile_hash(profile, model, provider="agy"):
+def _profile_hash(profile, model, provider):
     """Cache key for full reviews. The triage model is left out on purpose: a full review reads the same
     with or without triage in front of it, so turning triage on or off keeps every paid-for review."""
     cache_input = profile + "|" + model + "|" + PROMPT + "|" + REVIEW_VERSION
@@ -295,15 +295,6 @@ def _raw_pay(v):
     return n, unit
 
 
-def _pay_number(v):
-    n, unit = _raw_pay(v)
-    if n is None:
-        return None
-    if unit == "hour" or (unit is None and n < 1000):
-        return n * HOURS_PER_YEAR
-    return n
-
-
 def _band_from_pair(raw_min, raw_max):
     hi, hi_unit = _raw_pay(raw_max)
     if hi is None:
@@ -398,7 +389,7 @@ def _bool_flag(v, default):
 
 def _blockers(obj, pay, midpoint=False):
     """The model's blocker phrases, trimmed, plus a pay line when the band is under the floor (or midpoint)."""
-    raw = obj.get("blockers") if isinstance(obj, dict) else obj
+    raw = obj.get("blockers")
     blockers = [str(b).strip()[:60] for b in (raw or [])
                 if b is not None and str(b).strip() and not _PAY_BLOCKER_RE.match(str(b).strip())][:6] \
         if isinstance(raw, list) else []
@@ -786,8 +777,8 @@ def _cap(name, cast=float):
         return 0
 
 
-def load_spend(path=None):
-    entries = load_json(path or SPEND_PATH, default=[])
+def load_spend():
+    entries = load_json(SPEND_PATH, default=[])
     return entries if isinstance(entries, list) else []
 
 
@@ -926,11 +917,10 @@ class Budget:
         }
 
 
-def _write_spend(stats, path=None):
+def _write_spend(stats):
     """Append this pass to the spend ledger, dropping entries older than SPEND_KEEP_DAYS."""
-    path = path or SPEND_PATH
     cutoff = (datetime.now() - timedelta(days=SPEND_KEEP_DAYS)).strftime("%Y-%m-%d")
-    entries = [e for e in load_spend(path) if isinstance(e, dict) and str(e.get("date", "")) >= cutoff]
+    entries = [e for e in load_spend() if isinstance(e, dict) and str(e.get("date", "")) >= cutoff]
     entry = {k: stats[k] for k in (
         "time", "date", "provider", "model", "reviewed", "failed", "deferred", "cache_hits", "repost_hits",
         "input_tokens", "cached_tokens", "output_tokens", "usd", "usd_estimated", "usd_unknown")}
@@ -939,7 +929,7 @@ def _write_spend(stats, path=None):
     if stats.get("passes"):  # per-stage (Pass-1 triage / Pass-2 review) tokens and cost
         entry["passes"] = stats["passes"]
     entries.append(entry)
-    atomic_write_json(path, entries, indent=1)
+    atomic_write_json(SPEND_PATH, entries, indent=1)
 
 
 def spend_line(stats):

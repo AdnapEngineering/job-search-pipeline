@@ -85,7 +85,6 @@ async def run_auto_calibrate():
     if telemetry["false_negative_gates"] or telemetry["uncaught_skips"]:
         specialist_tasks.append({
             "name": "Skills & Exclusions Specialist",
-            "section": "skills_and_scoring",
             "prompt": (
                 "You are the Skills & Exclusions Calibration Agent for a job-search pipeline.\n"
                 "Analyze the candidate profile, current `skills_and_scoring` config, and calibration telemetry.\n"
@@ -111,7 +110,6 @@ async def run_auto_calibrate():
 
         specialist_tasks.append({
             "name": "Title & Experience Gates Specialist",
-            "section": "titles_and_experience",
             "prompt": (
                 "You are the Title & Experience Calibration Agent for a job-search pipeline.\n"
                 "Analyze the candidate profile, current `titles` and `experience` config, and calibration telemetry.\n"

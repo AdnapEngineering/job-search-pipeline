@@ -52,13 +52,12 @@ def _match_record(job, now, synced, exported):
     return rec
 
 
-def update_store(eval_results, synced_urls=(), exported_urls=(), path=None, now=None):
+def update_store(eval_results, synced_urls=(), exported_urls=(), now=None):
     """Merge this run's open matches into the store and return it (keyed by canonical URL).
 
     Matches not seen this run keep their last record until KEEP_DAYS after they were last seen."""
-    path = path or DIGEST_STORE_PATH
     now = now or datetime.now(UTC).isoformat(timespec="seconds")
-    store = load_json(path, default={})
+    store = load_json(DIGEST_STORE_PATH, default={})
     if not isinstance(store, dict):
         store = {}
     synced = {normalize_url(u) for u in synced_urls}
@@ -73,7 +72,7 @@ def update_store(eval_results, synced_urls=(), exported_urls=(), path=None, now=
         store[key] = rec
     cutoff = (datetime.fromisoformat(now) - timedelta(days=KEEP_DAYS)).isoformat(timespec="seconds")
     store = {k: v for k, v in store.items() if isinstance(v, dict) and str(v.get("last_seen", "")) >= cutoff}
-    atomic_write_json(path, store, indent=1)
+    atomic_write_json(DIGEST_STORE_PATH, store, indent=1)
     return store
 
 

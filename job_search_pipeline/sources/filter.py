@@ -47,8 +47,8 @@ def _unique(items):
 # Places outside the home country: see location.foreign_places / foreign_cities in defaults.py
 FOREIGN_PLACES = _unique(_LOC_CFG["foreign_places"])
 FOREIGN_CITIES = _unique(_LOC_CFG["foreign_cities"])
-FOREIGN_RE = compile_alternation(FOREIGN_PLACES, word_bounded=True) or re.compile(r'(?!x)x')
-FOREIGN_CITY_RE = compile_alternation(FOREIGN_CITIES, word_bounded=True) or re.compile(r'(?!x)x')
+FOREIGN_RE = compile_alternation(FOREIGN_PLACES) or re.compile(r'(?!x)x')
+FOREIGN_CITY_RE = compile_alternation(FOREIGN_CITIES) or re.compile(r'(?!x)x')
 US_PATTERN = re.compile(_LOC_CFG["allowed_country_pattern"])
 
 
@@ -60,7 +60,7 @@ _EXCLUDE_TECH_PATTERNS = compile_regex_list(_TITLES_CFG["exclude_tech_patterns"]
 
 _STRONG_TARGET_LIST = _TITLES_CFG["strong_target_patterns"]
 STRONG_TARGET_RE = (
-    compile_alternation(_STRONG_TARGET_LIST, word_bounded=True)
+    compile_alternation(_STRONG_TARGET_LIST)
     if _STRONG_TARGET_LIST
     else re.compile(r"(?!x)x")
 )
@@ -78,12 +78,12 @@ _TARGET_PREFILTER_RE = (
     else re.compile(r'.')
 )
 
-_COMPANY_EXCLUDE = compile_alternation(_COMPANIES_CFG["exclude_companies"], word_bounded=True)
-_RECRUITER_EXCLUDE = compile_alternation(_COMPANIES_CFG["exclude_recruiters"], word_bounded=True)
-_RECRUITER_ALLOW = compile_alternation(_COMPANIES_CFG["allow_recruiters"], word_bounded=True)
+_COMPANY_EXCLUDE = compile_alternation(_COMPANIES_CFG["exclude_companies"])
+_RECRUITER_EXCLUDE = compile_alternation(_COMPANIES_CFG["exclude_recruiters"])
+_RECRUITER_ALLOW = compile_alternation(_COMPANIES_CFG["allow_recruiters"])
 
-_LOCAL_METRO_RE = compile_alternation(_LOC_CFG["local_metro_patterns"], word_bounded=True)
-_LOCAL_METRO_EXCLUDE_RE = compile_alternation(_LOC_CFG["local_metro_exclude_patterns"], word_bounded=True)
+_LOCAL_METRO_RE = compile_alternation(_LOC_CFG["local_metro_patterns"])
+_LOCAL_METRO_EXCLUDE_RE = compile_alternation(_LOC_CFG["local_metro_exclude_patterns"])
 _LOCAL_STATE_ONLY_PATTERN = _LOC_CFG["local_state_only_pattern"]
 _LOCAL_STATE_ONLY_RE = re.compile(_LOCAL_STATE_ONLY_PATTERN) if _LOCAL_STATE_ONLY_PATTERN else None
 ALLOW_REMOTE = bool(_LOC_CFG["allow_remote"])
@@ -200,7 +200,7 @@ def is_valid_company(company):
     return True
 
 
-# Stage 1 drop reasons, in the order passes_filters checks them, with the config they come from
+# Stage 1 drop reasons, in the order filter_reason checks them, with the config they come from
 PREFILTER_RULES = {
     "no_url": "No posting URL",
     "not_recent": "Older than sources.lookback_days",
@@ -228,10 +228,6 @@ def filter_reason(job):
     if not is_valid_salary(job):
         return "salary"
     return None
-
-
-def passes_filters(job):
-    return filter_reason(job) is None
 
 
 def _ats_index_rows(jobs):

@@ -102,10 +102,7 @@ def _mentions(term, stack, text):
     return term in stack or _has(term, text)
 
 
-_SENIOR_PATTERN = compile_alternation(
-    _TITLES_CFG["exclude_seniority_patterns"],
-    word_bounded=True
-)
+_SENIOR_PATTERN = compile_alternation(_TITLES_CFG["exclude_seniority_patterns"])
 
 _JD_LOCAL_METRO_PATTERN = _LOC_CFG["jd_local_metro_pattern"]
 _JD_LOCAL_METRO_RE = re.compile(_JD_LOCAL_METRO_PATTERN, re.IGNORECASE) if _JD_LOCAL_METRO_PATTERN else None
@@ -380,10 +377,7 @@ _PRIMARY_ROLE_GROUPS = [
 
 _FAILED_SCRAPE_PATTERN = re.compile(r'^(no description extracted|error\b)', re.IGNORECASE)
 GENERIC_TITLE_BODY_SIGNALS = int(_TITLES_CFG["generic_body_signal_min"])
-_GENERIC_ROLE_PATTERN = compile_alternation(
-    _TITLES_CFG["generic_role_patterns"],
-    word_bounded=True
-)
+_GENERIC_ROLE_PATTERN = compile_alternation(_TITLES_CFG["generic_role_patterns"])
 _GENERIC_REQUIRED_SKILLS = [s.lower() for s in (_TITLES_CFG.get("generic_role_required_skills") or [])]
 _GENERIC_BODY_SIGNAL_RES = [
     re.compile(p, re.IGNORECASE) for p in (_TITLES_CFG.get("generic_body_signal_patterns") or []) if p
@@ -412,10 +406,6 @@ def _clearance_hit(text):
     return ''
 
 
-def _requires_clearance(text):
-    return bool(_clearance_hit(text))
-
-
 _REJECT_FOREIGN_LANG = bool(_EXP_CFG["reject_foreign_language_req"])
 _LANGS = r'(?:spanish|portuguese|french|german|polish|italian|dutch|mandarin|cantonese|japanese|korean|hebrew|arabic)'
 _LANGUAGE_REQ_RE = re.compile(
@@ -437,7 +427,7 @@ MAX_SENIOR_ROLE_YEARS = int(_EXP_CFG["max_senior_role_years"])
 
 _ALT_LANG_RE = re.compile(r'\b(or|and/or)\b|/')
 _ACCEPTED_ALT_SKILLS = _SKILLS_CFG.get("accepted_alternative_skills") or CORE_STRENGTHS
-_ACCEPTED_LANG_RE = compile_alternation([re.escape(s) for s in _ACCEPTED_ALT_SKILLS], word_bounded=True)
+_ACCEPTED_LANG_RE = compile_alternation([re.escape(s) for s in _ACCEPTED_ALT_SKILLS])
 _SOFT_ASK_RE = re.compile(
     r'\b(familiarity|exposure|nice to have|nice-to-have|bonus|a plus|preferred|is a plus|desirable|desired|ideally|even better|good to have|optional'
     r'|(?:desire|willingness|willing|eager|interest|open) (?:to learn|in learning))\b'
@@ -570,10 +560,6 @@ def _high_yoe(text):
     return None
 
 
-def _requires_high_yoe(text):
-    return _high_yoe(text) is not None
-
-
 _HARD_ASK_PENALTIES = [
     {
         "label": item["label"],
@@ -617,7 +603,6 @@ _REST_ALTERNATIVE_TERMS = ('soap', 'xml-rpc')
 class _TitleCredit(NamedTuple):
     points: int = 0
     reason: str = ''
-    primary_group: bool = False
     term: str = ''
 
 
@@ -635,10 +620,6 @@ def _location_reject_reason(job, title, loc):
     if loc.strip() not in UNSPECIFIED_LOCATIONS and not remote_or_local:
         return f'"{loc}" is neither remote nor in location.local_metro_patterns'
     return ''
-
-
-def _location_rejected(job, title, loc):
-    return bool(_location_reject_reason(job, title, loc))
 
 
 def _offered_as_alternative(window, alt_re=_ALT_LANG_RE):
@@ -717,10 +698,6 @@ def _off_center_hit(clean_desc):
     return ''
 
 
-def _is_off_center(clean_desc):
-    return bool(_off_center_hit(clean_desc))
-
-
 def _senior_years_hit(full_desc):
     m = next((m for m in _SENIOR_ROLE_YOE_RE.finditer(full_desc) if int(m.group(1)) > MAX_SENIOR_ROLE_YEARS), None)
     return f'"{m.group(0)}" > max {MAX_SENIOR_ROLE_YEARS}' if m else ''
@@ -753,7 +730,7 @@ def _title_credit(title, strong_title, stack, full_desc):
     """Points for how directly the title (or, for generic titles, the JD body) names the target role."""
     for grp in _PRIMARY_ROLE_GROUPS:
         if grp["re"].search(title):
-            return _TitleCredit(grp["points"], grp["label"], primary_group=True)
+            return _TitleCredit(grp["points"], grp["label"])
     if strong_title:
         term = STRONG_TARGET_RE.search(title).group(0)
         return _TitleCredit(STRONG_TITLE_POINTS, term.title(), term=term)
@@ -830,7 +807,7 @@ def _keyword_score(title, desc, full_desc, stack, strong_title, optional_skills,
     return score, reasons, matched_strengths
 
 
-# Why evaluate_single_job drops a posting: rule key -> what it means and the config behind it
+# Why Stage 3 drops a posting: rule key -> what it means and the config behind it
 DROP_RULES = {
     "expired": "Posting expired",
     "missing_company": "No company name (blind listing)",
@@ -861,7 +838,7 @@ class _Rejected(Exception):
 
 
 def evaluate_job_traced(job, trace=None, breakdown=None):
-    """(result, rejection). result is what evaluate_single_job returns; when it is None, rejection is
+    """(result, rejection). result is {'category', 'score', 'reason'} or None when rejected; rejection is
     {"rejected_by": a DROP_RULES key, "detail": what matched}, plus "score" for a gate checked after scoring.
     With a `trace` list, every gate checked is appended as {"rule", "passed", "detail"}; with a `breakdown`
     list, the score's parts as (label, points)."""
@@ -880,11 +857,6 @@ def evaluate_job_traced(job, trace=None, breakdown=None):
         if r.score is not None:
             rejection["score"] = r.score
         return None, rejection
-
-
-def evaluate_single_job(job):
-    """{'category': 'Strong' | 'Secondary' | 'Manual Review', 'score', 'reason'}, or None when rejected."""
-    return evaluate_job_traced(job)[0]
 
 
 def _job_texts(job):
@@ -1021,10 +993,10 @@ def _dedupe_by_role(entries):
 DROP_EXAMPLES = 3
 
 
-def record_drop(drops, job, rejection, stage="Stage 3"):
+def record_drop(drops, job, rejection):
     """Tally one rejection in `drops` (rule key -> {rule, label, stage, count, examples})."""
     rule = rejection["rejected_by"]
-    entry = drops.setdefault(rule, {"rule": rule, "label": DROP_RULES.get(rule, rule), "stage": stage,
+    entry = drops.setdefault(rule, {"rule": rule, "label": DROP_RULES.get(rule, rule), "stage": "Stage 3",
                                     "count": 0, "examples": []})
     entry["count"] += 1
     if len(entry["examples"]) < DROP_EXAMPLES:
@@ -1152,8 +1124,8 @@ def _cell(value):
     return str(value).replace("|", "/").replace("\n", " ")
 
 
-def generate_markdown(result, limit=25):
-    top_matches = result.get("top_matches", [])[:limit]
+def generate_markdown(result):
+    top_matches = result.get("top_matches", [])[:25]
     manual_reviews = result.get("manual_reviews", [])[:10]
 
     lines = [
