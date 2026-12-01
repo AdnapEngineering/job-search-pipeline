@@ -166,10 +166,8 @@ def match_tally(top_matches, min_score):
             "third_party": sum(1 for j in top_matches if j.get("third_party"))}
 
 
-def _truncate_text(text, max_len=120):
-    if not text:
-        return ""
-    text = text.strip().replace("\n", " ")
+def truncate_text(text, max_len=120):
+    text = (text or "").strip().replace("\n", " ")
     return (text[:max_len] + "...") if len(text) > max_len else text
 
 
@@ -234,7 +232,7 @@ def _build_summary_rich_text(eval_results, synced_urls, min_score=65, history=No
         rich_text.append(_text(f"⚠️ Manual Reviews Required ({len(manual_reviews)} failed scrapes):\n",
                                bold=True, color="orange"))
         for mr in manual_reviews[:5]:
-            reason = _truncate_text(mr.get("reason", "Failed scrape / missing description"), 80)
+            reason = truncate_text(mr.get("reason", "Failed scrape / missing description"), 80)
             rich_text.extend(_role_line(mr, f" ({reason})\n"))
         rich_text.append(_text("\n"))
 
@@ -242,7 +240,7 @@ def _build_summary_rich_text(eval_results, synced_urls, min_score=65, history=No
         shown = top_matches[:5]
         rich_text.append(_text(f"🎯 Open Matches, best first (showing {len(shown)} of {len(top_matches)}):\n", bold=True))
         for tm in shown:
-            reason = _truncate_text(tm.get("reason", ""), 85)
+            reason = truncate_text(tm.get("reason", ""), 85)
             rich_text.extend(_role_line(tm, f" ({tm.get('score', 0)}%) — {reason}\n"))
         rich_text.append(_text("\n"))
 
@@ -251,7 +249,7 @@ def _build_summary_rich_text(eval_results, synced_urls, min_score=65, history=No
         rich_text.append(_text(f"🚫 Filtered by AI Review ({len(ai_skipped)}):\n", bold=True, color="gray"))
         for sk in shown:
             company = (sk.get("company") or "Unknown").title()
-            why = _truncate_text(skip_reason(sk), 110)
+            why = truncate_text(skip_reason(sk), 110)
             rich_text.append(_text(f"• {company} ({sk.get('title') or 'Role'}): {why}\n", color="gray"))
         if len(ai_skipped) > len(shown):
             rich_text.append(_text(f"• ...and {len(ai_skipped) - len(shown)} more filtered roles\n",
@@ -346,10 +344,10 @@ def _remember_summary_block(block_id):
         print(f"[Notion Log] Could not save summary_block_id to {CONFIG_PATH}: {e}", file=sys.stderr)
 
 
-def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, database_id=DEFAULT_DB_ID, history=None):
+def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=None):
     """Creates or updates the Callout run summary block on the parent page of the Job Prospects DB.
     `history` is the previous runs from record_run; when None, this run is recorded here."""
-    if not database_id:
+    if not DEFAULT_DB_ID:
         return None
     headers = _notion_headers()
 
@@ -364,12 +362,12 @@ def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, database_
     if summary_block_id and _update_summary_block(summary_block_id, rich_text, headers):
         return summary_block_id
 
-    parent_page_id = notion_cfg.get("summary_page_id") or _database_parent_page(database_id, headers)
+    parent_page_id = notion_cfg.get("summary_page_id") or _database_parent_page(DEFAULT_DB_ID, headers)
     if not parent_page_id:
         print("[Notion Log] Unable to determine parent page for run summary.", file=sys.stderr)
         return None
 
-    new_block_id = _create_summary_block(parent_page_id, database_id, rich_text, headers)
+    new_block_id = _create_summary_block(parent_page_id, DEFAULT_DB_ID, rich_text, headers)
     if new_block_id:
         _remember_summary_block(new_block_id)
         print(f"[Notion Log] Run summary created in Notion (block {new_block_id}).")

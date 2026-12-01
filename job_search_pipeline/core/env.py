@@ -2,7 +2,7 @@
 
 The files are `$JOB_SEARCH_ENV_FILE` (optional, any path) and then `.env` in the repository root, so a value in
 `.env` wins. Values in the files win over the process environment too, as when a shell `source`s them.
-Kept free of pipeline imports: it runs before config.py reads JOB_PIPELINE_CONFIG.
+Kept free of pipeline imports: it runs before core/config.py reads JOB_PIPELINE_CONFIG.
 """
 import os
 import re

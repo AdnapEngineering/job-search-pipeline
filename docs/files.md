@@ -10,6 +10,7 @@ job-search-pipeline/
 │   ├── scrape.py             Stage 2: full job descriptions
 │   ├── evaluate.py           Stage 3: rules and keyword score
 │   ├── review.py             Stage 4: AI review
+│   ├── direct_links.py       employer ATS link lookup before output
 │   ├── outputs/              Stage 5: where matches go
 │   ├── core/                 shared by every stage: config, defaults, .env, URLs, blocklist
 │   └── commands/             setup, --check, --explain, --calibrate, --init-config
@@ -64,7 +65,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`outputs/obsidian.py`](../job_search_pipeline/outputs/obsidian.py) | Stage 5 Obsidian alternative to Notion: one note per new match with Notion-like Properties, plus a run-summary note; records written roles in the blocklists. |
 | [`outputs/html_digest.py`](../job_search_pipeline/outputs/html_digest.py) | Stage 5 self-contained HTML page of matches (`data/digest.html`), with a store that keeps earlier runs' matches for `keep_days`. |
 | [`outputs/text_export.py`](../job_search_pipeline/outputs/text_export.py) | Stage 5 plain-text alternative to Notion: appends new qualified matches to a `.txt` log and records them in the blocklists. |
-| [`core/config.py`](../job_search_pipeline/core/config.py) | Central loader for `config.json` (laid over `defaults.py`), path resolution (relative `paths` entries resolve from the repository root), shared JSON read/atomic-write helpers, and regex compilation helpers. |
+| [`core/config.py`](../job_search_pipeline/core/config.py) | Central loader for `config.json` (laid over `core/defaults.py`), path resolution (relative `paths` entries resolve from the repository root), shared JSON read/atomic-write helpers, and regex compilation helpers. |
 | [`core/defaults.py`](../job_search_pipeline/core/defaults.py) | The built-in default of every setting, which `config.json` is laid over, and `PERSONAL_KEYS`, the career-specific settings whose template value is a placeholder. |
 | [`core/env.py`](../job_search_pipeline/core/env.py) | Reads `$JOB_SEARCH_ENV_FILE` and `.env` into the environment. |
 | [`core/urls.py`](../job_search_pipeline/core/urls.py) | Canonical URL normalizer (strips tracking parameters, redundant `gh_jid`, and fragments). |

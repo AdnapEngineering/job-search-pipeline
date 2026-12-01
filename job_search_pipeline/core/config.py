@@ -6,7 +6,7 @@ from `config.json` so the pipeline can be adapted to any career without
 editing Python source files.
 
 `config.json` is your own, untracked file (draft it with `--init-config`, or copy `config.example.json`).
-It is laid over the built-in defaults in `defaults.py`, so it only needs the settings you change.
+It is laid over the built-in defaults in `core/defaults.py`, so it only needs the settings you change.
 """
 import contextlib
 import copy
@@ -19,9 +19,8 @@ from datetime import datetime
 from typing import Any
 
 from job_search_pipeline.core.defaults import DEFAULTS
+from job_search_pipeline.core.env import ROOT_DIR
 
-# The repository root, two levels above this file: config.json, candidate_profile.md, .env and data/ live there
-ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
 EXAMPLE_CONFIG_PATH = os.path.join(ROOT_DIR, "config.example.json")
 CONFIG_PATH = os.environ.get("JOB_PIPELINE_CONFIG") or DEFAULT_CONFIG_PATH
@@ -39,19 +38,24 @@ def load_json(path: str, default: Any = None) -> Any:
         return default
 
 
-def atomic_write_json(path: str, data: Any, indent: int = 2) -> None:
-    """Write JSON via a temp file in the same directory, then rename, so readers never see a partial file."""
-    dir_name = os.path.dirname(path) or "."
+def atomic_write_text(path: str, content: str) -> None:
+    """Write text via a temp file in the same directory, then rename, so readers never see a partial file."""
+    dir_name = os.path.dirname(os.path.abspath(path)) or "."
     os.makedirs(dir_name, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=indent)
+            f.write(content)
         os.replace(tmp_path, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp_path)
         raise
+
+
+def atomic_write_json(path: str, data: Any, indent: int = 2) -> None:
+    """Write JSON via a temp file in the same directory, then rename, so readers never see a partial file."""
+    atomic_write_text(path, json.dumps(data, indent=indent))
 
 
 def merge_defaults(cfg: dict) -> dict:
@@ -118,15 +122,13 @@ def term_regex(term: str, allow_suffix: bool = False) -> re.Pattern:
     return re.compile(r'(?<![\w.+#])' + re.escape(term) + tail)
 
 
-def compile_regex_list(patterns: list[str] | None, flags: int = 0) -> list[re.Pattern]:
-    return [re.compile(p, flags) for p in (patterns or []) if p]
+def compile_regex_list(patterns: list[str] | None) -> list[re.Pattern]:
+    return [re.compile(p) for p in (patterns or []) if p]
 
 
-def compile_alternation(patterns: list[str] | None, word_bounded: bool = True, flags: int = 0) -> re.Pattern | None:
-    """One regex matching any of `patterns` (optionally wrapped in word boundaries), or None when empty."""
+def compile_alternation(patterns: list[str] | None) -> re.Pattern | None:
+    """One word-bounded regex matching any of `patterns`, or None when empty."""
     cleaned = [p for p in (patterns or []) if p]
     if not cleaned:
         return None
-    joined = "|".join(cleaned)
-    expr = rf"\b({joined})\b" if word_bounded else f"({joined})"
-    return re.compile(expr, flags)
+    return re.compile(rf"\b({'|'.join(cleaned)})\b")

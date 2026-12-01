@@ -1,7 +1,5 @@
 """Structured drop reasons, the drop funnel in the digest and summary, --explain and --init-config."""
-import contextlib
 import gzip
-import io
 import json
 import os
 import tempfile
@@ -26,6 +24,14 @@ def job(title="Frontend Engineer", desc=FILLER, **extra):
     return {"company": "Acme", "title": title, "location": "Remote, US", "remote": True, "ats": "Greenhouse",
             "url": f"https://example.com/acme/{title}".replace(" ", "-"), "first_seen": NOW,
             "description_ai": desc, "description_full": desc, "stack_detected": [], **extra}
+
+
+def evaluate(jobs):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "enriched.json")
+        with open(path, "w") as f:
+            json.dump(jobs, f)
+        return ev.evaluate_jobs(path)
 
 
 class StructuredRejectionTests(unittest.TestCase):
@@ -55,7 +61,6 @@ class StructuredRejectionTests(unittest.TestCase):
         self.assertTrue(all(step["passed"] for step in trace))
         self.assertEqual(trace[-1]["rule"], "jd_logistics")
         self.assertEqual(min(100, sum(p for _, p in parts)), result["score"])
-        self.assertEqual(ev.evaluate_single_job(job()), result)
 
     def test_score_breakdown_works_for_a_dropped_job(self):
         score, parts = ev.score_breakdown(job(title="Staff Frontend Engineer"))
@@ -63,12 +68,7 @@ class StructuredRejectionTests(unittest.TestCase):
         self.assertTrue(any(label.startswith("Core strengths") for label, _ in parts))
 
     def test_evaluate_jobs_tallies_drops_with_examples(self):
-        jobs = [job(title=f"Staff Frontend Engineer {i}") for i in range(5)] + [job()]
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "enriched.json")
-            with open(path, "w") as f:
-                json.dump(jobs, f)
-            result = ev.evaluate_jobs(path)
+        result = evaluate([job(title=f"Staff Frontend Engineer {i}") for i in range(5)] + [job()])
         funnel = {d["rule"]: d for d in result["dropped_by_rule"]}
         self.assertEqual(funnel["seniority"]["count"], 5)
         self.assertEqual(len(funnel["seniority"]["examples"]), ev.DROP_EXAMPLES)
@@ -83,11 +83,7 @@ class StructuredRejectionTests(unittest.TestCase):
         self.assertEqual(rejection["rejected_by"], "jd_logistics")
         self.assertEqual(trace[-1], {"rule": "jd_logistics", "passed": False, "detail": rejection["detail"]})
         self.assertGreater(rejection["score"], 0)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "enriched.json")
-            with open(path, "w") as f:
-                json.dump([onsite, job()], f)
-            out = ev.evaluate_jobs(path)
+        out = evaluate([onsite, job()])
         self.assertEqual([e["phrase"] for e in out["location_filtered"]], [rejection["detail"]])
         self.assertEqual(out["location_filtered"][0]["score"], rejection["score"])
         self.assertEqual({d["rule"]: d["count"] for d in out["dropped_by_rule"]}, {"jd_logistics": 1})
@@ -98,13 +94,8 @@ class StructuredRejectionTests(unittest.TestCase):
                        " design system." * 12)
         excluded = job(title="Frontend Engineer, Backend Tools", desc=strong_desc)
         self.assertGreaterEqual(ev.score_breakdown(excluded)[0], ev.STRONG_FLOOR)
-        jobs = [excluded, dict(excluded, url="https://example.com/acme/repost"),
-                job(title="Account Executive", desc="Sell things." * 20)]
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "enriched.json")
-            with open(path, "w") as f:
-                json.dump(jobs, f)
-            out = ev.evaluate_jobs(path)
+        out = evaluate([excluded, dict(excluded, url="https://example.com/acme/repost"),
+                        job(title="Account Executive", desc="Sell things." * 20)])
         self.assertEqual({d["rule"]: d["count"] for d in out["dropped_by_rule"]}, {"title": 3})
         self.assertEqual([(e["title"], e["detail"]) for e in out["title_near_misses"]],
                          [("Frontend Engineer, Backend Tools", 'matches titles.exclude_role_patterns "\\bbackend\\b"')])
@@ -226,12 +217,12 @@ REPLY = """Here you go:
 
 
 class InitConfigTests(unittest.TestCase):
-    def test_parse_reply_strips_fences_and_prose(self):
-        self.assertEqual(ic.parse_reply(REPLY)["experience"], {"max_min_yoe": 8})
-        self.assertIsNone(ic.parse_reply("no json here"))
+    def test_extract_json_strips_fences_and_prose(self):
+        self.assertEqual(ic.extract_json(REPLY)["experience"], {"max_min_yoe": 8})
+        self.assertIsNone(ic.extract_json("no json here"))
 
     def test_build_draft_validates_fields(self):
-        draft, filled, problems = ic.build_draft(ic.parse_reply(REPLY), {"html_digest": {"enabled": True}})
+        draft, filled, problems = ic.build_draft(ic.extract_json(REPLY), {"html_digest": {"enabled": True}})
         skills = draft["skills_and_scoring"]
         self.assertEqual(skills["core_strengths"], ["react", "typescript"])
         self.assertEqual(skills["detect_stack_keywords"], ["React", "Typescript"])
@@ -252,8 +243,7 @@ class InitConfigTests(unittest.TestCase):
                 f.write("Frontend engineer, 6 years, React and TypeScript.")
             usage = {"input": 1000, "cached": 0, "output": 500, "usd": 0.01}
             with patch.object(ic, "PROFILE_PATH", profile), patch.object(ic, "_cli_path", return_value="/bin/true"), \
-                    patch.object(ic, "_cli_response", return_value=(REPLY, usage)) as cli, \
-                    contextlib.redirect_stdout(io.StringIO()):
+                    patch.object(ic, "_cli_response", return_value=(REPLY, usage)) as cli:
                 lines = []
                 code = ic.init_config([], output=output, out=lines.append)
                 self.assertEqual(code, 0)

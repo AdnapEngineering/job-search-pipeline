@@ -10,7 +10,7 @@ import sys
 from datetime import UTC, datetime
 
 from job_search_pipeline.core.blocklist import record_exported, select_new_matches
-from job_search_pipeline.core.config import CFG
+from job_search_pipeline.core.config import CFG, atomic_write_text
 from job_search_pipeline.evaluate import skip_reason
 
 _OBSIDIAN_CFG = CFG["obsidian"]
@@ -26,8 +26,8 @@ MAX_NAME_LEN = 120
 _UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|#^\[\]]+')
 
 
-def notes_dir(vault_path=VAULT_PATH, folder=FOLDER) -> str:
-    return os.path.join(vault_path, folder) if folder else vault_path
+def notes_dir(vault_path: str) -> str:
+    return os.path.join(vault_path, FOLDER) if FOLDER else vault_path
 
 
 def note_name(job: dict) -> str:
@@ -81,8 +81,7 @@ def _write_new(path: str, content: str) -> bool:
         return False
 
 
-def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, folder=FOLDER, min_score=75,
-                          record_in_blocklist=True):
+def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, record_in_blocklist=True):
     """Write a note for each qualified job (score >= min_score, not blocklisted); returns their URLs.
 
     A note that already exists (from an interrupted run, or a same-named role) is left untouched, so
@@ -100,7 +99,7 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, folder=FOLDER, 
     if not candidates:
         return []
 
-    target = notes_dir(vault_path, folder)
+    target = notes_dir(vault_path)
     try:
         os.makedirs(target, exist_ok=True)
     except OSError as e:
@@ -133,14 +132,9 @@ def _link(entry: dict) -> str:
     return f"**[{label}]({url})**" if url.startswith("http") else f"**{label}**"
 
 
-def _one_line(text, max_len=120) -> str:
-    text = (text or "").strip().replace("\n", " ")
-    return (text[:max_len] + "...") if len(text) > max_len else text
-
-
 def build_summary(eval_results, written_urls, min_score=65, history=None) -> str:
     """The run summary as Markdown: the same counts and lists as the Notion callout."""
-    from job_search_pipeline.outputs.notion import match_tally
+    from job_search_pipeline.outputs.notion import match_tally, truncate_text
 
     top_matches = eval_results.get("top_matches", [])
     manual_reviews = eval_results.get("manual_reviews", [])
@@ -167,20 +161,20 @@ def build_summary(eval_results, written_urls, min_score=65, history=None) -> str
 
     if manual_reviews:
         out += [f"## ⚠️ Manual Reviews Required ({len(manual_reviews)} failed scrapes)", ""]
-        out += [f"- {_link(mr)} ({_one_line(mr.get('reason', 'Failed scrape / missing description'), 80)})"
+        out += [f"- {_link(mr)} ({truncate_text(mr.get('reason', 'Failed scrape / missing description'), 80)})"
                 for mr in manual_reviews[:5]]
         out.append("")
 
     if top_matches:
         shown = top_matches[:5]
         out += [f"## 🎯 Open Matches, best first (showing {len(shown)} of {len(top_matches)})", ""]
-        out += [f"- {_link(tm)} ({tm.get('score', 0)}%) — {_one_line(tm.get('reason', ''), 85)}" for tm in shown]
+        out += [f"- {_link(tm)} ({tm.get('score', 0)}%) — {truncate_text(tm.get('reason', ''), 85)}" for tm in shown]
         out.append("")
 
     if ai_skipped:
         out += [f"## 🚫 Filtered by AI Review ({len(ai_skipped)})", ""]
         out += [f"- {(sk.get('company') or 'Unknown').title()} ({sk.get('title') or 'Role'}): "
-                f"{_one_line(skip_reason(sk), 110)}" for sk in ai_skipped[:4]]
+                f"{truncate_text(skip_reason(sk), 110)}" for sk in ai_skipped[:4]]
         if len(ai_skipped) > 4:
             out.append(f"- *...and {len(ai_skipped) - 4} more filtered roles*")
         out.append("")
@@ -193,18 +187,13 @@ def build_summary(eval_results, written_urls, min_score=65, history=None) -> str
     return "\n".join(out)
 
 
-def log_run_summary_to_obsidian(eval_results, written_urls, min_score=65, history=None,
-                                vault_path=VAULT_PATH, folder=FOLDER, summary_note=SUMMARY_NOTE):
+def log_run_summary_to_obsidian(eval_results, written_urls, min_score=65, history=None, vault_path=VAULT_PATH):
     """Rewrite the run-summary note in the vault; returns its path, or None when it could not be written."""
     if not vault_path or not os.path.isdir(vault_path):
         return None
-    path = os.path.join(notes_dir(vault_path, folder), f"{summary_note}.md")
+    path = os.path.join(notes_dir(vault_path), f"{SUMMARY_NOTE}.md")
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(build_summary(eval_results, written_urls, min_score=min_score, history=history))
-        os.replace(tmp, path)
+        atomic_write_text(path, build_summary(eval_results, written_urls, min_score=min_score, history=history))
     except OSError as e:
         print(f"[Obsidian Log] Could not write {path}: {e}", file=sys.stderr)
         return None

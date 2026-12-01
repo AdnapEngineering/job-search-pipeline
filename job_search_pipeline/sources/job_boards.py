@@ -78,10 +78,10 @@ def _get_json(url, timeout=30):
         return json.load(r)
 
 
-def _get_text(url, timeout=30):
+def _get_text(url):
     req = urllib.request.Request(url, headers={'User-Agent': HEADERS['User-Agent'],
                                                'Accept': 'application/rss+xml, application/xml'})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=30) as r:
         return r.read().decode('utf-8', errors='replace')
 
 
@@ -172,6 +172,18 @@ def fetch_remoteok():
     return jobs
 
 
+def _structured_usd_salary(currency, raw_min, raw_max, period):
+    if (currency or 'USD') != 'USD' or not raw_max:
+        return None
+    try:
+        lo, hi = float(raw_min or raw_max), float(raw_max)
+    except (TypeError, ValueError):
+        return None
+    if str(period or '').lower().startswith('hour'):
+        lo, hi = lo * 2080, hi * 2080
+    return {"min": int(lo), "max": int(hi)}
+
+
 def fetch_jobicy():
     data = _get_json(JOBICY_URL)
     jobs = []
@@ -184,15 +196,8 @@ def fetch_jobicy():
         loc = (item.get('jobGeo') or '').strip()
         if not _is_us_eligible(loc.lower()):
             continue
-        salary = None
-        if (item.get('salaryCurrency') or 'USD') == 'USD' and item.get('salaryMax'):
-            try:
-                lo, hi = float(item.get('salaryMin') or item['salaryMax']), float(item['salaryMax'])
-                if str(item.get('salaryPeriod') or 'yearly').lower().startswith('hour'):
-                    lo, hi = lo * 2080, hi * 2080
-                salary = {"min": int(lo), "max": int(hi)}
-            except (TypeError, ValueError):
-                pass
+        salary = _structured_usd_salary(item.get('salaryCurrency'), item.get('salaryMin'), item.get('salaryMax'),
+                                        item.get('salaryPeriod'))
         desc = clean_html(html.unescape(item.get('jobDescription') or ''))
         job = {
             "title": html.unescape(item.get('jobTitle') or '').strip(),
@@ -225,15 +230,8 @@ def _himalayas_job(item):
     loc = ", ".join(places)
     if places and not _is_us_eligible(loc.lower()):
         return None
-    salary = None
-    if (item.get('currency') or 'USD') == 'USD' and item.get('maxSalary'):
-        try:
-            lo, hi = float(item.get('minSalary') or item['maxSalary']), float(item['maxSalary'])
-            if str(item.get('salaryPeriod') or 'annual').lower().startswith('hour'):
-                lo, hi = lo * 2080, hi * 2080
-            salary = {"min": int(lo), "max": int(hi)}
-        except (TypeError, ValueError):
-            pass
+    salary = _structured_usd_salary(item.get('currency'), item.get('minSalary'), item.get('maxSalary'),
+                                    item.get('salaryPeriod'))
     desc = clean_html(item.get('description') or '')
     return {
         "title": (item.get('title') or '').strip(),

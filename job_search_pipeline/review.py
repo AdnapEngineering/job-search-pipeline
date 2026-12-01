@@ -157,7 +157,7 @@ def profile_is_unedited():
         return False
 
 
-def _profile_hash(profile, model, provider="agy"):
+def _profile_hash(profile, model, provider):
     """Cache key for full reviews. The triage model is left out on purpose: a full review reads the same
     with or without triage in front of it, so turning triage on or off keeps every paid-for review."""
     cache_input = profile + "|" + model + "|" + PROMPT + "|" + REVIEW_VERSION
@@ -295,15 +295,6 @@ def _raw_pay(v):
     return n, unit
 
 
-def _pay_number(v):
-    n, unit = _raw_pay(v)
-    if n is None:
-        return None
-    if unit == "hour" or (unit is None and n < 1000):
-        return n * HOURS_PER_YEAR
-    return n
-
-
 def _band_from_pair(raw_min, raw_max):
     hi, hi_unit = _raw_pay(raw_max)
     if hi is None:
@@ -352,7 +343,7 @@ def pay_floor_cap(pay):
     return round(BLOCKER_CAP + (100 - BLOCKER_CAP) * share)
 
 
-def _extract_json(text):
+def extract_json(text, prefer_key=None):
     """The JSON object in a model reply, tolerating code fences and stray prose; None when there isn't one."""
     if not isinstance(text, str):
         return None
@@ -372,7 +363,9 @@ def _extract_json(text):
             i = text.find("{", i + 1)
     if not objs:
         return None
-    return next((o for o in reversed(objs) if "hard_reqs" in o), objs[-1])
+    if prefer_key:
+        return next((o for o in reversed(objs) if prefer_key in o), objs[-1])
+    return objs[-1]
 
 
 def _grade(v, top, default=None):
@@ -398,7 +391,7 @@ def _bool_flag(v, default):
 
 def _blockers(obj, pay, midpoint=False):
     """The model's blocker phrases, trimmed, plus a pay line when the band is under the floor (or midpoint)."""
-    raw = obj.get("blockers") if isinstance(obj, dict) else obj
+    raw = obj.get("blockers")
     blockers = [str(b).strip()[:60] for b in (raw or [])
                 if b is not None and str(b).strip() and not _PAY_BLOCKER_RE.match(str(b).strip())][:6] \
         if isinstance(raw, list) else []
@@ -411,7 +404,7 @@ def _blockers(obj, pay, midpoint=False):
 
 def _parse_verdict(text, jd="", salary=None):
     """Grade the model's reply: Python clamps the rubric, checks the quote and decides the score."""
-    obj = _extract_json(text)
+    obj = extract_json(text, "hard_reqs")
     if obj is None:
         return None
     parts = {}
@@ -427,7 +420,6 @@ def _parse_verdict(text, jd="", salary=None):
     logistics_ok = _bool_flag(obj.get("logistics_ok"), True)
     pay = _pay_band(obj, salary)
     score, verdict = score_components(parts, logistics_ok, pay)
-    model_verdict = str(obj.get("verdict") or "").strip().lower()
     blockers = _blockers(obj, pay, midpoint=True)
     return {
         "verdict": verdict,
@@ -436,7 +428,6 @@ def _parse_verdict(text, jd="", salary=None):
         "evidence_quote": quote[:300] if quote_ok else "",
         "third_party": _bool_flag(obj.get("third_party"), False),
         "pay": list(pay) if pay else None,
-        "model_verdict": model_verdict if model_verdict in VERDICTS else "",
         "reason": str(obj.get("reason") or "").strip()[:200],
         "blockers": blockers,
     }
@@ -633,7 +624,7 @@ def _parse_triage(text, salary=None):
     When the posting has a hard blocker (hard_reqs == 0, logistics_ok is False, pay below floor, or hidden
     third-party), returns a full skip verdict dict so Pass 2 is skipped. When the posting passes Pass 1,
     returns (None, True) so Pass 2 grades the full 12-point rubric."""
-    obj = _extract_json(text)
+    obj = extract_json(text, "hard_reqs")
     if obj is None:
         return None, False
     hard_reqs = _grade(obj.get("hard_reqs"), COMPONENTS["hard_reqs"])
@@ -656,7 +647,6 @@ def _parse_triage(text, salary=None):
         "evidence_quote": "",
         "third_party": third_party,
         "pay": list(pay) if pay else None,
-        "model_verdict": "skip",
         # The rule that fired comes first: the model's own reason may point somewhere else
         "reason": (f"Pass-1 triage: {', '.join(rules)}. " + str(obj.get("reason") or "").strip()[:200]).strip(),
         "triage_rules": rules,
@@ -786,8 +776,8 @@ def _cap(name, cast=float):
         return 0
 
 
-def load_spend(path=None):
-    entries = load_json(path or SPEND_PATH, default=[])
+def load_spend():
+    entries = load_json(SPEND_PATH, default=[])
     return entries if isinstance(entries, list) else []
 
 
@@ -926,11 +916,10 @@ class Budget:
         }
 
 
-def _write_spend(stats, path=None):
+def _write_spend(stats):
     """Append this pass to the spend ledger, dropping entries older than SPEND_KEEP_DAYS."""
-    path = path or SPEND_PATH
     cutoff = (datetime.now() - timedelta(days=SPEND_KEEP_DAYS)).strftime("%Y-%m-%d")
-    entries = [e for e in load_spend(path) if isinstance(e, dict) and str(e.get("date", "")) >= cutoff]
+    entries = [e for e in load_spend() if isinstance(e, dict) and str(e.get("date", "")) >= cutoff]
     entry = {k: stats[k] for k in (
         "time", "date", "provider", "model", "reviewed", "failed", "deferred", "cache_hits", "repost_hits",
         "input_tokens", "cached_tokens", "output_tokens", "usd", "usd_estimated", "usd_unknown")}
@@ -939,7 +928,7 @@ def _write_spend(stats, path=None):
     if stats.get("passes"):  # per-stage (Pass-1 triage / Pass-2 review) tokens and cost
         entry["passes"] = stats["passes"]
     entries.append(entry)
-    atomic_write_json(path, entries, indent=1)
+    atomic_write_json(SPEND_PATH, entries, indent=1)
 
 
 def spend_line(stats):
@@ -1148,29 +1137,27 @@ def _apply_results(matches, results, deferred, min_score):
     return kept, skipped, failed, hidden
 
 
-def review_matches(matches, enriched_path, min_score=55, stats=None):
+def review_matches(matches, enriched_path, min_score=55, stats=None, triage_model=None):
     """Review every match scoring >= min_score, best keyword score first. Returns (kept, skipped).
 
     A match that was due a review and did not get one (timeout, CLI failure, unparseable reply, JD too
     short, or a budget cap reached) is kept with review_failed=True: it is shown but not synced or
     exported, and is retried next run. Pass a dict as `stats` to receive this pass's usage and spend."""
     executable = _provider_config(PROVIDER)
-    if not executable or not os.path.exists(PROFILE_PATH):
+    missing_profile = not os.path.exists(PROFILE_PATH)
+    if not executable or missing_profile or profile_is_unedited():
         if executable:
-            print(f"[AI review] {PROFILE_PATH} not found; skipping AI review. Copy candidate_profile.example.md "
-                  "to that path and fill it in to enable it.", file=sys.stderr)
-        if stats is not None:
-            stats["skipped"] = skip_message(PROVIDER)
-        return matches, []
-    if profile_is_unedited():
-        print(f"[AI review] {PROFILE_PATH} is still the unedited example; skipping AI review. Fill it in with "
-              "your own background to enable it.", file=sys.stderr)
+            detail = ("not found; skipping AI review. Copy candidate_profile.example.md to that path and fill it in"
+                      if missing_profile else
+                      "is still the unedited example; skipping AI review. Fill it in with your own background")
+            print(f"[AI review] {PROFILE_PATH} {detail} to enable it.", file=sys.stderr)
         if stats is not None:
             stats["skipped"] = skip_message(PROVIDER)
         return matches, []
 
     model, profile = DEFAULT_MODEL, _profile_text()
-    triage_model = TRIAGE_MODEL if TRIAGE_MODEL != model else ""
+    raw_triage = TRIAGE_MODEL if triage_model is None else triage_model.strip()
+    triage_model = raw_triage if raw_triage != model else ""
     phash = _profile_hash(profile, model, PROVIDER)
     raw_cache = load_json(CACHE_PATH, default={})
     raw_cache = raw_cache if isinstance(raw_cache, dict) else {}

@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -108,7 +109,6 @@ class NextStepTest(unittest.TestCase):
 
 class SetupSpellingTest(unittest.TestCase):
     def test_compound_title_words_match_every_spelling(self):
-        import re
         pattern = re.compile(setup._phrase("Full Stack Engineer"))
         for title in ("senior full stack engineer", "full-stack engineer", "fullstack engineer"):
             self.assertTrue(pattern.search(title), title)
@@ -116,7 +116,6 @@ class SetupSpellingTest(unittest.TestCase):
         self.assertEqual(setup._phrase("Fullstack Engineer"), setup._phrase("Full-Stack Engineer"))
 
     def test_punctuation_between_title_words_is_ignored(self):
-        import re
         pattern = re.compile(setup._phrase("Software Engineer Full Stack"))
         for title in ("software engineer, full stack", "software engineer - fullstack", "software engineer (full-stack)",
                       "senior software engineer \u2013 full stack"):
@@ -127,7 +126,7 @@ class SetupSpellingTest(unittest.TestCase):
         from job_search_pipeline.core.config import compile_alternation
         places = setup.local_places("Dundee, OR", ["Portland", "Vancouver", "WA"])
         self.assertEqual(places, [("Dundee", "OR"), ("Portland", "OR"), ("Vancouver", "WA")])
-        exclude = compile_alternation(setup.other_state_patterns(places), word_bounded=True)
+        exclude = compile_alternation(setup.other_state_patterns(places))
         for loc in ("portland, me", "portland, maine", "vancouver, or", "dundee, il"):
             self.assertTrue(exclude.search(loc), loc)
         for loc in ("portland, or", "portland, oregon", "vancouver, wa", "portland", "portland or 97201"):

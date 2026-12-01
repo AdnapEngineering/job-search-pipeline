@@ -88,14 +88,6 @@ class TitleTests(unittest.TestCase):
             ("whether they are working on-site, in a hybrid model, or fully remotely.", False),
             ("This role is 100% onsite in Hawthorne, CA.", True),
             ("you are welcome to drop by, though it is entirely optional and not a hybrid requirement.", False),
-        ]
-        for desc, want in cases:
-            with self.subTest(desc=desc[:60]):
-                self.assertEqual(logistics(desc), want)
-
-    def test_hybrid_onsite_and_foreign_only_remote_phrasings(self):
-        """Postings that reached the AI review in Nov 2026 although they were not eligible remote roles."""
-        cases = [
             ("Location: Durham, NC (Hybrid \u2013 2 Weeks Onsite / 2 Weeks Remote)", True),
             ("Location: Hybrid \u2013 Washington, DC Metro Area - 2 days onsite per week.", True),
             ("Location: Onsite; Lanham, Maryland", True),
@@ -115,7 +107,7 @@ class TitleTests(unittest.TestCase):
                 self.assertEqual(logistics(desc), want)
 
     def reload_with_location(self, location):
-        """evaluate_jobs and fetch_and_filter rebuilt from `location` (restored afterwards by addCleanup)."""
+        """evaluate and sources.filter rebuilt from `location` (restored afterwards by addCleanup)."""
         import importlib
 
         def restore():
@@ -131,15 +123,15 @@ class TitleTests(unittest.TestCase):
         canada = {"allowed_country_pattern": r"\b(canada)\b", "foreign_places": ["united states", "usa"],
                   "foreign_cities": ["seattle"]}
         reloaded = self.reload_with_location(canada)
-        self.assertTrue(reloaded._location_rejected({"remote": True}, "developer", "united states (remote)"))
-        self.assertFalse(reloaded._location_rejected({"remote": True}, "developer", "manitoba (remote)"))
+        self.assertTrue(reloaded._location_reject_reason({"remote": True}, "developer", "united states (remote)"))
+        self.assertFalse(reloaded._location_reject_reason({"remote": True}, "developer", "manitoba (remote)"))
         self.assertIsNotNone(reloaded.foreign_remote_match("This role is remote within the United States."))
         self.assertIsNone(reloaded.foreign_remote_match("Open to candidates based in Manitoba."))
         self.assertTrue(logistics_with(reloaded, "Location: Seattle, WA"))
 
     def test_foreign_country_in_feed_location_or_title(self):
         def rejected(loc, title="senior full stack engineer"):
-            return ev._location_rejected({"remote": True}, title, loc)
+            return bool(ev._location_reject_reason({"remote": True}, title, loc))
         self.assertTrue(rejected("sweden (remote)"))
         self.assertTrue(rejected("not specified", "product developer (remote) - manitoba"))
         for us_town in ("dublin, oh", "paris, tx", "vienna, va", "remote - us"):
@@ -199,17 +191,17 @@ class ClearanceTests(unittest.TestCase):
         }
         for text, want in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(ev._requires_clearance(text), want)
+                self.assertEqual(bool(ev._clearance_hit(text)), want)
 
     def test_a_clearance_in_a_stand_out_section_is_not_required(self):
-        self.assertFalse(ev._requires_clearance(
+        self.assertFalse(ev._clearance_hit(
             "**ways to stand out from the crowd**\n\n* ml experience.\n* an active security clearance.\n"))
-        self.assertTrue(ev._requires_clearance("**requirements**\n\n* an active security clearance.\n"))
+        self.assertTrue(ev._clearance_hit("**requirements**\n\n* an active security clearance.\n"))
 
     def test_ignored_terms_are_let_through_but_real_clearances_still_reject(self):
         with unittest.mock.patch.object(ev, "_CLEARANCE_IGNORE_TERMS", {"public trust"}):
-            self.assertFalse(ev._requires_clearance("must be able to obtain a public trust"))
-            self.assertTrue(ev._requires_clearance("public trust today, ts/sci within a year"))
+            self.assertFalse(ev._clearance_hit("must be able to obtain a public trust"))
+            self.assertTrue(ev._clearance_hit("public trust today, ts/sci within a year"))
 
 
 if __name__ == "__main__":

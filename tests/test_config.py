@@ -48,12 +48,14 @@ class ConfigLoadTest(unittest.TestCase):
         self.assertIn(self.own, str(ctx.exception.code))
         self.assertIn("line 2", str(ctx.exception.code))
 
-    def test_non_object_config_stops_the_run(self):
-        with open(self.own, "w", encoding="utf-8") as f:
-            json.dump(["not", "an", "object"], f)
-        with self.assertRaises(SystemExit) as ctx:
-            self._load(self.own)
-        self.assertIn("JSON object", str(ctx.exception.code))
+    def test_non_object_config_or_section_stops_the_run(self):
+        for payload in (["not", "an", "object"], {"llm_review": []}):
+            with self.subTest(payload=payload):
+                with open(self.own, "w", encoding="utf-8") as f:
+                    json.dump(payload, f)
+                with self.assertRaises(SystemExit) as ctx:
+                    self._load(self.own)
+                self.assertIn("JSON object", str(ctx.exception.code))
 
     def test_saving_the_summary_block_keeps_the_other_settings(self):
         with open(self.own, "w", encoding="utf-8") as f:
@@ -67,11 +69,6 @@ class ConfigLoadTest(unittest.TestCase):
 
 
 class ShippedTemplateTest(unittest.TestCase):
-    def test_shipped_template_is_valid_json(self):
-        path = os.path.join(pipeline_config.ROOT_DIR, "config.example.json")
-        with open(path, encoding="utf-8") as f:
-            self.assertIsInstance(json.load(f), dict)
-
     def test_init_config_starts_from_template_placeholders(self):
         with open(os.path.join(pipeline_config.ROOT_DIR, "config.example.json"), encoding="utf-8") as f:
             template = json.load(f)

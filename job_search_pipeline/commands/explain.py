@@ -99,7 +99,7 @@ def build_job(url, title=None, company=None, location=None, rescrape=False):
 
 
 def stage1_trace(job):
-    """[(mark, label, detail)] for each Stage 1 pre-filter, in the order filter.passes_filters checks them."""
+    """[(mark, label, detail)] for each Stage 1 pre-filter, in the order filter.filter_reason checks them."""
     first_seen = job.get("first_seen")
     loc, remote = job.get("location", ""), job.get("remote") is True
     title_reason = title_reject_reason(job.get("title", ""))

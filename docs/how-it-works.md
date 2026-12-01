@@ -43,7 +43,7 @@
 │      and stops at the configured per-run / per-day caps.                   │
 │    • Optional two-pass fleet (triage_model): fast Pass-1 triage screens    │
 │      out hard blockers before Pass-2 runs deep 12-point rubric grading.    │
-│    • Drops roles already in Notion blocklists before spending LLM quota.   │
+│    • Drops already-blocklisted roles before spending LLM quota.            │
 │    • Grades each match against candidate_profile.md on a 12-point rubric:  │
 │      hard_reqs (0–4), core_work (0–3), evidence (0–3), level (0–2).        │
 │    • Verifies verbatim evidence_quote against the JD to prevent            │

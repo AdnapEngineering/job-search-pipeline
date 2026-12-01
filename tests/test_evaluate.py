@@ -18,7 +18,7 @@ FILLER = " We build accessible SaaS products with React and TypeScript for thous
 
 class YearsOfExperienceTests(unittest.TestCase):
     def rejected(self, text):
-        return ev._requires_high_yoe(text.lower())
+        return ev._high_yoe(text.lower()) is not None
 
     def test_a_range_counts_as_its_lower_bound(self):
         for text in ("5-8+ years of software engineering experience",
@@ -133,9 +133,9 @@ def job(company, title, desc, **extra):
 class StackCreditTests(unittest.TestCase):
     def test_stack_list_cannot_add_skills_the_jd_does_not_name(self):
         desc = "Senior frontend role. You will use JavaScript, React and PostgreSQL daily." + FILLER
-        honest = ev.evaluate_single_job(job("Acme", "Frontend Engineer", desc))
-        inflated = ev.evaluate_single_job(job("Acme", "Frontend Engineer", desc,
-                                              stack_detected=["Java", "Sql", "Aws", "Javascript", "React"]))
+        honest, _ = ev.evaluate_job_traced(job("Acme", "Frontend Engineer", desc))
+        inflated, _ = ev.evaluate_job_traced(job("Acme", "Frontend Engineer", desc,
+                                                 stack_detected=["Java", "Sql", "Aws", "Javascript", "React"]))
         self.assertIsNotNone(honest)
         self.assertEqual(inflated["score"], honest["score"])
 

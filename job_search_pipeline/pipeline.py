@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """End-to-end orchestrator: fetch, scrape, evaluate, AI review, .txt export / Obsidian / Notion sync, summary and notification."""
 import argparse
 import os
@@ -184,17 +183,15 @@ def send_notification(title: str, message: str, priority: int = PRIORITY_DEFAULT
         print(f"[Notification] Failed to send notification: {e}", file=sys.stderr)
 
 
-def print_banner(step_name, detail=""):
+def print_banner(step_name):
     print(f"\n=== {step_name} ===", flush=True)
-    if detail:
-        print(f"  {detail}", flush=True)
 
 
-def run_step(step_name, cmd, cwd=ROOT_DIR):
+def run_step(step_name, cmd):
     """Run a stage script as a subprocess; returns True on exit code 0."""
     print_banner(step_name)
     started = time.monotonic()
-    res = subprocess.run(cmd, cwd=cwd, check=False)
+    res = subprocess.run(cmd, cwd=ROOT_DIR, check=False)
     status = "completed" if res.returncode == 0 else "failed"
     print(f"  {step_name}: {status} in {time.monotonic() - started:.0f}s")
     if res.returncode != 0:
@@ -321,15 +318,8 @@ def ai_review(eval_results, min_score, triage_model=None):
     print_banner(f"AI Review ({PROVIDER})")
     started = time.monotonic()
     spend = {}
-    import job_search_pipeline.review as rev_mod
-    old_triage = rev_mod.TRIAGE_MODEL
-    if triage_model is not None:
-        rev_mod.TRIAGE_MODEL = triage_model.strip()
-    try:
-        top_matches, ai_skipped = review_matches(eval_results["top_matches"], ENRICHED_JOBS, min_score=min_score,
-                                                 stats=spend)
-    finally:
-        rev_mod.TRIAGE_MODEL = old_triage
+    top_matches, ai_skipped = review_matches(eval_results["top_matches"], ENRICHED_JOBS, min_score=min_score,
+                                             stats=spend, triage_model=triage_model)
     if spend.get("skipped"):
         eval_results["ai_review_skipped"] = spend.pop("skipped")
     elif spend:
@@ -432,13 +422,13 @@ def record_source_health(eval_results):
 FEW_MATCHES = 5
 
 
-def few_matches_hint(eval_results, limit=3):
+def few_matches_hint(eval_results):
     """Lines saying why postings were dropped, for a run with fewer than FEW_MATCHES matches; else []."""
     if len(eval_results["top_matches"]) >= FEW_MATCHES:
         return []
     drops = eval_results.get("dropped_by_rule") or []
     lines = ["Few matches. The rules that dropped the most postings that had a matching title:"] if drops else []
-    for d in drops[:limit]:
+    for d in drops[:3]:
         lines.append(f"  {d['count']:,} × {d.get('label') or d['rule']}")
         ex = (d.get("examples") or [None])[0]
         if ex:

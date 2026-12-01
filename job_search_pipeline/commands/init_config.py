@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from job_search_pipeline.commands.check import PLACEHOLDER_KEYS
-from job_search_pipeline.core.config import ROOT_DIR, load_json
+from job_search_pipeline.core.config import EXAMPLE_CONFIG_PATH, ROOT_DIR, load_json
 from job_search_pipeline.review import (
     CLI_NAMES,
     DEFAULT_MODEL,
@@ -19,10 +19,10 @@ from job_search_pipeline.review import (
     PROVIDER,
     _cli_path,
     _cli_response,
+    extract_json,
     priced_usd,
 )
 
-EXAMPLE_PATH = os.path.join(ROOT_DIR, "config.example.json")
 DEFAULT_OUTPUT = os.path.join(ROOT_DIR, "config.draft.json")
 TIMEOUT_SECONDS = 600
 SAMPLE_JD_CHARS = 3500
@@ -144,19 +144,6 @@ def _samples_block(urls, out=print):
             + "\n\n".join(f"--- Sample {i + 1} ---\n{b}" for i, b in enumerate(blocks)) + "\n")
 
 
-def parse_reply(text):
-    """The JSON object in an LLM reply (code fences and surrounding prose allowed), or None."""
-    text = re.sub(r"```(?:json)?", "", text or "")
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        data = json.loads(text[start:end + 1])
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def _regex_ok(pattern):
     try:
         re.compile(pattern)
@@ -273,7 +260,7 @@ def init_config(sample_urls=(), output=None, force=False, out=print):
         out(f"The {CLI_NAMES[PROVIDER]} CLI for llm_review.provider {PROVIDER!r} was not found. Install it or set "
             "llm_review.provider; `uv run job-search --check` shows what is missing.")
         return 1
-    template = starter_config(load_json(EXAMPLE_PATH, default={}) or {})
+    template = starter_config(load_json(EXAMPLE_CONFIG_PATH, default={}) or {})
 
     out(f"Drafting a config from {os.path.basename(PROFILE_PATH)} with {PROVIDER}"
         + (f" ({DEFAULT_MODEL})" if DEFAULT_MODEL else "") + "...")
@@ -286,7 +273,7 @@ def init_config(sample_urls=(), output=None, force=False, out=print):
     except (RuntimeError, OSError, ValueError) as e:
         out(f"The {CLI_NAMES[PROVIDER]} CLI failed ({type(e).__name__}: {e}); check its login and model settings.")
         return 1
-    reply = parse_reply(reply_text)
+    reply = extract_json(reply_text)
     if reply is None:
         out("The reply held no JSON object, so nothing was written. Try again, or set llm_review.model to a "
             "stronger model.")

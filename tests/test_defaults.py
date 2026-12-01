@@ -11,7 +11,7 @@ EXAMPLE = os.path.join(_fixture_config.ROOT, "config.example.json")
 
 
 class DefaultsMatchTemplateTest(unittest.TestCase):
-    """config.example.json and defaults.py must not drift apart (see the defaults.py docstring)."""
+    """config.example.json and core/defaults.py must not drift apart (see the core/defaults.py docstring)."""
 
     @classmethod
     def setUpClass(cls):
@@ -42,12 +42,6 @@ class DefaultsMatchTemplateTest(unittest.TestCase):
 
 
 class MergeDefaultsTest(unittest.TestCase):
-    def test_missing_settings_use_defaults(self):
-        merged = config.merge_defaults({"experience": {"max_min_yoe": 5}})
-        self.assertEqual(merged["experience"]["max_min_yoe"], 5)
-        self.assertEqual(merged["experience"]["top_yoe_penalty"], DEFAULTS["experience"]["top_yoe_penalty"])
-        self.assertEqual(merged["llm_review"], DEFAULTS["llm_review"])
-
     def test_list_and_map_values_replace_whole(self):
         merged = config.merge_defaults({"llm_review": {"components": {"hard_reqs": 4}}})
         self.assertEqual(merged["llm_review"]["components"], {"hard_reqs": 4})
@@ -56,13 +50,6 @@ class MergeDefaultsTest(unittest.TestCase):
         merged = config.merge_defaults({})
         merged["sources"]["search_terms"].append("x")
         self.assertNotIn("x", DEFAULTS["sources"]["search_terms"])
-
-    def test_non_object_section_stops_the_run(self):
-        path = os.path.join(_fixture_config.DATA_DIR, "bad_section.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"llm_review": []}, f)
-        with self.assertRaises(SystemExit):
-            config.load_config(path)
 
 
 if __name__ == "__main__":

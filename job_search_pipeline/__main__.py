@@ -10,12 +10,12 @@ import sys
 from job_search_pipeline.core.env import load_env_files
 
 
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
+def main():
+    argv = sys.argv[1:]
     if argv[:1] == ["setup"]:
         from job_search_pipeline.commands.setup import main as setup
         sys.exit(setup(argv[1:]))
-    # Before any pipeline import: modules read the environment (and config.py JOB_PIPELINE_CONFIG) at import
+    # Before any pipeline import: modules read the environment (and core/config.py JOB_PIPELINE_CONFIG) at import
     load_env_files()
     if "--check" in argv:
         from job_search_pipeline.commands.check import run_checks
