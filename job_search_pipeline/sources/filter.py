@@ -44,7 +44,7 @@ def _unique(items):
     return list(dict.fromkeys(i for i in items if i))
 
 
-# Places outside the home country: see location.foreign_places / foreign_cities in defaults.py
+# Places outside the home country: see location.foreign_places / foreign_cities in core/defaults.py
 FOREIGN_PLACES = _unique(_LOC_CFG["foreign_places"])
 FOREIGN_CITIES = _unique(_LOC_CFG["foreign_cities"])
 FOREIGN_RE = compile_alternation(FOREIGN_PLACES) or re.compile(r'(?!x)x')

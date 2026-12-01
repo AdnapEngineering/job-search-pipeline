@@ -15,7 +15,7 @@ def main():
     if argv[:1] == ["setup"]:
         from job_search_pipeline.commands.setup import main as setup
         sys.exit(setup(argv[1:]))
-    # Before any pipeline import: modules read the environment (and config.py JOB_PIPELINE_CONFIG) at import
+    # Before any pipeline import: modules read the environment (and core/config.py JOB_PIPELINE_CONFIG) at import
     load_env_files()
     if "--check" in argv:
         from job_search_pipeline.commands.check import run_checks

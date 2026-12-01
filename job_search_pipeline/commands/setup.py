@@ -335,7 +335,7 @@ def _answers_from_flags(parser, args):
 
 
 def config_path():
-    """The config the pipeline will read, resolved exactly as config.py does (no ~ expansion)."""
+    """The config the pipeline will read, resolved exactly as core/config.py does (no ~ expansion)."""
     return os.path.abspath(os.environ.get("JOB_PIPELINE_CONFIG") or os.path.join(ROOT_DIR, "config.json"))
 
 

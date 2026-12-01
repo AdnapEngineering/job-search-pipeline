@@ -6,7 +6,7 @@ from `config.json` so the pipeline can be adapted to any career without
 editing Python source files.
 
 `config.json` is your own, untracked file (draft it with `--init-config`, or copy `config.example.json`).
-It is laid over the built-in defaults in `defaults.py`, so it only needs the settings you change.
+It is laid over the built-in defaults in `core/defaults.py`, so it only needs the settings you change.
 """
 import contextlib
 import copy

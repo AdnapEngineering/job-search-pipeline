@@ -1,6 +1,6 @@
 """Persistent dedup state shared by every pipeline stage.
 
-- URL blocklist: canonical URLs already synced to (or removed from) Notion.
+- URL blocklist: canonical URLs already synced to Notion, exported (Obsidian / .txt), or dismissed.
 - Role blocklist: normalized `company|title` keys, so reposts of the same role
   on another board or under a new URL are also skipped.
 """

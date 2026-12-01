@@ -11,7 +11,7 @@ EXAMPLE = os.path.join(_fixture_config.ROOT, "config.example.json")
 
 
 class DefaultsMatchTemplateTest(unittest.TestCase):
-    """config.example.json and defaults.py must not drift apart (see the defaults.py docstring)."""
+    """config.example.json and core/defaults.py must not drift apart (see the core/defaults.py docstring)."""
 
     @classmethod
     def setUpClass(cls):

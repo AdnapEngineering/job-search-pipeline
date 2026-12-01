@@ -107,7 +107,7 @@ class TitleTests(unittest.TestCase):
                 self.assertEqual(logistics(desc), want)
 
     def reload_with_location(self, location):
-        """evaluate_jobs and fetch_and_filter rebuilt from `location` (restored afterwards by addCleanup)."""
+        """evaluate and sources.filter rebuilt from `location` (restored afterwards by addCleanup)."""
         import importlib
 
         def restore():
