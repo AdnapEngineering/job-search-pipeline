@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Check that the pipeline is set up: dependencies, config, profile, AI reviewer, Notion, Obsidian, outputs.
 
 Run `uv run job-search --check` (or `uv run python -m job_search_pipeline.commands.check`). It fetches no jobs, spends no AI

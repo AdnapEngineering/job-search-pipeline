@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """End-to-end orchestrator: fetch, scrape, evaluate, AI review, .txt export / Obsidian / Notion sync, summary and notification."""
 import argparse
 import os
