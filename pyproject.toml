@@ -14,8 +14,9 @@ dependencies = [
     "aiohttp>=3.14.5",
     "beautifulsoup4>=4.15.0",
     "pandas>=3.1.1",
-    # LinkedIn/Indeed scraping breaks often across jobspy releases; test before raising this bound
-    "python-jobspy>=1.5.0,<1.6",
+    # LinkedIn/Indeed scraping breaks often across jobspy releases; test before moving this bound. Its private
+    # names (LinkedIn job-page fetch, logger names) changed between releases: tests/test_fetch.py checks both
+    "python-jobspy>=1.3.0,<1.4",
     "requests>=2.34.2",
 ]
 

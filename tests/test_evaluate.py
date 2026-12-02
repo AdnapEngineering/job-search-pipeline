@@ -72,7 +72,8 @@ class RemoteRestrictionTests(unittest.TestCase):
         self.assertFalse(self.blocked(title="Frontend Engineer (Remote)"))
 
     def test_jobspy_display_locations_are_not_restrictions(self):
-        for ats in ("Linkedin", "Indeed", "Glassdoor"):
+        from job_search_pipeline.sources.linkedin_indeed import JOBSPY_SITE_LABELS
+        for ats in JOBSPY_SITE_LABELS.values():
             with self.subTest(ats=ats):
                 self.assertFalse(self.blocked(location="Remote (Austin, TX)", ats=ats, remote=False))
                 self.assertFalse(self.blocked(location="Remote - TX", ats=ats, remote=False))
