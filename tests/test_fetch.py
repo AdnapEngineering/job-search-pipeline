@@ -1,6 +1,7 @@
 """Stage 1: LinkedIn/Indeed remote evidence and stack detection, and surviving a feed outage."""
 import asyncio
 import contextlib
+import importlib
 import io
 import json
 import logging
@@ -16,6 +17,11 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 import aiohttp
 import pandas as pd
 from jobspy.linkedin import LinkedIn
+
+
+def jobspy_log(site):
+    """The logger the installed jobspy really writes a site's errors to (its scraper module's `log`)."""
+    return importlib.import_module(f"jobspy.{site.replace('_', '')}").log.name
 
 import job_search_pipeline.evaluate as ev
 import job_search_pipeline.pipeline as run_pipeline
@@ -218,7 +224,7 @@ class LinkedInRateLimitTests(unittest.TestCase):
         def fake_scrape(**kwargs):
             calls.append(kwargs["search_term"])
             if len(calls) == 2:
-                logging.getLogger(LinkedIn.__module__).error("response status code 429 (blocked: use a proxy)")
+                logging.getLogger(jobspy_log("linkedin")).error("response status code 429 (blocked: use a proxy)")
             return pd.DataFrame()
 
         terms = ["A", "B", "C", "D"]
@@ -236,7 +242,7 @@ class LinkedInRateLimitTests(unittest.TestCase):
 
         def fake_scrape(**kwargs):
             calls.append(kwargs["search_term"])
-            logging.getLogger("jobspy.glassdoor").error("response status code 403 (blocked: use a proxy)")
+            logging.getLogger(jobspy_log("glassdoor")).error("response status code 403 (blocked: use a proxy)")
             return pd.DataFrame()
 
         with patch.object(fi, "scrape_jobs", fake_scrape), \
@@ -307,7 +313,7 @@ class BlockCooldownTests(unittest.TestCase):
             site = kwargs["site_name"][0]
             calls.append(site)
             if site in blocked_sites:
-                logging.getLogger(f"jobspy.{site}").error("response status code 429 (blocked: use a proxy)")
+                logging.getLogger(jobspy_log(site)).error("response status code 429 (blocked: use a proxy)")
             return pd.DataFrame()
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -383,10 +389,33 @@ class BlockCooldownTests(unittest.TestCase):
 class JobspySiteTests(unittest.TestCase):
     def test_sites_come_from_searches_and_unknown_ones_are_skipped(self):
         searches = [("indeed", "Remote", "", 10), ("glassdoor", "United States", " remote", 10),
-                    ("zip_recruiter", "United States", "", 10), ("indeed", "Portland, OR", "", 10)]
+                    ("zip_recruiter", "United States", "", 10), ("monster", "United States", "", 10),
+                    ("indeed", "Portland, OR", "", 10)]
         with contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(fi.searched_sites(searches), ["indeed", "glassdoor"])
-        self.assertIn("zip_recruiter", err.getvalue())
+            self.assertEqual(fi.searched_sites(searches), ["indeed", "glassdoor", "zip_recruiter"])
+        self.assertIn("monster", err.getvalue())
+        self.assertNotIn("'zip_recruiter'", err.getvalue())
+
+    def test_every_listed_site_is_a_jobspy_board(self):
+        from jobspy.model import Site
+        self.assertEqual(set(fi.JOBSPY_SITES), {site.value for site in Site})
+
+    def test_loggers_include_the_one_jobspy_writes_to(self):
+        for site in fi.JOBSPY_SITES:
+            self.assertIn(jobspy_log(site), fi.jobspy_logger_names(site))
+
+    def test_new_board_rows_get_a_readable_source_label(self):
+        row = {"site": "zip_recruiter", "job_url": "https://www.ziprecruiter.com/c/Acme/Job/1", "title": "Frontend Engineer",
+               "company": "Acme", "location": "Remote", "is_remote": True,
+               "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
+        self.assertEqual(fi._row_to_job(pd.Series(row))["ats"], "ZipRecruiter")
+        self.assertEqual(fi.JOBSPY_SITE_LABELS["google"], "Google Jobs")
+
+    def test_a_missing_location_is_not_shown_as_nan(self):
+        row = {"site": "glassdoor", "job_url": "https://www.glassdoor.com/job-listing/j?jl=2", "title": "Frontend Engineer",
+               "company": "Acme", "location": float("nan"), "is_remote": True,
+               "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
+        self.assertNotIn("nan", fi._row_to_job(pd.Series(row))["location"])
 
     def test_glassdoor_rows_are_aggregator_links_and_keep_their_site(self):
         from job_search_pipeline.core.urls import is_aggregator_url
@@ -540,7 +569,7 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
         page = {"description": "Build React apps", "job_type": [JobType.FULL_TIME],
                 "interval": CompensationInterval.YEARLY, "min_amount": 150000.0, "max_amount": 180000.0}
         calls = []
-        method = "_fetch_details"
+        method = next(m for m in fi.LI_DETAIL_METHODS if hasattr(LinkedIn, m))
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(fi, "LI_DETAILS_CACHE_PATH", f"{tmp}/cache.json"), \
                 patch.object(fi, "LI_DETAIL_PAUSE_SECONDS", (0, 0)), \
@@ -559,7 +588,7 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
         self.assertEqual(cached, page)
 
     def test_job_pages_stop_after_a_429_and_the_search_is_ended(self):
-        method = "_fetch_details"
+        method = next(m for m in fi.LI_DETAIL_METHODS if hasattr(LinkedIn, m))
         calls, sleeps = [], []
         counter = fi._ErrorCounter()
         scraper = SimpleNamespace(scraper_input=SimpleNamespace(results_wanted=40))
@@ -580,7 +609,7 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
 
 
     def test_uncached_job_pages_stop_at_the_cap_and_cached_ones_are_still_served(self):
-        method = "_fetch_details"
+        method = next(m for m in fi.LI_DETAIL_METHODS if hasattr(LinkedIn, m))
         calls = []
         budget = fi._DetailBudget(2)
         scraper = SimpleNamespace(scraper_input=SimpleNamespace(results_wanted=40))

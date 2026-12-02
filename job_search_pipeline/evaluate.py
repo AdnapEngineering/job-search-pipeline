@@ -293,8 +293,10 @@ def _other_states_only(state_list):
     return bool(states) and not (states & _HOME_STATES)
 
 
-# Sites fetched through jobspy (sources/linkedin_indeed.JOBSPY_SITES), whose location field is rewritten
-_JOBSPY_ATS = ('linkedin', 'indeed', 'glassdoor')
+# Labels of the sites fetched through jobspy (sources/linkedin_indeed.JOBSPY_SITE_LABELS), whose location
+# field is rewritten
+_JOBSPY_ATS = ('linkedin', 'indeed', 'glassdoor', 'ziprecruiter', 'google jobs', 'bayt', 'naukri', 'bdjobs',
+               'hellowork')
 
 def remote_restriction(job, text):
     """Wording that limits a remote role to states or time zones the candidate is not in, or ''.

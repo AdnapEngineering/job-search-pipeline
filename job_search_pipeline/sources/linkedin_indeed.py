@@ -4,6 +4,7 @@ The sites are scraped in parallel threads. LinkedIn job-detail pages are cached 
 disk between runs to avoid HTTP 429s, and rows without a verifiable remote/local
 location are kept only when the JD text supports it.
 """
+import importlib
 import logging
 import os
 import random
@@ -72,11 +73,19 @@ _CORE_STRENGTH_RES = {s: term_regex(s) for s in _CORE_STRENGTHS}
 _FOCUS_AREA_RES = {f: term_regex(f, allow_suffix=True) for f in _FOCUS_AREAS}
 
 SEARCH_TERMS = _SOURCES_CFG["search_terms"]
-SEARCHES = [tuple(s) for s in _SOURCES_CFG["searches"]]
-# jobspy sites this module scrapes; ZipRecruiter and Google Jobs answer 403 / nothing without proxies
-JOBSPY_SITES = ("linkedin", "indeed", "glassdoor")
+# Every board python-jobspy 1.3 scrapes, by its site_name, with the label postings carry ("ats"). The first
+# three are the US boards most searches use. ZipRecruiter and Google Jobs often answer 403 or nothing without a
+# proxy; Bayt (Gulf), Naukri (India), BDJobs (Bangladesh) and HelloWork (France) are regional boards.
+JOBSPY_SITE_LABELS = {
+    "linkedin": "Linkedin", "indeed": "Indeed", "glassdoor": "Glassdoor", "zip_recruiter": "ZipRecruiter",
+    "google": "Google Jobs", "bayt": "Bayt", "naukri": "Naukri", "bdjobs": "BDJobs", "hellowork": "HelloWork",
+}
+JOBSPY_SITES = tuple(JOBSPY_SITE_LABELS)
+# Other spellings jobspy accepts for a site_name
+_SITE_ALIASES = {"ziprecruiter": "zip_recruiter", "zip recruiter": "zip_recruiter", "google_jobs": "google"}
+SEARCHES = [(_SITE_ALIASES.get(str(s[0]).lower(), str(s[0]).lower()), *s[1:]) for s in _SOURCES_CFG["searches"]]
 # Sites that block bursts: pause between their queries, stop asking after the first block, then cool down
-THROTTLED_SITES = ("linkedin", "glassdoor")
+THROTTLED_SITES = ("linkedin", "glassdoor", "zip_recruiter", "google")
 LINKEDIN_PAUSE_SECONDS = int(_SOURCES_CFG["linkedin_pause_seconds"])
 COUNTRY_INDEED = _SOURCES_CFG["country_indeed"]
 
@@ -226,6 +235,23 @@ def _end_search(scraper):
         scraper.scraper_input.results_wanted = 0
 
 
+# jobspy's LinkedIn job-page fetch, by its name in each release (both kept so the pin can move)
+LI_DETAIL_METHODS = ("_fetch_details", "_get_job_details")
+
+
+def jobspy_logger_names(site):
+    """The loggers jobspy writes a site's errors to. The name has changed between releases ("JobSpy:LinkedIn"
+    in 1.1 and 1.3, "jobspy.linkedin" in 1.2 and 1.4+), so read it from the scraper module's own `log`."""
+    names = [f"jobspy.{site}"]
+    try:
+        module_log = getattr(importlib.import_module(f"jobspy.{site.replace('_', '')}"), "log", None)
+    except ImportError:
+        module_log = None
+    if isinstance(module_log, logging.Logger) and module_log.name not in names:
+        names.insert(0, module_log.name)
+    return names
+
+
 def _install_linkedin_details_cache(counter=None, budget=None):
     """Wrap jobspy's LinkedIn job-page fetch with a disk cache keyed by job id.
 
@@ -237,8 +263,10 @@ def _install_linkedin_details_cache(counter=None, budget=None):
         from jobspy.model import CompensationInterval, JobType
     except ImportError:
         return lambda: 0
-    # A private jobspy method (pinned in pyproject.toml): if a release renames it, run without the cache
-    original = getattr(LinkedIn, "_fetch_details", None)
+    # A private jobspy method (pinned in pyproject.toml): _get_job_details before 1.2, _fetch_details since.
+    # If a release renames it again, run without the cache
+    method = next((m for m in LI_DETAIL_METHODS if hasattr(LinkedIn, m)), None)
+    original = getattr(LinkedIn, method) if method else None
     if original is None:
         print("WARNING: jobspy's LinkedIn job-page fetch was not found; the details cache is off", file=sys.stderr)
         return lambda: 0
@@ -277,10 +305,10 @@ def _install_linkedin_details_cache(counter=None, budget=None):
             cache[job_id] = {"fetched": datetime.now(UTC).timestamp(), "details": stored}
         return details
 
-    LinkedIn._fetch_details = cached_details
+    setattr(LinkedIn, method, cached_details)
 
     def finish():
-        LinkedIn._fetch_details = original
+        setattr(LinkedIn, method, original)
         try:
             atomic_write_json(LI_DETAILS_CACHE_PATH, cache)
         except (OSError, TypeError) as e:
@@ -353,7 +381,7 @@ def _row_to_job(row, counts=None):
     if company and not is_valid_company(company):
         return _dropped(counts, "company")
 
-    raw_loc = str(row.get("location") or "")
+    raw_loc = str(loc) if isinstance(loc := row.get("location"), str) else ""
     row_remote = row.get("is_remote")
     remote_flag = pd.notna(row_remote) and bool(row_remote)
     if not is_valid_jobspy_location(raw_loc, desc, remote_flag):
@@ -387,7 +415,7 @@ def _row_to_job(row, counts=None):
         "description_ai": desc,
         "description_full": desc,
         "stack_detected": reasons,
-        "ats": str(row.get("site") or "Indeed").capitalize(),
+        "ats": JOBSPY_SITE_LABELS.get(site_name := str(row.get("site") or "indeed"), site_name.capitalize()),
         "score": score,
         **({"company_site": site} if isinstance(site := row.get("company_url_direct"), str) and site else {}),
     }
@@ -395,9 +423,10 @@ def _row_to_job(row, counts=None):
 
 def _scrape_site(site, lookback_hours, terms):
     # jobspy logs 429s instead of raising them, so count them from its logger
-    logger = logging.getLogger(f"jobspy.{site}")
+    loggers = [logging.getLogger(name) for name in jobspy_logger_names(site)]
     counter = _ErrorCounter()
-    logger.addHandler(counter)
+    for logger in loggers:
+        logger.addHandler(counter)
     budget = _DetailBudget(LI_MAX_DETAIL_FETCHES if site == "linkedin" else 0)
     finish_cache = _install_linkedin_details_cache(counter, budget=budget) if site == "linkedin" else (lambda: 0)
     jobs, raw, failed, skipped, counts = [], 0, 0, 0, {}
@@ -442,7 +471,8 @@ def _scrape_site(site, lookback_hours, terms):
             if site in THROTTLED_SITES:
                 time.sleep(LINKEDIN_PAUSE_SECONDS)
     finally:
-        logger.removeHandler(counter)
+        for logger in loggers:
+            logger.removeHandler(counter)
         cache_hits = finish_cache()
     return jobs, {
         "raw": raw,

@@ -194,7 +194,7 @@ Every line in `.env.example` is commented out: uncomment only the ones you use a
 | `OBSIDIAN_VAULT` | Path of the Obsidian vault to write notes to (`obsidian.enabled` must still be true). | `obsidian.vault_path` |
 | `NOTIFY_URL` | `ntfy` topic URL for push notifications. | `notifications.notify_url` |
 | `JOB_PIPELINE_CONFIG` | Path of a different config file, e.g. one per career. |  |
-| `JOB_PIPELINE_PROXY` | HTTP proxy for LinkedIn and Glassdoor only, overriding `sources.proxy` (see [Data sources](docs/data-sources.md)). | `sources.proxy` (prefer the setting to keep it) |
+| `JOB_PIPELINE_PROXY` | HTTP proxy for LinkedIn, Glassdoor, ZipRecruiter and Google Jobs only, overriding `sources.proxy` (see [Data sources](docs/data-sources.md)). | `sources.proxy` (prefer the setting to keep it) |
 | `JOB_SEARCH_ENV_FILE` | Path of an extra env file read before `.env`, for secrets kept outside the clone. Set it in the environment (e.g. the crontab line), not in `.env`. |  |
 | `JOB_SEARCH_LOG_MAX_BYTES` | Size at which `data/cron_job_search.log` is trimmed (default 5 MB; `0` turns trimming off). Read by `run_job_search.sh` only, from the environment (not `.env`). |  |
 
