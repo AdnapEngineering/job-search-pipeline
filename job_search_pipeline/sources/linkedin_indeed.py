@@ -317,6 +317,11 @@ def _install_linkedin_details_cache(counter=None, budget=None):
     return finish
 
 
+# jobspy log text that means a site refused us: a 429, an explicit block, a 403, ZipRecruiter's 307 redirect
+# to its bot challenge, and Google Jobs serving a page with no job data in it
+_BLOCK_MARKERS = ("429", "blocked", "status code 403", "status code 307", "returned no job data")
+
+
 class _ErrorCounter(logging.Handler):
     """Counts jobspy ERROR records, and 429s and blocks at any level from WARNING up (they are logged,
     not raised; a blocked job page is only a WARNING, a blocked search page an ERROR)."""
@@ -329,7 +334,7 @@ class _ErrorCounter(logging.Handler):
         if record.levelno >= logging.ERROR:
             self.count += 1
         message = record.getMessage()
-        if "429" in message or "blocked" in message:
+        if any(marker in message for marker in _BLOCK_MARKERS):
             self.rate_limited += 1
 
 
