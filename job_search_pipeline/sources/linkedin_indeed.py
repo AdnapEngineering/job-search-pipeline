@@ -73,12 +73,12 @@ _CORE_STRENGTH_RES = {s: term_regex(s) for s in _CORE_STRENGTHS}
 _FOCUS_AREA_RES = {f: term_regex(f, allow_suffix=True) for f in _FOCUS_AREAS}
 
 SEARCH_TERMS = _SOURCES_CFG["search_terms"]
-# Every board python-jobspy 1.3 scrapes, by its site_name, with the label postings carry ("ats"). The first
-# three are the US boards most searches use. ZipRecruiter and Google Jobs often answer 403 or nothing without a
-# proxy; Bayt (Gulf), Naukri (India), BDJobs (Bangladesh) and HelloWork (France) are regional boards.
+# The python-jobspy boards sources.searches may name, by site_name, with the label postings carry ("ats").
+# ZipRecruiter and Google Jobs often answer 403 or nothing without a proxy. jobspy's regional boards (Bayt,
+# Naukri, BDJobs, HelloWork) are left out on purpose.
 JOBSPY_SITE_LABELS = {
     "linkedin": "Linkedin", "indeed": "Indeed", "glassdoor": "Glassdoor", "zip_recruiter": "ZipRecruiter",
-    "google": "Google Jobs", "bayt": "Bayt", "naukri": "Naukri", "bdjobs": "BDJobs", "hellowork": "HelloWork",
+    "google": "Google Jobs",
 }
 JOBSPY_SITES = tuple(JOBSPY_SITE_LABELS)
 # Other spellings jobspy accepts for a site_name
