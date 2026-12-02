@@ -129,7 +129,7 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 ## LinkedIn, Indeed, Glassdoor and other jobspy boards
 
 - Used in: [`sources/linkedin_indeed.py`](../job_search_pipeline/sources/linkedin_indeed.py)
-- Queries each site that `sources.searches` names in parallel threads via [`python-jobspy`](https://github.com/speedyapply/JobSpy) 1.3, once per `sources.search_terms` entry. Every board jobspy scrapes can be named; only the ones with a search entry run, e.g. `["glassdoor", "United States", " remote", 30]`:
+- Queries each site that `sources.searches` names in parallel threads via [`python-jobspy`](https://github.com/speedyapply/JobSpy) 1.3, once per `sources.search_terms` entry. These boards can be named; only the ones with a search entry run, e.g. `["glassdoor", "United States", " remote", 30]`:
 
   | `site` | Board | Notes |
   | :--- | :--- | :--- |
@@ -138,12 +138,8 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
   | `glassdoor` | Glassdoor | Uses `country_indeed` too; links are swapped for the employer's own posting before sync. |
   | `zip_recruiter` (or `ziprecruiter`) | ZipRecruiter | US and Canada. Usually answers 403/307 and no rows without `sources.proxy`. |
   | `google` | Google Jobs | Searches "`<term>` jobs near `<location>`". Often returns nothing without a proxy. |
-  | `bayt` | Bayt | Gulf and Middle East; location like `"Dubai, UAE"` or a country. |
-  | `naukri` | Naukri | India. |
-  | `bdjobs` | BDJobs | Bangladesh; location is a city name. |
-  | `hellowork` | HelloWork | France; location like `"Paris"`. |
 
-  Postings carry the board as their source (`ZipRecruiter`, `Google Jobs`, ...). The regional boards suit searches set up for those countries: with a US search, the location rules drop their postings. ZipRecruiter and Google Jobs are throttled like LinkedIn and Glassdoor (pause, block cooldown and the proxy below).
+  Postings carry the board as their source (`ZipRecruiter`, `Google Jobs`, ...). jobspy's regional boards (Bayt, Naukri, BDJobs, HelloWork) are not supported, and a search naming one is skipped with a warning. ZipRecruiter and Google Jobs are throttled like LinkedIn and Glassdoor (pause, block cooldown and the proxy below).
 - Caches LinkedIn job detail pages (description, pay, seniority) in `data/linkedin_details_cache.json` across runs to avoid `HTTP 429` rate limits, and uses `job_url_direct` when a site gives an offsite company ATS link.
 - LinkedIn, Glassdoor, ZipRecruiter and Google Jobs queries are spaced `linkedin_pause_seconds` apart (default 10), and the first 429 or 403 block from one of them skips its remaining queries for the run (a source warning says how many).
 - Uncached LinkedIn job pages are fetched `linkedin_detail_pause_seconds` apart, a random wait in that range (default `[6, 12]`). jobspy itself fetches them back to back, and that burst is what trips the 429. A 429 on a job page counts as a block just like one on a search page: no further job pages are requested and the query stops there.

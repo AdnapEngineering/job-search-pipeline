@@ -396,9 +396,12 @@ class JobspySiteTests(unittest.TestCase):
         self.assertIn("monster", err.getvalue())
         self.assertNotIn("'zip_recruiter'", err.getvalue())
 
-    def test_every_listed_site_is_a_jobspy_board(self):
+    def test_listed_sites_are_jobspy_boards_without_the_regional_ones(self):
         from jobspy.model import Site
-        self.assertEqual(set(fi.JOBSPY_SITES), {site.value for site in Site})
+        self.assertLessEqual(set(fi.JOBSPY_SITES), {site.value for site in Site})
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(fi.searched_sites([(s, "Paris", "", 10) for s in ("bayt", "naukri", "bdjobs", "hellowork")]), [])
+        self.assertIn("'hellowork'", err.getvalue())
 
     def test_loggers_include_the_one_jobspy_writes_to(self):
         for site in fi.JOBSPY_SITES:
