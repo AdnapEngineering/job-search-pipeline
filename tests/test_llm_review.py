@@ -829,3 +829,36 @@ class ReviewBugRegressionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmployerLocationTests(unittest.TestCase):
+    """A job board can mislabel the location (Glassdoor filed an Israel-only role as "Illinois, USA"):
+    the employer's own posting location reaches the prompt and invalidates a review graded without it."""
+
+    def test_location_text_puts_the_employer_location_first(self):
+        board_only = {"location": "Remote? (unverified) (Illinois, USA)"}
+        self.assertEqual(review.location_text(board_only), "Remote? (unverified) (Illinois, USA)")
+        text = review.location_text(dict(board_only, employer_location="Israel (remote)"))
+        self.assertTrue(text.startswith("Israel (remote) (from the employer's own job posting"))
+        self.assertIn("job board label: Remote? (unverified) (Illinois, USA)", text)
+
+    @patch("job_search_pipeline.review.subprocess.run")
+    def test_new_employer_location_re_reviews_and_is_cached(self, run):
+        run.return_value = completed(AGY_OUTPUT)
+        board_job = dict(JOB, location="Remote? (unverified) (Illinois, USA)")
+        located = dict(board_job, employer_location="Israel (remote)")
+        cached_apply = {"verdict": "apply", "score": 83, "reason": "r", "blockers": [],
+                        "components": {"hard_reqs": 3, "core_work": 2, "evidence": 3, "level": 2, "logistics_ok": True}}
+        _kept, _skipped, _stats, cache, *_ = run_review(
+            [located], provider="agy",
+            cache_seed=lambda phash: {JOB["url"]: review.cache_entry(phash, cached_apply, board_job, JD)},
+        )
+        self.assertEqual(run.call_count, 1)
+        prompt = run.call_args.args[0][run.call_args.args[0].index("-p") + 1]
+        self.assertIn("Location: Israel (remote) (from the employer's own job posting", prompt)
+        self.assertEqual(cache[JOB["url"]]["employer_location"], "Israel (remote)")
+
+        run.reset_mock()
+        run_review([located], provider="agy", cache_seed=cache)  # same location: the review is reused
+        run_review([board_job], provider="agy", cache_seed=cache)  # no lookup this run: still reused
+        self.assertEqual(run.call_count, 0)

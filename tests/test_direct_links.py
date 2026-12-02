@@ -10,8 +10,12 @@ from job_search_pipeline.core import blocklist
 from job_search_pipeline.core.config import atomic_write_json, load_json
 from job_search_pipeline.direct_links import (
     Resolver,
+    annotate_employer_locations,
+    ashby_location,
     board_from_url,
+    greenhouse_location,
     known_boards,
+    lever_location,
     match_posting,
     resolve_direct_links,
     slug_guesses,
@@ -143,3 +147,30 @@ class SyncSide(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmployerLocation(unittest.TestCase):
+    """Before the AI review, the employer posting's location is recorded without swapping the link."""
+
+    def test_annotates_location_and_keeps_board_link(self):
+        jobs = [job(), job(title="Staff Backend Engineer", url=GD + "2"), job(score=50, url=GD + "3")]
+        fetch = boards({("lever", "acmerobotics"): [
+            ("Senior Frontend Engineer", "https://jobs.lever.co/acmerobotics/1", "Israel (remote)"),
+            ("Staff Backend Engineer", "https://jobs.lever.co/acmerobotics/2", ""),
+        ]})
+        found = annotate_employer_locations(jobs, 80, resolver=Resolver(None, fetch), enriched=[])
+        self.assertEqual(found, 1)
+        self.assertEqual(jobs[0]["employer_location"], "Israel (remote)")
+        self.assertEqual(jobs[0]["url"], GD)
+        self.assertNotIn("employer_location", jobs[1])  # the board gave no location
+        self.assertNotIn("employer_location", jobs[2])  # below the score floor
+
+    def test_board_location_formats(self):
+        self.assertEqual(lever_location({"categories": {"location": "Israel", "allLocations": ["Israel"]},
+                                         "workplaceType": "remote"}), "Israel (remote)")
+        self.assertEqual(lever_location({"categories": {"location": "Austin, TX"}, "workplaceType": "onsite"}),
+                         "Austin, TX (onsite)")
+        self.assertEqual(greenhouse_location({"location": {"name": "Remote - Israel"}}), "Remote - Israel")
+        self.assertEqual(ashby_location({"location": "Tel Aviv", "secondaryLocations": [{"location": "Haifa"}],
+                                         "isRemote": True}), "Tel Aviv; Haifa (remote)")
+        self.assertEqual(lever_location({}), "")

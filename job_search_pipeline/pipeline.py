@@ -22,7 +22,10 @@ from job_search_pipeline.core.config import (
     load_json,
     short_local_time,
 )
-from job_search_pipeline.direct_links import resolve_direct_links
+from job_search_pipeline.direct_links import (
+    annotate_employer_locations,
+    resolve_direct_links,
+)
 from job_search_pipeline.evaluate import evaluate_jobs, generate_markdown
 from job_search_pipeline.outputs.html_digest import (
     HTML_DIGEST_ENABLED,
@@ -474,6 +477,9 @@ def run(args):
 
     # 4. AI review against candidate_profile.md
     if step("AI Review", not args.no_llm_review, " (--no-llm-review flag passed)", banner=False):
+        # Job boards can mislabel the location; the employer's own posting is the reviewer's tiebreaker
+        if found := annotate_employer_locations(eval_results["top_matches"], args.review_min_score):
+            print(f"Read the employer's own posting location for {found} job-board match(es).")
         ai_review(eval_results, args.review_min_score, triage_model=args.triage_model)
     matches = eval_results["top_matches"]
     print_match_summary(eval_results, args.min_score)

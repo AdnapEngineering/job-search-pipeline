@@ -8,7 +8,12 @@ its title, or the heading line of its JD, equals a posting's title.
 
 When a board is found but holds no such role, the job keeps its board link and gets a note, since a
 listing missing from the employer's own board is often stale or not a real opening.
+
+Before the AI review, the same lookup records the location the employer's own posting gives
+(`employer_location`), without swapping the link: job boards sometimes mislabel it (Glassdoor has shown an
+Israel-only role as "Illinois, USA"), and the JD text alone may never name the country.
 """
+import functools
 import json
 import re
 import sys
@@ -102,20 +107,49 @@ def _get_json(url, timeout=15):
         return None
 
 
+def _with_workplace(places, workplace):
+    """'Israel; Tel Aviv (remote)' from location names and a workplace type, '' when there are no names."""
+    names = list(dict.fromkeys(str(p).strip() for p in places if p and str(p).strip()))
+    if not names:
+        return ''
+    workplace = str(workplace or '').strip().lower().replace('_', '-')
+    return '; '.join(names) + (f' ({workplace})' if workplace in ('remote', 'hybrid', 'onsite', 'on-site') else '')
+
+
+def greenhouse_location(j):
+    loc = j.get('location')
+    return _with_workplace([loc.get('name') if isinstance(loc, dict) else None], None)
+
+
+def lever_location(j):
+    cats = j.get('categories') if isinstance(j.get('categories'), dict) else {}
+    places = cats.get('allLocations') or [cats.get('location')]
+    return _with_workplace(places if isinstance(places, list) else [places], j.get('workplaceType'))
+
+
+def ashby_location(j):
+    places = [j.get('location')] + [s.get('location') for s in j.get('secondaryLocations') or [] if isinstance(s, dict)]
+    workplace = j.get('workplaceType') or ('remote' if j.get('isRemote') is True else None)
+    return _with_workplace(places, workplace)
+
+
 def fetch_board(ats, slug):
-    """[(title, url)] on one public board, or None when the board does not exist or can't be read."""
+    """[(title, url, location)] on one public board, or None when the board does not exist or can't be read."""
     q = urllib.parse.quote(slug)
     if ats == 'greenhouse':
         data = _get_json(f'https://boards-api.greenhouse.io/v1/boards/{q}/jobs')
         jobs = data.get('jobs') if isinstance(data, dict) else None
-        return None if jobs is None else [(j.get('title', ''), j.get('absolute_url', '')) for j in jobs]
+        return None if jobs is None else [(j.get('title', ''), j.get('absolute_url', ''), greenhouse_location(j))
+                                          for j in jobs if isinstance(j, dict)]
     if ats == 'lever':
         data = _get_json(f'https://api.lever.co/v0/postings/{q}?mode=json')
-        return None if not isinstance(data, list) else [(j.get('text', ''), j.get('hostedUrl', '')) for j in data]
+        return None if not isinstance(data, list) else [(j.get('text', ''), j.get('hostedUrl', ''), lever_location(j))
+                                                         for j in data if isinstance(j, dict)]
     if ats == 'ashby':
         data = _get_json(f'https://api.ashbyhq.com/posting-api/job-board/{q}')
         jobs = data.get('jobs') if isinstance(data, dict) else None
-        return None if jobs is None else [(j.get('title', ''), j.get('jobUrl', '')) for j in jobs]
+        return None if jobs is None else [(j.get('title', ''), j.get('jobUrl', ''), ashby_location(j))
+                                          for j in jobs if isinstance(j, dict)]
     return None
 
 
@@ -127,11 +161,21 @@ def _jd_heading(job):
     return ''
 
 
+def _match(job, postings):
+    """(url, location) of the one posting whose title equals the job's title (or its JD heading), else None.
+    Postings are (title, url) or (title, url, location) tuples."""
+    wanted = {t for t in (_norm_title(job.get('title')), _norm_title(_jd_heading(job))) if t}
+    found = {}
+    for title, url, *rest in postings:
+        if url and _norm_title(title) in wanted:
+            found[url] = rest[0] if rest else ''
+    return next(iter(found.items())) if len(found) == 1 else None
+
+
 def match_posting(job, postings):
     """The one posting URL whose title equals the job's title (or its JD heading), else None."""
-    wanted = {t for t in (_norm_title(job.get('title')), _norm_title(_jd_heading(job))) if t}
-    urls = {url for title, url in postings if url and _norm_title(title) in wanted}
-    return urls.pop() if len(urls) == 1 else None
+    hit = _match(job, postings)
+    return hit[0] if hit else None
 
 
 class Resolver:
@@ -155,40 +199,80 @@ class Resolver:
                 out[(ats, slug)] = out.get((ats, slug), False) or trusted
         return list(out.items())
 
-    def resolve(self, job):
-        """(direct url, None) on a match, (None, note) when the company's own board lacks the role,
-        else (None, None)."""
+    def lookup(self, job):
+        """(direct url, None, location) on a match, (None, note, '') when the company's own board lacks
+        the role, else (None, None, '')."""
         found = []
         for (ats, slug), trusted in self.candidates(job):
             postings = self._board(ats, slug)
             if postings is None:
                 continue
-            url = match_posting(job, postings)
-            if url:
-                return url, None
+            hit = _match(job, postings)
+            if hit:
+                return hit[0], None, hit[1]
             if trusted:
                 found.append(ATS_NAMES[ats])
         if found:
             boards = '/'.join(dict.fromkeys(found))
-            return None, f"No posting with this title on the company's {boards} board; check it is still open."
-        return None, None
+            return None, f"No posting with this title on the company's {boards} board; check it is still open.", ''
+        return None, None, ''
+
+    def resolve(self, job):
+        """(direct url, None) on a match, (None, note) when the company's own board lacks the role,
+        else (None, None)."""
+        url, note, _location = self.lookup(job)
+        return url, note
+
+
+def _enriched_jobs():
+    enriched = load_json(get_path('enriched_jobs'), default=[])
+    return enriched if isinstance(enriched, list) else []
+
+
+@functools.cache
+def _run_resolver():
+    """One resolver per run, so the AI-review location lookup and the link swap read each board once."""
+    return Resolver(known_boards(_enriched_jobs(), load_blocklist()))
+
+
+def _probes(jobs, min_score, enriched):
+    """[(job, probe)] for job-board roles at or above min_score. Match entries carry no JD or company
+    website, so the probe adds those from the enriched jobs by URL."""
+    targets = [j for j in jobs if j.get('score', 0) >= min_score and needs_resolving(j.get('url'))]
+    if not targets:
+        return []
+    enriched = _enriched_jobs() if enriched is None else enriched
+    by_url = {normalize_url(j.get('url') or ''): j for j in enriched if isinstance(j, dict) and j.get('url')}
+    return [(job, {**by_url.get(normalize_url(job['url']), {}), **job}) for job in targets]
+
+
+def annotate_employer_locations(jobs, min_score, resolver=None, enriched=None):
+    """Set `employer_location` on job-board roles at or above min_score whose employer posting is found
+    (links are left as they are); returns how many. Run before the AI review so it grades logistics
+    against the employer's own location rather than only the job board's label."""
+    pairs = _probes(jobs, min_score, enriched)
+    if pairs and resolver is None:
+        resolver = _run_resolver()
+    found = 0
+    for job, probe in pairs:
+        try:
+            _url, _note, location = resolver.lookup(probe)
+        except Exception as e:  # a lookup failure must never block the review
+            print(f"[direct links] {job.get('company')}: {e}", file=sys.stderr)
+            continue
+        if location:
+            job['employer_location'] = location
+            found += 1
+    return found
 
 
 def resolve_direct_links(jobs, min_score, resolver=None, enriched=None):
-    """Swap job-board links for the employer's posting on roles at or above min_score; returns how many.
-    Match entries carry no JD or company website, so those are read from the enriched jobs by URL."""
-    targets = [j for j in jobs if j.get('score', 0) >= min_score and needs_resolving(j.get('url'))]
-    if not targets:
-        return 0
-    if enriched is None:
-        enriched = load_json(get_path('enriched_jobs'), default=[])
-    enriched = enriched if isinstance(enriched, list) else []
-    by_url = {normalize_url(j.get('url') or ''): j for j in enriched if j.get('url')}
-    if resolver is None:
-        resolver = Resolver(known_boards(enriched, load_blocklist()))
+    """Swap job-board links for the employer's posting on roles at or above min_score; returns how many."""
+    pairs = _probes(jobs, min_score, enriched)
+    if pairs and resolver is None:
+        resolver = _run_resolver()
     swapped = 0
-    for job in targets:
-        probe = {**by_url.get(normalize_url(job['url']), {}), **job}
+    for job, probe in pairs:
         try:
             url, note = resolver.resolve(probe)
         except Exception as e:  # a lookup failure must never block the sync

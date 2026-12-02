@@ -10,7 +10,7 @@ job-search-pipeline/
 │   ├── scrape.py             Stage 2: full job descriptions
 │   ├── evaluate.py           Stage 3: rules and keyword score
 │   ├── review.py             Stage 4: AI review
-│   ├── direct_links.py       employer ATS link lookup before output
+│   ├── direct_links.py       employer ATS lookup: location before review, link before output
 │   ├── outputs/              Stage 5: where matches go
 │   ├── core/                 shared by every stage: config, defaults, .env, URLs, blocklist
 │   └── commands/             setup, --check, --explain, --calibrate, --init-config
@@ -60,7 +60,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`scrape.py`](../job_search_pipeline/scrape.py) | Stage 2 async JD enricher supporting Ashby, Lever, Greenhouse, BambooHR, Workday CXS, and HTML fallback. |
 | [`evaluate.py`](../job_search_pipeline/evaluate.py) | Stage 3 deterministic evaluator, JD logistics/onsite blocker, context-aware requirement parser, and scorer. |
 | [`review.py`](../job_search_pipeline/review.py) | Stage 4 LLM reviewer with SHA-256 caching, verbatim quote verification, and deterministic score calculation. |
-| [`direct_links.py`](../job_search_pipeline/direct_links.py) | Before output, swaps job-board links (Glassdoor by default) on qualifying roles for the employer's own Greenhouse, Lever or Ashby posting. |
+| [`direct_links.py`](../job_search_pipeline/direct_links.py) | Before the AI review, reads the location the employer's own Greenhouse, Lever or Ashby posting gives for job-board roles (Glassdoor by default), since boards can mislabel it; before output, swaps those links for the employer's posting. |
 | [`outputs/notion.py`](../job_search_pipeline/outputs/notion.py) | Stage 5 Notion database syncer (records synced roles in the blocklists) and Callout dashboard logger. |
 | [`outputs/obsidian.py`](../job_search_pipeline/outputs/obsidian.py) | Stage 5 Obsidian alternative to Notion: one note per new match with Notion-like Properties, plus a run-summary note; records written roles in the blocklists. |
 | [`outputs/html_digest.py`](../job_search_pipeline/outputs/html_digest.py) | Stage 5 self-contained HTML page of matches (`data/digest.html`), with a store that keeps earlier runs' matches for `keep_days`. |

@@ -475,6 +475,18 @@ def jd_for_review(full, requirements=""):
     return full[:JD_HEAD_CHARS] + "\n\n[...]\n\n" + requirements[:JD_CHARS - JD_HEAD_CHARS - 10]
 
 
+def location_text(job):
+    """The Location line of a prompt: the job board's label, plus the employer's own posting location when
+    direct_links found one, so the reviewer can see a mislabeled board location (a role the employer posts
+    for Israel that Glassdoor files under "Illinois, USA")."""
+    board = (job.get("location") or "").strip()
+    employer = (job.get("employer_location") or "").strip()
+    if not employer:
+        return board
+    return (f"{employer} (from the employer's own job posting; trust this over the job board's label)"
+            + (f"; job board label: {board}" if board else ""))
+
+
 def _salary_text(salary):
     band = _pay_band({}, salary)
     if not band:
@@ -661,7 +673,7 @@ def _triage_one(executable, triage_model, profile, job, jd, salary=None, provide
     if len(jd) < 200:
         return None, False
     prompt = TRIAGE_PROMPT.format(profile=profile, company=job.get("company") or "Unknown",
-                                  title=job.get("title") or "", location=job.get("location") or "",
+                                  title=job.get("title") or "", location=location_text(job),
                                   salary=_salary_text(salary), jd=jd)
     try:
         response_text, usage = _cli_response(executable, provider, triage_model, prompt)
@@ -688,7 +700,7 @@ def _review_one(executable, model, profile, job, jd, salary=None, provider="agy"
     if len(jd) < 200:
         return None
     prompt = PROMPT.format(profile=profile, company=job.get("company") or "Unknown",
-                           title=job.get("title") or "", location=job.get("location") or "",
+                           title=job.get("title") or "", location=location_text(job),
                            salary=_salary_text(salary), jd=jd)
     try:
         response_text, usage = _cli_response(executable, provider, model, prompt)
@@ -758,7 +770,7 @@ def _find_repost(job, jd, cache, phash, triage_model=""):
     h, role = _jd_hash(jd), role_key(job.get("company"), job.get("title"))
     sig = None
     for key, hit in cache.items():
-        if key == own_key or not _usable(hit, phash, triage_model):
+        if key == own_key or not _usable(hit, phash, triage_model) or not _location_matches(hit, job):
             continue
         if h and hit.get("jd") == h:
             return key
@@ -960,13 +972,20 @@ def _jd_matches(hit, jd):
     return bool(hit.get("sig")) and signature_similarity(jd_signature(jd), hit["sig"]) >= REPOST_SIMILARITY
 
 
+def _location_matches(hit, job):
+    """False when the job now carries an employer posting location its cached review was not graded with."""
+    employer = job.get("employer_location") or ""
+    return not employer or hit.get("employer_location", "") == employer
+
+
 def _split_cached(due, cache, phash, triage_model="", jd_by_url=None):
     """({url key: rescored result} for jobs with a usable cached review, [jobs without one])."""
     results, misses, seen = {}, [], set()
     for job in due:
         key = _url_key(job)
         hit = cache.get(key) if key else None
-        if key and _usable(hit, phash, triage_model) and _jd_matches(hit, (jd_by_url or {}).get(key)):
+        if (key and _usable(hit, phash, triage_model) and _jd_matches(hit, (jd_by_url or {}).get(key))
+                and _location_matches(hit, job)):
             results[key] = _rescored(hit["result"])
         elif not key or key not in seen:
             if key:
@@ -1068,6 +1087,8 @@ def cache_entry(phash, result, job, jd, triage_model=""):
              "jd": _jd_hash(jd), "sig": jd_signature(jd)}
     if result.get("triaged_out"):
         entry["triage"] = triage_model
+    if job.get("employer_location"):
+        entry["employer_location"] = job["employer_location"]
     return entry
 
 
@@ -1175,7 +1196,7 @@ def review_matches(matches, enriched_path, min_score=55, stats=None, triage_mode
     results, misses = _split_cached(due, cache, phash, triage_model, jd_by_url)
     for job in misses:
         key = _url_key(job)
-        if key in cache and not _jd_matches(cache[key], jd_by_url.get(key)):
+        if key in cache and not (_jd_matches(cache[key], jd_by_url.get(key)) and _location_matches(cache[key], job)):
             del cache[key]
             cache_dirty = True
     cache_hits = len(results)
