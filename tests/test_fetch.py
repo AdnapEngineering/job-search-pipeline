@@ -568,9 +568,10 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
     """The cache wraps a private jobspy method; these fail when a jobspy release renames or reshapes it."""
 
     def test_cache_round_trips_a_job_page_through_json(self):
-        from jobspy.model import CompensationInterval, JobType
+        from jobspy.model import Compensation, CompensationInterval, JobType
         page = {"description": "Build React apps", "job_type": [JobType.FULL_TIME],
-                "interval": CompensationInterval.YEARLY, "min_amount": 150000.0, "max_amount": 180000.0}
+                "compensation": Compensation(interval=CompensationInterval.YEARLY,
+                                             min_amount=150000.0, max_amount=180000.0)}
         calls = []
         method = next(m for m in fi.LI_DETAIL_METHODS if hasattr(LinkedIn, m))
         with tempfile.TemporaryDirectory() as tmp, \
@@ -583,7 +584,7 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
             getattr(LinkedIn, method)(None, "1")
             self.assertEqual(finish(), 0)
             with open(f"{tmp}/cache.json") as f:
-                self.assertEqual(json.load(f)["1"]["details"]["interval"], "YEARLY")
+                self.assertEqual(json.load(f)["1"]["details"]["compensation"]["interval"], "yearly")
             finish = fi._install_linkedin_details_cache()
             cached = getattr(LinkedIn, method)(None, "1")
             self.assertEqual(finish(), 1)

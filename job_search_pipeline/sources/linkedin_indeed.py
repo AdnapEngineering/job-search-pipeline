@@ -260,7 +260,7 @@ def _install_linkedin_details_cache(counter=None, budget=None):
     The search is also ended once `budget` is spent, right after the page that spends it."""
     try:
         from jobspy.linkedin import LinkedIn
-        from jobspy.model import CompensationInterval, JobType
+        from jobspy.model import Compensation, JobType
     except ImportError:
         return lambda: 0
     # A private jobspy method (pinned in pyproject.toml): _get_job_details before 1.2, _fetch_details since.
@@ -284,9 +284,9 @@ def _install_linkedin_details_cache(counter=None, budget=None):
             details = dict(entry["details"])
             types = [JobType[n] for n in details.get("job_type") or [] if n in JobType.__members__]
             details["job_type"] = types or None
-            # jobspy copies these onto the JobPost without validation, so restore the enum it expects
-            if details.get("interval") in CompensationInterval.__members__:
-                details["interval"] = CompensationInterval[details["interval"]]
+            # Stored as plain JSON: rebuild the pay model jobspy puts on the JobPost
+            if isinstance(details.get("compensation"), dict):
+                details["compensation"] = Compensation.model_validate(details["compensation"])
             return details
         if (counter is not None and counter.rate_limited) or (budget is not None and budget.spent):
             _end_search(self)
@@ -300,8 +300,8 @@ def _install_linkedin_details_cache(counter=None, budget=None):
         if details.get("description"):
             stored = dict(details)
             stored["job_type"] = [t.name for t in details.get("job_type") or []]
-            if isinstance(details.get("interval"), CompensationInterval):
-                stored["interval"] = details["interval"].name
+            if isinstance(details.get("compensation"), Compensation):
+                stored["compensation"] = details["compensation"].model_dump(mode="json")
             cache[job_id] = {"fetched": datetime.now(UTC).timestamp(), "details": stored}
         return details
 
