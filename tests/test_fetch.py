@@ -653,6 +653,13 @@ class ErrorCounterTests(unittest.TestCase):
         self.emit(counter, logging.ERROR, "response status code 429 (blocked: use a proxy)")
         self.assertEqual((counter.count, counter.rate_limited), (1, 2))
 
+    def test_zip_recruiter_and_google_refusals_count_as_blocks(self):
+        for message in ("ZipRecruiter response status code 307", "ZipRecruiter response status code 403",
+                        "Google returned no job data"):
+            counter = fi._ErrorCounter()
+            self.emit(counter, logging.ERROR, message)
+            self.assertEqual((counter.count, counter.rate_limited), (1, 1), message)
+
 
 if __name__ == "__main__":
     unittest.main()
