@@ -166,6 +166,13 @@ class HtmlTests(unittest.TestCase):
         page = "<html><body><h1>This job is no longer accepting applications</h1>" + LONG_JD + "</body></html>"
         self.assertEqual(bs._description_from_html(page), "Posting expired (closed-posting page)")
 
+    def test_not_currently_accepting_applications_is_a_closed_posting(self):
+        for banner in ("We are not currently accepting applications for this role",
+                       "This posting is no longer accepting new applications"):
+            with self.subTest(banner=banner):
+                page = f"<html><body><h1>{banner}</h1>" + LONG_JD + "</body></html>"
+                self.assertEqual(bs._description_from_html(page), "Posting expired (closed-posting page)")
+
     def test_a_page_with_no_real_text_gives_nothing(self):
         self.assertIsNone(bs._description_from_html("<html><body><p>Loading...</p></body></html>"))
 
