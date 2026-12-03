@@ -81,6 +81,14 @@ class HackerNewsTests(unittest.TestCase):
         self.assertEqual((jobs["Hooli"]["location"], jobs["Hooli"]["remote"]), ("Boulder, CO", False))  # local metro
         self.assertEqual(jobs["Vandelay"]["title"], "Frontend Engineer")  # role found in the body
 
+    def test_company_name_drops_markdown_and_an_is_hiring_tail(self):
+        jobs = self.fetch([
+            comment(1, "*Thinkwell is hiring: AI Engineers, Full-Stack Developers &amp; Business Development* "
+                       "| Full-Stack Developer | Remote (US) | Full-time<p>React and TypeScript."),
+            comment(2, "Initrode (https://initrode.example) | Senior Frontend Engineer | Remote (US)<p>React."),
+        ])
+        self.assertEqual(set(jobs), {"Thinkwell", "Initrode"})
+
     def test_ineligible_posts_are_dropped(self):
         jobs = self.fetch([
             comment(1, "Globex | Frontend Engineer | Remote (EU only) | Full-time<p>React."),
