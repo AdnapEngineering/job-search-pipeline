@@ -143,10 +143,11 @@ class AppliedCompanyTests(_Base):
         self.assertEqual(post.call_count, 2)
 
     def test_config_list_tags_and_short_keys_match_exactly(self):
-        with patch.dict(blocklist.CFG["companies"], {"applied_companies": ["Box", "Toast"]}):
+        with patch.dict(blocklist.CFG["companies"], {"applied_companies": ["Box", "Toast", "North"]}):
             applied = blocklist.load_applied_companies()
         self.assertEqual(blocklist.applied_company({"company": "Toast, Inc."}, applied), "Toast")
         self.assertEqual(blocklist.applied_company({"company": "Boxed"}, applied), "")
+        self.assertEqual(blocklist.applied_company({"company": "Northwind Traders"}, applied), "")
         self.assertEqual(blocklist.applied_company({"company": "Box"}, applied), "Box")
         self.assertTrue(self.why(match(1, applied_company="Toast")).startswith(blocklist.APPLIED_NOTE))
 

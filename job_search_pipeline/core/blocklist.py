@@ -164,8 +164,8 @@ def record_exported(jobs: list[dict]) -> None:
 
 APPLIED_COMPANIES_PATH = get_path("applied_companies")
 APPLIED_NOTE = "[Applied at this company before]"
-# A company key this short only matches exactly: "box" must not match "boxed"
-_APPLIED_PREFIX_MIN = 5
+# A company key shorter than this only matches exactly: "north" must not match "northwind"
+_APPLIED_PREFIX_MIN = 6
 
 
 def load_applied_companies() -> dict[str, str]:
