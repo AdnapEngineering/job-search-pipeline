@@ -18,11 +18,14 @@ Notion is optional (see [Obsidian](#obsidian) and [other platforms](#without-not
    | `Link` | URL |
    | `Date Posted` | Date |
    | `Originally Posted` | Date (optional) |
+   | `Applied` | Checkbox (optional) |
 
 3. Connect the integration to the database: open the database, choose **••• → Connections** and add your integration. Skipping this is the usual cause of 404 errors.
 4. Run `uv run job-search --check`. It confirms the token works, the database is reachable, and every property exists with the right type.
 
 The first run also adds a run-summary Callout below the database on its parent page, and remembers it in `notion.summary_block_id`.
+
+**Roles at companies you already applied to.** Tick a row's optional `Applied` checkbox when you apply. Before each sync the pipeline reads the ticked rows and remembers their companies in `data/applied_companies.json`, so it still knows after you delete the row. A later role at one of those companies is still synced, but its `Why It Matches` starts with `[Applied at this company before]`, so you can check the earlier application first. Companies you applied to outside the pipeline can be listed in `companies.applied_companies`.
 
 ## Obsidian
 

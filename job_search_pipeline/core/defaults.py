@@ -78,6 +78,7 @@ DEFAULTS = {
         "llm_spend": "data/llm_spend.json",
         "html_digest": "data/digest.html",
         "digest_store": "data/digest_matches.json",
+        "applied_companies": "data/applied_companies.json",
     },
     "sources": {
         "lookback_days": 3,
@@ -195,6 +196,7 @@ DEFAULTS = {
         "allow_recruiters": [],
         "company_aliases": {},
         "max_roles_per_run": 0,
+        "applied_companies": [],
     },
     "skills_and_scoring": {
         "base_score": 20,

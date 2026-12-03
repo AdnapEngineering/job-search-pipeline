@@ -8,7 +8,11 @@ from datetime import UTC, datetime
 import requests
 
 from job_search_pipeline.core.blocklist import (
+    APPLIED_NOTE,
     also_open_text,
+    applied_company,
+    load_applied_companies,
+    record_applied_companies,
     record_exported,
     select_new_matches,
 )
@@ -78,7 +82,8 @@ def _build_notion_payload(job: dict, database_id: str) -> dict:
     """Build the Notion page-create payload from a job dict."""
     first_seen = job.get("first_seen")
     date_str = first_seen[:10] if first_seen else datetime.now(UTC).strftime("%Y-%m-%d")
-    why = " ".join(filter(None, [job.get("reason") or "Matches target criteria", also_open_text(job),
+    why = " ".join(filter(None, [APPLIED_NOTE if job.get("applied_company") else "",
+                                 job.get("reason") or "Matches target criteria", also_open_text(job),
                                  job.get("direct_link_note")]))
 
     properties = {
@@ -116,6 +121,37 @@ def _create_page(payload, headers):
     return res
 
 
+APPLIED_PROPERTY = "Applied"
+APPLIED_QUERY_PAGES = 20  # 100 rows a page
+
+
+def harvest_applied_companies(database_id, headers):
+    """Record the companies of rows ticked in the database's optional "Applied" checkbox, so a later role at
+    one of them is tagged even after its row is deleted. Returns how many companies were new; a database
+    without that checkbox (Notion answers 400) or a request error records nothing."""
+    names, cursor = [], None
+    try:
+        for _ in range(APPLIED_QUERY_PAGES):
+            body = {"filter": {"property": APPLIED_PROPERTY, "checkbox": {"equals": True}}, "page_size": 100,
+                    **({"start_cursor": cursor} if cursor else {})}
+            res = _session.post(f"{NOTION_API}/databases/{database_id}/query", headers=headers, json=body,
+                                timeout=REQUEST_TIMEOUT)
+            if res.status_code != 200:
+                return 0
+            data = res.json()
+            for page in data.get("results") or []:
+                title = ((page.get("properties") or {}).get("Company & Stage") or {}).get("title") or []
+                name = "".join(t.get("plain_text") or (t.get("text") or {}).get("content") or "" for t in title)
+                if name.strip():
+                    names.append(name.strip())
+            cursor = data.get("next_cursor")
+            if not data.get("has_more") or not cursor:
+                break
+    except (requests.RequestException, ValueError):
+        return 0
+    return record_applied_companies(names)
+
+
 def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75):
     """Create a Notion page for each qualified job (score >= min_score); returns the URLs that were created.
     Each page is blocklisted as soon as it exists, so an interrupted run cannot create it again."""
@@ -128,6 +164,13 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75)
     print(f"Found {len(candidates)} jobs eligible for Notion sync (Score >= {min_score}%, not blocked).")
     if not candidates:
         return []
+    if harvest_applied_companies(database_id, headers):
+        print("Recorded the companies of newly ticked Applied rows.")
+    applied = load_applied_companies()
+    for i, job in enumerate(candidates):
+        if name := applied_company(job, applied):
+            candidates[i] = {**job, "applied_company": name}
+            print(f"Already applied at {name}: {job.get('company')} - {job.get('title')} is tagged {APPLIED_NOTE}")
 
     created = []
     total = len(candidates)
