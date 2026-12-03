@@ -252,6 +252,53 @@ def jobspy_logger_names(site):
     return names
 
 
+# LinkedIn keeps a closed job's page up with a "No longer accepting applications" banner outside the
+# description jobspy reads, so a closed role still arrives with its full JD. Ids of job pages seen with that
+# banner (this run, or recorded in the details cache) are collected here and dropped by _row_to_job.
+LINKEDIN_CLOSED_JOB_IDS = set()
+_LINKEDIN_CLOSED_RE = re.compile(r'\bclosed-job\b|no longer accepting applications', re.IGNORECASE)
+_LINKEDIN_JOB_ID_RE = re.compile(r'/jobs/view/(?:[^/?#]*-)?(\d+)')
+
+
+def _fetch_job_page(fetch, scraper, job_id):
+    """(jobspy's details for one LinkedIn job page, whether the page says the job is closed).
+
+    jobspy parses the page and drops the HTML, so its session's get is wrapped for the one call to read the
+    page it fetched. Without a session (or when the fetch fails) the job counts as open."""
+    session = getattr(scraper, "session", None)
+    pages, wrapped = [], False
+    own_get = session is not None and "get" in getattr(session, "__dict__", {})
+    if session is not None:
+        get = session.get
+
+        def capture(*args, **kwargs):
+            response = get(*args, **kwargs)
+            pages.append(response)
+            return response
+        try:
+            session.get = capture
+            wrapped = True
+        except AttributeError:  # a session type that takes no new attributes: fetch without reading the page
+            pass
+    try:
+        details = fetch(scraper, job_id)
+    finally:
+        if wrapped:
+            if own_get:
+                session.get = get
+            else:
+                del session.get
+    closed = any(getattr(p, "status_code", 0) == 200 and _LINKEDIN_CLOSED_RE.search(getattr(p, "text", "") or "")
+                 for p in pages)
+    return details, closed
+
+
+def linkedin_job_closed(url):
+    """True when `url` is a LinkedIn job page seen with the "No longer accepting applications" banner."""
+    m = _LINKEDIN_JOB_ID_RE.search(url or "") if "linkedin." in (url or "") else None
+    return bool(m) and m.group(1) in LINKEDIN_CLOSED_JOB_IDS
+
+
 def _install_linkedin_details_cache(counter=None, budget=None):
     """Wrap jobspy's LinkedIn job-page fetch with a disk cache keyed by job id.
 
@@ -260,7 +307,7 @@ def _install_linkedin_details_cache(counter=None, budget=None):
     The search is also ended once `budget` is spent, right after the page that spends it."""
     try:
         from jobspy.linkedin import LinkedIn
-        from jobspy.model import CompensationInterval, JobType
+        from jobspy.model import Compensation, CompensationInterval, JobType
     except ImportError:
         return lambda: 0
     # A private jobspy method (pinned in pyproject.toml): _get_job_details before 1.2, _fetch_details since.
@@ -281,18 +328,25 @@ def _install_linkedin_details_cache(counter=None, budget=None):
         entry = cache.get(job_id)
         if entry:
             hits += 1
+            if entry.get("closed"):
+                LINKEDIN_CLOSED_JOB_IDS.add(str(job_id))
             details = dict(entry["details"])
             types = [JobType[n] for n in details.get("job_type") or [] if n in JobType.__members__]
             details["job_type"] = types or None
             # jobspy copies these onto the JobPost without validation, so restore the enum it expects
             if details.get("interval") in CompensationInterval.__members__:
                 details["interval"] = CompensationInterval[details["interval"]]
+            # jobspy 1.3+ returns pay as a Compensation model, stored as a plain dict
+            if isinstance(details.get("compensation"), dict):
+                details["compensation"] = Compensation.model_validate(details["compensation"])
             return details
         if (counter is not None and counter.rate_limited) or (budget is not None and budget.spent):
             _end_search(self)
             return {}
         time.sleep(random.uniform(*LI_DETAIL_PAUSE_SECONDS))
-        details = original(self, job_id)
+        details, closed = _fetch_job_page(original, self, job_id)
+        if closed:
+            LINKEDIN_CLOSED_JOB_IDS.add(str(job_id))
         if budget is not None:
             budget.used += 1
             if budget.spent:
@@ -302,7 +356,10 @@ def _install_linkedin_details_cache(counter=None, budget=None):
             stored["job_type"] = [t.name for t in details.get("job_type") or []]
             if isinstance(details.get("interval"), CompensationInterval):
                 stored["interval"] = details["interval"].name
-            cache[job_id] = {"fetched": datetime.now(UTC).timestamp(), "details": stored}
+            if isinstance(details.get("compensation"), Compensation):
+                stored["compensation"] = details["compensation"].model_dump(mode="json")
+            cache[job_id] = {"fetched": datetime.now(UTC).timestamp(), "details": stored,
+                             **({"closed": True} if closed else {})}
         return details
 
     setattr(LinkedIn, method, cached_details)
@@ -376,6 +433,8 @@ def _row_to_job(row, counts=None):
            else row.get("job_url"))
     if not url:
         return _dropped(counts, "no_url")
+    if linkedin_job_closed(str(row.get("job_url") or "")):
+        return _dropped(counts, "closed")
 
     title = str(row.get("title") or "")
     desc = str(row.get("description") or "")

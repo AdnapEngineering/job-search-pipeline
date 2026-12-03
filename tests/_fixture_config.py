@@ -24,6 +24,7 @@ _DATA_FILES = {
     "candidate_profile": "candidate_profile.md",
     "text_export": "job_matches.txt", "llm_spend": "llm_spend.json",
     "html_digest": "digest.html", "digest_store": "digest_matches.json",
+    "applied_companies": "applied_companies.json",
 }
 
 if "job_search_pipeline.core.config" in sys.modules and not os.environ.get("JOB_PIPELINE_TEST_DIR"):

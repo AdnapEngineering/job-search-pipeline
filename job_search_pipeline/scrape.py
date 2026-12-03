@@ -80,7 +80,7 @@ _EEO_BOILERPLATE_RE = re.compile(
 )
 _JOB_DESC_CLASS_RE = re.compile(r'job-description|description', re.IGNORECASE)
 _CLOSED_POSTING_RE = re.compile(
-    r'current openings at|no longer (?:accepting applications|available|open)'
+    r'current openings at|no longer (?:available|open)|(?:no longer|not currently) accepting (?:new )?applications'
     r'|job (?:not found|has been filled|is closed)|position has been filled', re.IGNORECASE
 )
 _FOR_PARAM_RE = re.compile(r'for=([^&]+)')

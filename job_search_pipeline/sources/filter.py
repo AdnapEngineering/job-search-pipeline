@@ -209,6 +209,7 @@ PREFILTER_RULES = {
     "title": "Title rules (titles.*)",
     "salary": "Top of pay band under compensation.min_salary",
     "keyword_score": "No target-title or skill signal (LinkedIn/Indeed keyword gate)",
+    "closed": "LinkedIn job page says it is no longer accepting applications",
 }
 
 

@@ -36,6 +36,10 @@ class _Base(unittest.TestCase):
         self.quiet.enter_context(patch.object(sync, "_notion_headers", return_value={}))
         self.sleep = self.quiet.enter_context(patch.object(sync.time, "sleep"))
         self.addCleanup(self.quiet.close)
+        atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, {})
+        if not isinstance(self, AppliedCompanyTests):
+            # Its own request; these tests count the page-create POSTs only
+            self.quiet.enter_context(patch.object(sync, "harvest_applied_companies", return_value=0))
 
 
 class NotionSyncTests(_Base):
@@ -89,6 +93,63 @@ class NotionSyncTests(_Base):
         job = match(1, reason="[Third-party poster] APPLY: fits", third_party=True)
         props = sync._build_notion_payload(job, "db")["properties"]
         self.assertTrue(props["Why It Matches"]["rich_text"][0]["text"]["content"].startswith("[Third-party poster]"))
+
+
+class _Query:
+    """A database-query reply: Notion rows whose Applied checkbox is ticked."""
+    def __init__(self, status_code, companies=(), has_more=False, next_cursor=None):
+        self.status_code, self.headers, self.text = status_code, {}, ""
+        self._data = {"results": [{"properties": {"Company & Stage": {"title": [{"plain_text": c}]}}}
+                                  for c in companies],
+                      "has_more": has_more, "next_cursor": next_cursor}
+
+    def json(self):
+        return self._data
+
+
+class AppliedCompanyTests(_Base):
+    """A new role at a company already applied to is tagged on its Notion row, not dropped."""
+
+    def why(self, job):
+        return sync._build_notion_payload(job, "db")["properties"]["Why It Matches"]["rich_text"][0]["text"]["content"]
+
+    def test_ticked_applied_rows_are_recorded_and_tag_a_later_role(self):
+        replies = [_Query(200, ["Upstart"], has_more=True, next_cursor="c2"), _Query(200, ["Quo"]),
+                   _Res(200), _Res(200)]
+        payloads = []
+
+        def post(url, **kwargs):
+            payloads.append((url, kwargs["json"]))
+            return replies.pop(0)
+
+        jobs = [role("Upstart Network, Inc.", "Senior Software Engineer", 92, 1), role("Acme", "Frontend Engineer", 90, 2)]
+        with patch.object(sync._session, "post", side_effect=post):
+            urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80)
+        self.assertEqual(len(urls), 2)
+        query_url, query = payloads[0]
+        self.assertTrue(query_url.endswith("/databases/db/query"))
+        self.assertEqual(query["filter"], {"property": "Applied", "checkbox": {"equals": True}})
+        self.assertEqual(payloads[1][1]["start_cursor"], "c2")
+        whys = [p[1]["properties"]["Why It Matches"]["rich_text"][0]["text"]["content"] for p in payloads[2:]]
+        self.assertTrue(whys[0].startswith(blocklist.APPLIED_NOTE), whys[0])
+        self.assertNotIn(blocklist.APPLIED_NOTE, whys[1])
+        # Remembered after the Notion row is deleted
+        self.assertEqual(set(load_json(blocklist.APPLIED_COMPANIES_PATH)), {"upstart", "quo"})
+
+    def test_a_database_without_the_checkbox_still_syncs(self):
+        with patch.object(sync._session, "post", side_effect=[_Res(400), _Res(200)]) as post:
+            urls = sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
+        self.assertEqual(urls, ["https://example.com/jobs/1"])
+        self.assertEqual(post.call_count, 2)
+
+    def test_config_list_tags_and_short_keys_match_exactly(self):
+        with patch.dict(blocklist.CFG["companies"], {"applied_companies": ["Box", "Toast", "North"]}):
+            applied = blocklist.load_applied_companies()
+        self.assertEqual(blocklist.applied_company({"company": "Toast, Inc."}, applied), "Toast")
+        self.assertEqual(blocklist.applied_company({"company": "Boxed"}, applied), "")
+        self.assertEqual(blocklist.applied_company({"company": "Northwind Traders"}, applied), "")
+        self.assertEqual(blocklist.applied_company({"company": "Box"}, applied), "Box")
+        self.assertTrue(self.why(match(1, applied_company="Toast")).startswith(blocklist.APPLIED_NOTE))
 
 
 def role(company, title, score, n):

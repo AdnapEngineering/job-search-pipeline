@@ -541,6 +541,26 @@ class TieredTriageFleetTests(unittest.TestCase):
         self.assertIn("10+ years C++ kernel", skipped[0]["blockers"])
 
     @patch("job_search_pipeline.review.subprocess.run")
+    def test_a_triage_model_that_fails_every_call_is_reported(self, run):
+        jobs = [dict(JOB, url=f"https://example.com/jobs/{n}", title=f"Frontend Engineer {n}") for n in (1, 2)]
+        jds = {j["url"]: JD + f" Posting {j['url']} text. " * 10 for j in jobs}
+        run.side_effect = [completed("", returncode=1), completed("", returncode=1),
+                           completed(AGY_OUTPUT), completed(AGY_OUTPUT)]
+        kept, _skipped, _stats, _cache, _spend, out = run_review(
+            jobs, jds=jds, provider="agy", model="deep-pro-model", triage_model="retired-flash")
+        self.assertEqual(len(kept), 2, "a failed triage still sends the job to the full review")
+        self.assertIn("every Pass-1 triage call failed (2/2)", out)
+        self.assertIn("'retired-flash'", out)
+
+        run.reset_mock()
+        triage_passed = json.dumps({"status": "SUCCESS", "response": json.dumps(
+            {"hard_reqs": 3, "level": 2, "logistics_ok": True, "reason": "ok", "blockers": []})})
+        run.side_effect = [completed("", returncode=1), completed(triage_passed),
+                           completed(AGY_OUTPUT), completed(AGY_OUTPUT)]
+        *_, out = run_review(jobs, jds=jds, provider="agy", model="deep-pro-model", triage_model="flash")
+        self.assertNotIn("every Pass-1 triage call failed", out)
+
+    @patch("job_search_pipeline.review.subprocess.run")
     def test_each_pass_is_tracked_and_priced_at_its_own_models_rates(self, run):
         triage_passed = json.dumps({"status": "SUCCESS", "usage": {"input_tokens": 1_000_000, "output_tokens": 0},
                                     "response": json.dumps({

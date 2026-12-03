@@ -327,6 +327,18 @@ def _hn_title(segments, body):
     return None
 
 
+# "Acme is hiring: Frontend Engineers, ..." or "Acme (YC W24) - remote" in a post's first header segment
+_HN_COMPANY_TAIL_RE = re.compile(r'\s+(?:is|are)\s+hiring\b.*$|\s*:\s.*$', re.IGNORECASE)
+
+
+def _hn_company(segment):
+    """The company name from a post's first header segment: links, markdown emphasis and an "is hiring: roles"
+    tail are left out, so reposts dedupe by company and companies.exclude_* rules can match it."""
+    company = re.sub(r'\(?https?://\S+\)?', '', segment)
+    company = _HN_COMPANY_TAIL_RE.sub('', company.strip(' *_#'))
+    return company.strip(' *_#-–(')
+
+
 def _hn_location(header, segments):
     """Return a location label if the header says remote (eligible) or local metro."""
     header_lower = header.lower()
@@ -382,7 +394,7 @@ def fetch_hn_whos_hiring():
         if not title:
             continue
 
-        company = re.sub(r'\(?https?://\S+\)?', '', segments[0]).strip(' -–(')
+        company = _hn_company(segments[0])
         job = {
             "title": title,
             "company": company,

@@ -3,6 +3,7 @@
 - URL blocklist: canonical URLs already synced to Notion, exported (Obsidian / .txt), or dismissed.
 - Role blocklist: normalized `company|title` keys, so reposts of the same role
   on another board or under a new URL are also skipped.
+- Applied companies: companies already applied to, so a new role there is tagged (not dropped).
 """
 import re
 
@@ -159,6 +160,49 @@ def record_exported(jobs: list[dict]) -> None:
     append_to_blocklist([j["url"] for j in jobs] + [j["board_url"] for j in jobs if j.get("board_url")]
                         + [e["url"] for e in extras])
     append_to_role_blocklist([k for j in jobs for k in job_keys(j)] + [k for e in extras for k in e["keys"]])
+
+
+APPLIED_COMPANIES_PATH = get_path("applied_companies")
+APPLIED_NOTE = "[Applied at this company before]"
+# A company key shorter than this only matches exactly: "north" must not match "northwind"
+_APPLIED_PREFIX_MIN = 6
+
+
+def load_applied_companies() -> dict[str, str]:
+    """{company key: name} for companies already applied to: companies.applied_companies plus those
+    recorded from the Notion database's Applied checkbox (see record_applied_companies)."""
+    stored = load_json(APPLIED_COMPANIES_PATH, default={})
+    applied = dict(stored) if isinstance(stored, dict) else {}
+    for name in CFG["companies"].get("applied_companies") or []:
+        if key := company_key(name):
+            applied.setdefault(key, name)
+    return applied
+
+
+def record_applied_companies(names) -> int:
+    """Add companies to the stored applied list, which outlives the database rows they were read from.
+    Returns how many were new."""
+    stored = load_json(APPLIED_COMPANIES_PATH, default={})
+    stored = dict(stored) if isinstance(stored, dict) else {}
+    new = {k: n for n in names if (k := company_key(n)) and k not in stored}
+    if new:
+        atomic_write_json(APPLIED_COMPANIES_PATH, {**stored, **new}, indent=1)
+    return len(new)
+
+
+def applied_company(job: dict, applied: dict[str, str]) -> str:
+    """The name of an applied-to company `job` belongs to, or ''. Keys match exactly, or by prefix once the
+    shorter one has _APPLIED_PREFIX_MIN characters ("upstartnetwork" for "upstart")."""
+    key = company_key(job.get("company"))
+    if not key:
+        return ""
+    if key in applied:
+        return applied[key]
+    for other, name in applied.items():
+        short, long_ = sorted((key, other), key=len)
+        if len(short) >= _APPLIED_PREFIX_MIN and long_.startswith(short):
+            return name
+    return ""
 
 
 def is_blocked(job: dict, blocked_urls: set[str], blocked_roles: set[str]) -> bool:

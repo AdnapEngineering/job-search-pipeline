@@ -802,6 +802,8 @@ def spent_on(day, entries):
 
 
 PASS_TRIAGE, PASS_REVIEW = "triage", "review"
+# With at least this many triage calls in a run all failing, the triage model itself is likely broken
+TRIAGE_ALL_FAILED_MIN = 2
 
 
 def _new_tally(model):
@@ -1059,17 +1061,25 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
         with ThreadPoolExecutor(max_workers=WORKERS) as pool:
             triage_outs = list(pool.map(run_triage, todo))
         survivors = []
+        tried = failed = 0
         for job, out in zip(todo, triage_outs, strict=True):
             key = _url_key(job)
             if out is DEFERRED:
                 deferred.add(key)
                 continue
-            early_skip, _ok = out
+            early_skip, ok = out
+            if len(jd_by_url.get(key) or "") >= 200:  # shorter JDs are never sent to triage
+                tried += 1
+                failed += not ok
             if early_skip is not None:
                 results[key] = early_skip
             else:
                 # Passed, or the triage reply was unreadable: either way the job gets the full review
                 survivors.append(job)
+        if tried >= TRIAGE_ALL_FAILED_MIN and failed == tried:
+            print(f"[AI review] WARNING: every Pass-1 triage call failed ({failed}/{tried}), so each job got a "
+                  f"full review instead. Check that llm_review.triage_model {triage_model!r} still works with "
+                  f"the {CLI_NAMES.get(PROVIDER, PROVIDER)} CLI, or set it to \"\" to turn triage off.")
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         outs = list(pool.map(run_one, survivors))
