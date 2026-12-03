@@ -590,6 +590,66 @@ class LinkedInDetailsCacheTests(unittest.TestCase):
         self.assertEqual(calls, ["1"])
         self.assertEqual(cached, page)
 
+    def test_a_compensation_model_is_saved_and_restored(self):
+        # jobspy 1.3+ returns pay as a Compensation model; before it was stored as a dict, saving the cache
+        # raised TypeError and every LinkedIn job page was fetched again on the next run
+        from jobspy.model import Compensation, CompensationInterval
+        pay = Compensation(interval=CompensationInterval.YEARLY, min_amount=150000.0, max_amount=180000.0)
+        method = next(m for m in fi.LI_DETAIL_METHODS if hasattr(LinkedIn, m))
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(fi, "LI_DETAILS_CACHE_PATH", f"{tmp}/cache.json"), \
+                patch.object(fi, "LI_DETAIL_PAUSE_SECONDS", (0, 0)), \
+                patch.object(LinkedIn, method, lambda self, job_id: {"description": "React", "compensation": pay}):
+            finish = fi._install_linkedin_details_cache()
+            getattr(LinkedIn, method)(None, "7")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                finish()
+            self.assertEqual(err.getvalue(), "")
+            with open(f"{tmp}/cache.json") as f:
+                self.assertEqual(json.load(f)["7"]["details"]["compensation"]["max_amount"], 180000.0)
+            finish = fi._install_linkedin_details_cache()
+            cached = getattr(LinkedIn, method)(None, "7")
+            finish()
+        self.assertEqual(cached["compensation"], pay)
+
+    def test_a_closed_job_page_is_remembered_and_its_row_dropped(self):
+        method = next(m for m in fi.LI_DETAIL_METHODS if hasattr(LinkedIn, m))
+        banner = '<figure class="closed-job"><figcaption>No longer accepting applications</figcaption></figure>'
+
+        class Session:
+            def get(self, url):
+                job_id = url.rsplit("/", 1)[-1]
+                return SimpleNamespace(status_code=200, text=banner if job_id == "11" else "<html>open</html>")
+
+        def fetch(self, job_id):
+            self.session.get(f"https://www.linkedin.com/jobs/view/{job_id}")
+            return {"description": "Build React and TypeScript apps. Fully remote in the US. " * 5}
+
+        scraper = SimpleNamespace(session=Session(), scraper_input=SimpleNamespace(results_wanted=40))
+        row = {"site": "linkedin", "title": "Frontend Engineer", "company": "Acme", "location": "Remote",
+               "is_remote": True, "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(fi, "LI_DETAILS_CACHE_PATH", f"{tmp}/cache.json"), \
+                patch.object(fi, "LI_DETAIL_PAUSE_SECONDS", (0, 0)), \
+                patch.object(fi, "LINKEDIN_CLOSED_JOB_IDS", set()), \
+                patch.object(LinkedIn, method, fetch):
+            finish = fi._install_linkedin_details_cache()
+            getattr(LinkedIn, method)(scraper, "11")
+            getattr(LinkedIn, method)(scraper, "12")
+            finish()
+            self.assertNotIn("get", vars(scraper.session), "the session's get was not restored")
+            counts = {}
+            self.assertIsNone(fi._row_to_job(dict(row, job_url="https://www.linkedin.com/jobs/view/11"), counts))
+            self.assertEqual(counts, {"dropped": {"closed": 1}})
+            self.assertIsNotNone(fi._row_to_job(dict(row, job_url="https://www.linkedin.com/jobs/view/12")))
+            # A later run reads the closed state from the cache without fetching the page again
+            fi.LINKEDIN_CLOSED_JOB_IDS.clear()
+            finish = fi._install_linkedin_details_cache()
+            getattr(LinkedIn, method)(None, "11")
+            finish()
+            self.assertTrue(fi.linkedin_job_closed("https://www.linkedin.com/jobs/view/frontend-engineer-at-acme-11"))
+            self.assertFalse(fi.linkedin_job_closed("https://jobs.lever.co/acme/11"))
+
     def test_job_pages_stop_after_a_429_and_the_search_is_ended(self):
         method = next(m for m in fi.LI_DETAIL_METHODS if hasattr(LinkedIn, m))
         calls, sleeps = [], []
