@@ -4,7 +4,10 @@
 - Role blocklist: normalized `company|title` keys, so reposts of the same role
   on another board or under a new URL are also skipped.
 - Applied companies: companies already applied to, so a new role there is tagged (not dropped).
+- Delivery ledger: roles written to some of this run's outputs but not yet all of them. Each output skips what
+  it already wrote, and a role is blocklisted once every active output has it (see record_delivered).
 """
+import os
 import re
 
 from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
@@ -13,6 +16,7 @@ from job_search_pipeline.core.urls import normalize_url, normalize_url_list
 
 BLOCKLIST_PATH = get_path("blocklist")
 ROLE_BLOCKLIST_PATH = get_path("role_blocklist")
+DELIVERED_PATH = os.path.join(os.path.dirname(BLOCKLIST_PATH), "delivered.json")
 # Most roles from one company output per run (0 = no limit); see select_new_matches
 MAX_ROLES_PER_RUN = int(CFG["companies"]["max_roles_per_run"] or 0)
 
@@ -96,9 +100,11 @@ def company_key(company: str | None) -> str:
 
 
 def select_new_matches(jobs: list[dict], min_score: int, verbose: bool = True,
-                       max_per_company: int | None = None) -> list[dict]:
+                       max_per_company: int | None = None, sink: str | None = None) -> list[dict]:
     """Jobs scoring >= min_score that are not blocklisted, keeping only the first of any same-role reposts.
     Jobs whose AI review failed (review_failed) are held back so they are reviewed before they are output.
+    With `sink` (an output's name), roles that output already wrote while another output has yet to are
+    skipped too.
 
     With max_per_company (default companies.max_roles_per_run; 0 = no limit), only that many of one company's
     roles are kept, the highest scored. The rest ride along on the company's top kept job as `also_open` (a
@@ -106,6 +112,10 @@ def select_new_matches(jobs: list[dict], min_score: int, verbose: bool = True,
     blocklists them with it instead of letting them through one per run."""
     blocked_urls = load_blocklist()
     blocked_roles = load_role_blocklist()
+    if sink:
+        written_urls, written_keys = delivered_to(sink)
+        blocked_urls |= written_urls
+        blocked_roles |= written_keys
     selected = []
     for job in jobs:
         if job.get("score", 0) < min_score or not job.get("url") or job.get("review_failed"):
@@ -154,20 +164,71 @@ def also_open_text(job: dict) -> str:
     return "Also open at this company: " + "; ".join(f"{e['title']} ({e['score']}%)" for e in extras)
 
 
+def _blocklist_entries(jobs: list[dict]) -> tuple[list[str], list[str]]:
+    """(URLs, role keys) that blocklist `jobs`, including the roles riding on them as `also_open`."""
+    extras = [e for j in jobs for e in j.get("also_open") or []]
+    urls = ([j["url"] for j in jobs] + [j["board_url"] for j in jobs if j.get("board_url")]
+            + [e["url"] for e in extras])
+    keys = [k for j in jobs for k in job_keys(j)] + [k for e in extras for k in e["keys"]]
+    return urls, keys
+
+
+def _blocklist(urls, keys):
+    with state_lock():  # both files in one hold, so another writer never sees one updated without the other
+        append_to_blocklist(urls)
+        append_to_role_blocklist(keys)
+
+
 def record_exported(jobs: list[dict]) -> None:
     """Blocklist the URLs and role keys of jobs written to Notion or an export, so they are not output again.
     Roles held back by companies.max_roles_per_run (`also_open`) are blocklisted with the job they ride on."""
-    if not jobs:
-        return
-    extras = [e for j in jobs for e in j.get("also_open") or []]
-    with state_lock():  # both files in one hold, so another writer never sees one updated without the other
-        _record_exported(jobs, extras)
+    if jobs:
+        _blocklist(*_blocklist_entries(jobs))
 
 
-def _record_exported(jobs, extras):
-    append_to_blocklist([j["url"] for j in jobs] + [j["board_url"] for j in jobs if j.get("board_url")]
-                        + [e["url"] for e in extras])
-    append_to_role_blocklist([k for j in jobs for k in job_keys(j)] + [k for e in extras for k in e["keys"]])
+def load_delivered() -> dict:
+    """{canonical URL: {"sinks": outputs that wrote it, "urls": [...], "keys": [...]}} for roles still waiting
+    on another output."""
+    raw = load_json(DELIVERED_PATH, default={})
+    return raw if isinstance(raw, dict) else {}
+
+
+def delivered_to(sink: str) -> tuple[set[str], set[str]]:
+    """(canonical URLs, role keys) of roles `sink` already wrote that are not blocklisted yet."""
+    urls, keys = set(), set()
+    for entry in load_delivered().values():
+        if isinstance(entry, dict) and sink in (entry.get("sinks") or []):
+            urls.update(normalize_url(u) for u in entry.get("urls") or [] if u)
+            keys.update(entry.get("keys") or [])
+    return urls, keys
+
+
+def record_delivered(jobs: list[dict], sink: str, active_sinks=()) -> None:
+    """Note that output `sink` wrote `jobs`, then blocklist every role that each active output now has.
+
+    Until then the role stays in the ledger, so a later run retries it only on the outputs that missed it
+    (Notion down, a rejected page) and the others don't write it again. `active_sinks` is this run's outputs;
+    a role written by outputs since turned off is settled by the ones still on."""
+    active = set(active_sinks) | {sink}
+    with state_lock():
+        ledger = load_delivered()
+        if len(active) == 1 and not ledger:
+            record_exported(jobs)  # the common case: one output, nothing waiting
+            return
+        for job in jobs:
+            urls, keys = _blocklist_entries([job])
+            entry = ledger.setdefault(normalize_url(job["url"]), {"sinks": [], "urls": [], "keys": []})
+            entry["sinks"] = sorted({*entry.get("sinks", []), sink})
+            entry["urls"] = sorted({*entry.get("urls", []), *urls})
+            entry["keys"] = sorted({*entry.get("keys", []), *keys} - {""})
+        done = [url for url, entry in ledger.items()
+                if isinstance(entry, dict) and active <= set(entry.get("sinks") or [])]
+        if done:
+            _blocklist([u for url in done for u in ledger[url].get("urls") or []],
+                       [k for url in done for k in ledger[url].get("keys") or []])
+            for url in done:
+                del ledger[url]
+        atomic_write_json(DELIVERED_PATH, ledger, indent=1)
 
 
 APPLIED_COMPANIES_PATH = get_path("applied_companies")

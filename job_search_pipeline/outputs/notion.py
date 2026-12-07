@@ -13,7 +13,7 @@ from job_search_pipeline.core.blocklist import (
     applied_company,
     load_applied_companies,
     record_applied_companies,
-    record_exported,
+    record_delivered,
     select_new_matches,
 )
 from job_search_pipeline.core.config import (
@@ -153,15 +153,19 @@ def harvest_applied_companies(database_id, headers):
     return record_applied_companies(names)
 
 
-def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75):
+SINK = "notion"
+
+
+def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75, active_sinks=()):
     """Create a Notion page for each qualified job (score >= min_score); returns the URLs that were created.
-    Each page is blocklisted as soon as it exists, so an interrupted run cannot create it again."""
+    Each page is recorded as soon as it exists, so an interrupted run cannot create it again; with other
+    `active_sinks` (this run's outputs) it is blocklisted once they have it too."""
     if not database_id:
         print("Skipping Notion sync: no Notion database_id configured.", file=sys.stderr)
         return []
     headers = _notion_headers()
 
-    candidates = select_new_matches(evaluated_jobs, min_score)
+    candidates = select_new_matches(evaluated_jobs, min_score, sink=SINK)
     print(f"Found {len(candidates)} jobs eligible for Notion sync (Score >= {min_score}%, not blocked).")
     if not candidates:
         return []
@@ -184,7 +188,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75)
             res = _create_page(_build_notion_payload(job, database_id), headers)
             if res.status_code in (200, 201):
                 created.append(job)
-                record_exported([job])
+                record_delivered([job], SINK, active_sinks)
                 print(f"{prefix} Synced: {company} - {title} ({job.get('score', 0)}%)")
             elif res.status_code == 400:
                 print(f"{prefix} Bad payload for {company}: {res.text}", file=sys.stderr)

@@ -1,6 +1,9 @@
 """Stage 5: Notion rate limits, per-page blocklisting, held reviews, and honest summary counts."""
 import contextlib
+import functools
 import io
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +33,7 @@ class _Base(unittest.TestCase):
     def setUp(self):
         atomic_write_json(blocklist.BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
+        atomic_write_json(blocklist.DELIVERED_PATH, {})
         self.quiet = contextlib.ExitStack()
         self.quiet.enter_context(contextlib.redirect_stdout(io.StringIO()))
         self.err = self.quiet.enter_context(contextlib.redirect_stderr(io.StringIO()))
@@ -278,6 +282,35 @@ class SummaryLabelTests(_Base):
             run_pipeline.run(args)
         sync_fn.assert_not_called()
         self.assertIn("Batch Sync to Notion: skipped (no Notion database_id configured).", out.getvalue())
+
+
+class OutputLedgerRunTests(_Base):
+    """pipeline.run with the .txt export and Notion both on: each output writes a role once."""
+
+    def run_once(self, txt_path, notion_status):
+        args = run_pipeline.parse_args(["--skip-fetch", "--skip-scrape", "--no-llm-review", "--no-notify",
+                                        "--no-html", "--no-notion-log", "--no-obsidian", "--min-score", "80",
+                                        "--txt-output", txt_path])
+        notion = functools.partial(sync.sync_jobs_to_notion, database_id="db")
+        with patch.object(run_pipeline, "evaluate_jobs", return_value={"top_matches": [match(1)]}), \
+                patch.object(run_pipeline, "DEFAULT_DB_ID", "db"), \
+                patch.object(run_pipeline, "sync_jobs_to_notion", notion), \
+                patch.object(run_pipeline, "resolve_direct_links", return_value=0), \
+                patch.object(sync._session, "post", return_value=_Res(notion_status)) as post:
+            run_pipeline.run(args)
+        return post.call_count
+
+    def test_notion_failure_is_retried_without_appending_the_txt_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            txt = os.path.join(tmp, "matches.txt")
+            self.assertEqual(self.run_once(txt, 503), 1)
+            self.assertEqual(blocklist.load_blocklist(), set())
+            self.assertEqual(self.run_once(txt, 200), 1)  # Notion retries it
+            self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/1"})
+            self.assertEqual(self.run_once(txt, 200), 0)  # done everywhere
+            with open(txt, encoding="utf-8") as f:
+                self.assertEqual(f.read().count("Company 1 — Frontend Engineer 1"), 1)
+        self.assertEqual(blocklist.load_delivered(), {})
 
 
 if __name__ == "__main__":
