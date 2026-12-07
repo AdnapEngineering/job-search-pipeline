@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 from job_search_pipeline.core.env import ROOT_DIR, effective_env, placeholder_entries
 
-FIRST_SEARCH = "uv run job-search --no-notion --no-llm-review --no-notify"
+FIRST_SEARCH = "uv run job-search first-run"
 
 # The PATH run_job_search.sh sets, which is all cron gives it
 CRON_PATH = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin",

@@ -219,12 +219,23 @@ def run_stage_script(args, step_name, cmd):
     sys.exit(1)
 
 
-def parse_args(argv=None):
+COMMANDS_HELP = """commands (before any flags):
+  setup                    create config.json with guided questions (setup --help for its flags)
+  first-run                a first search: no Notion, AI review or notification
+  rescore                  re-score the postings already fetched, after a skills or scoring edit
+  dismiss URL ...          never show these roles (or their reposts) again; --undo reverses
+  applied URL ...          dismiss them and remember the company as applied to; --undo reverses
+
+first-run and rescore accept the flags below too, e.g. `job-search rescore --min-score 70`."""
+
+
+def build_parser():
     default_min_score = int(_SKILLS_CFG["min_sync_score"])
     default_review_score = int(_SKILLS_CFG["min_review_score"])
 
     parser = argparse.ArgumentParser(prog="job-search",
-                                     description="End-to-End Automated Job Search Pipeline")
+                                     description="End-to-End Automated Job Search Pipeline",
+                                     epilog=COMMANDS_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true",
                         help="Check the setup (config, profile, AI reviewer, Notion, Obsidian, outputs) and exit without running")
     parser.add_argument("--explain", metavar="URL", default=None,
@@ -283,7 +294,11 @@ def parse_args(argv=None):
                       help="Write the HTML digest to this path (overrides html_digest in config.json)")
     page.add_argument("--no-html", action="store_true",
                       help="Skip the HTML digest even when html_digest.enabled is true in config.json")
-    return parser.parse_args(argv)
+    return parser
+
+
+def parse_args(argv=None):
+    return build_parser().parse_args(argv)
 
 
 def text_export_path(args):
@@ -568,8 +583,8 @@ def run(args):
     print("\nPipeline complete.")
 
 
-def main():
-    args = parse_args()
+def main(argv=None):
+    args = parse_args(argv)
     if args.check:
         from job_search_pipeline.commands.check import run_checks
         sys.exit(run_checks())

@@ -1,6 +1,20 @@
-# Usage: flags, tracing drops and troubleshooting
+# Usage: commands, flags, tracing drops and troubleshooting
 
 [← README](../README.md)
+## Commands
+
+A command goes first, before any flags (`uv run job-search --help` lists them too).
+
+| Command | What it does |
+| :--- | :--- |
+| `setup` | Create `config.json` from guided questions, or extend it (`--add-titles`, `--add-skills`, `--add-nearby`); see [Configuration](configuration.md). |
+| `first-run` | A search with Notion, the AI review and the push notification off: `--no-notion --no-llm-review --no-notify`. |
+| `rescore` | Re-score the postings already fetched, in seconds, after a skills or scoring edit: `--skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`. |
+| `dismiss URL ...` | Never show these roles, or their reposts, again; `--undo` lets them back. See [HTML digest](outputs.md#html-digest). |
+| `applied URL ...` | The same as `dismiss`, and remember each company as applied to; `--undo` reverses both. |
+
+`first-run` and `rescore` take the flags below as well, for example `uv run job-search rescore --min-score 70`.
+
 ## Flags
 
 | Flag | Description |
