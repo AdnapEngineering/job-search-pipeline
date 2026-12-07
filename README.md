@@ -241,6 +241,14 @@ uv run job-search --triage-model haiku
 uv run job-search --auto-calibrate
 ```
 
+A few commands cover everyday chores ([Usage](docs/usage.md#commands) has them all):
+
+```bash
+uv run job-search rescore                 # re-score fetched postings after a skills edit, in seconds
+uv run job-search dismiss 'URL'           # never show a role, or its reposts, again (applied 'URL' also tags the company)
+uv run job-search sources                 # what each source brought over the last 14 runs, and which ones to drop
+```
+
 ### Cron
 
 To run at 7:10, 12:10 and 19:10:

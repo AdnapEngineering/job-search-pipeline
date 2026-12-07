@@ -34,7 +34,7 @@ class ShortcutTests(unittest.TestCase):
     def test_help_lists_the_commands(self):
         from job_search_pipeline import pipeline
         text = pipeline.build_parser().format_help()
-        for name in ("setup", "first-run", "rescore", "dismiss", "applied"):
+        for name in ("setup", "first-run", "rescore", "dismiss", "applied", "sources"):
             self.assertIn(name, text)
 
 

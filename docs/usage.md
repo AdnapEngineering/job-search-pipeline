@@ -12,6 +12,7 @@ A command goes first, before any flags (`uv run job-search --help` lists them to
 | `rescore` | Re-score the postings already fetched, in seconds, after a skills or scoring edit: `--skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`. |
 | `dismiss URL ...` | Never show these roles, or their reposts, again; `--undo` lets them back. See [HTML digest](outputs.md#html-digest). |
 | `applied URL ...` | The same as `dismiss`, and remember each company as applied to; `--undo` reverses both. |
+| `sources [--runs N]` | What each source brought over the last N runs (default 14): rows, rows kept, matches, matches at your score bar, APPLY verdicts, and runs it was blocked or cooling down, with a note on any source that returns nothing, is nearly always blocked, or brings rows but no matches. Read from `data/source_history.json`, which every run that fetches adds to. |
 
 `first-run` and `rescore` take the flags below as well, for example `uv run job-search rescore --min-score 70`.
 

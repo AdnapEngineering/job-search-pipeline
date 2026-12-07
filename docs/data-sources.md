@@ -129,6 +129,7 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 ## Indeed, Glassdoor and other jobspy boards
 
 - Used in: [`sources/linkedin_indeed.py`](../job_search_pipeline/sources/linkedin_indeed.py)
+- To see which boards earn their run time, `uv run job-search sources` adds up each source's rows, matches and blocks over the last runs ([Usage](usage.md#commands)).
 - Queries each site that `sources.searches` names in parallel threads via [`python-jobspy`](https://github.com/speedyapply/JobSpy) 1.3, once per `sources.search_terms` entry. These boards can be named; only the ones with a search entry run, e.g. `["glassdoor", "United States", " remote", 30]`:
 
   | `site` | Board | Notes |

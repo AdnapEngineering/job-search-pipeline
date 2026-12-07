@@ -13,7 +13,7 @@ job-search-pipeline/
 │   ├── direct_links.py       employer ATS lookup: location before review, link before output
 │   ├── outputs/              Stage 5: where matches go
 │   ├── core/                 shared by every stage: config, defaults, .env, URLs, blocklist
-│   └── commands/             setup, --check, --explain, --calibrate, --init-config, dismiss / applied
+│   └── commands/             setup, --check, --explain, --calibrate, --init-config, dismiss / applied, sources
 ├── workflows/                Antigravity multi-agent workflow scripts
 ├── tests/
 ├── docs/                     the rest of the documentation, and README images
@@ -39,6 +39,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | `data/reviewed_postings.json` | Copy of every posting the AI review graded, kept after it ages out of `enriched_jobs.json` so `--calibrate` can replay it; follows the review cache, capped by `llm_review.posting_archive_max`. |
 | `data/github_feed_cache.json` | The GitHub feed rows that passed Stage 1 and its ATS index, tagged with the feed snapshot and a hash of the config; reused until either changes, so only the first run after the daily refresh downloads the full feed. Delete it to force a full pull. |
 | `data/applied_companies.json` | Companies read from ticked `Applied` rows in the Notion database or marked with `job-search applied`, kept after the rows are deleted, so a later role at one of them is tagged in Notion and the digest. Delete it to forget them. |
+| `data/source_history.json` | One entry per fetching run (the last 90): each source's rows, rows kept, blocks and cooldowns, and the open matches, matches at the score bar and APPLY verdicts it brought. `job-search sources` reports on it. |
 | `data/digest_matches.json` | The match store (`paths.digest_store`): every open match of the last `html_digest.keep_days` days with when it was first and last seen, so the digest and the push notification know what is new. Kept even with the HTML page off. |
 | `data/throttle_state.json` | When LinkedIn, Glassdoor, ZipRecruiter or Google Jobs last blocked the pipeline and when its cooldown ends (`sources.block_cooldown_hours`); delete it to query a cooling site again on the next run. |
 | `config.calibrated.json` | Written by `--auto-calibrate` after replay verification against cached AI reviews, ignored by git; copy to `config.json` or pass `--auto-calibrate --apply`. |
@@ -73,11 +74,13 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`core/urls.py`](../job_search_pipeline/core/urls.py) | Canonical URL normalizer (strips tracking parameters, redundant `gh_jid`, and fragments). |
 | [`core/blocklist.py`](../job_search_pipeline/core/blocklist.py) | Shared dedup state: `company\|title` role keys plus the URL and role blocklists used by every stage, and the delivery ledger (`data/delivered.json`) of roles written to some outputs but not yet all of them. |
 | [`core/locks.py`](../job_search_pipeline/core/locks.py) | File locks for every way the pipeline is started: a run lock, so a second run (cron, `uv run job-search`, a side script) exits quietly while one is going, and a state lock around each write to the blocklists, applied companies and `config.json`'s `summary_block_id`. Both live next to the blocklist (`data/.pipeline_run.lock`, `data/.state.lock`). |
+| [`core/source_history.py`](../job_search_pipeline/core/source_history.py) | The per-run source history (`data/source_history.json`): each fetching run's rows, blocks and matches per source, and the report `job-search sources` prints. |
 | [`commands/setup.py`](../job_search_pipeline/commands/setup.py) | Dependency-free first-run setup (`uv run job-search setup`): asks a few questions and confirms a summary, or takes the answers as flags (`--titles`, `--skills`, ..., `--dry-run`), and writes a starter `config.json`. `--add-titles`, `--add-skills` and `--add-nearby` extend an existing config, keeping every derived field in step. |
 | [`commands/check.py`](../job_search_pipeline/commands/check.py) | Setup check (`--check`): dependencies, config typos and placeholders, profile, AI reviewer CLI, Notion database properties, Obsidian vault, outputs. |
 | [`commands/explain.py`](../job_search_pipeline/commands/explain.py) | `--explain URL`: traces one posting through the Stage 1 filters, the Stage 3 rules and the score breakdown. |
 | [`commands/calibrate.py`](../job_search_pipeline/commands/calibrate.py) | `--calibrate` and `--auto-calibrate`: replays the Stage 3 rules and keyword score over cached AI reviews, reports discrepancies, and optionally runs a 3-stage agent workflow (Mine → Propose → Replay & Verify) to tune `config.json`. |
 | [`commands/init_config.py`](../job_search_pipeline/commands/init_config.py) | `--init-config`: drafts the career-specific settings from `candidate_profile.md` with the AI reviewer's CLI and validates them into `config.draft.json`. |
 | [`commands/marks.py`](../job_search_pipeline/commands/marks.py) | `job-search dismiss` / `job-search applied` (and `--undo`): blocklist roles by URL and role keys, record applied companies, and save the choice in the digest's match store. |
+| [`commands/sources.py`](../job_search_pipeline/commands/sources.py) | `job-search sources`: prints the per-source report from `core/source_history.py`. |
 
 ---
