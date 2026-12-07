@@ -83,7 +83,7 @@ A posting with a new URL is not reviewed again when it is a repost of one alread
 
 ## AI review spend and caps
 
-Every run records what the review used, in `paths.llm_spend` (`data/llm_spend.json`, kept for 90 days): calls made, reviews reused from the cache or from reposts, input/cached/output tokens, and cost. The figures appear in the console log, the push notification, the Markdown summary and the HTML digest (this run and today).
+Every run records what the review used, in `paths.llm_spend` (`data/llm_spend.json`, kept for 90 days): calls made, reviews reused from the cache or from reposts, input/cached/output tokens, and cost. The figures appear in the console log, the push notification, the Markdown summary and the HTML digest (this run and today). A run stopped partway (an error or Ctrl-C) still saves the reviews that finished to the cache and records their spend, so the next run doesn't pay for them again or miss them in the daily caps; reviews not yet started are cancelled.
 
 How cost is known depends on the CLI:
 

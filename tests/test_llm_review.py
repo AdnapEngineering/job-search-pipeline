@@ -429,6 +429,32 @@ class SpendAndRepostTests(unittest.TestCase):
         self.assertEqual((stats["deferred"], stats["stopped_by"]), (1, "reviews/run"))
         self.assertIn("deferred by the reviews/run cap", review.spend_line(stats))
 
+    @patch("job_search_pipeline.review.subprocess.run")
+    def test_an_interrupted_run_keeps_the_reviews_and_spend_it_paid_for(self, run):
+        envelope = {"type": "result", "is_error": False, "result": VERDICT, "total_cost_usd": 0.02,
+                    "usage": {"input_tokens": 3000, "output_tokens": 200}}
+        calls = []
+
+        def cli(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 3:
+                raise KeyboardInterrupt  # the run dies during the third review
+            return completed(json.dumps(envelope))
+
+        run.side_effect = cli
+        jobs = [dict(JOB, url=f"https://example.com/jobs/{i}", title=f"Engineer {i}", score=90 - i) for i in range(4)]
+        jds = {j["url"]: JD + f" Unique text for posting number {i}. " * 10 for i, j in enumerate(jobs)}
+        with review_env(jobs, jds=jds, provider="anthropic", budget={}, pricing={}) as (enriched, cache_path,
+                                                                                         spend_path, _):
+            with self.assertRaises(KeyboardInterrupt):
+                review.review_matches(jobs, enriched)
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            ledger = json.loads(spend_path.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(cache), ["https://example.com/jobs/0", "https://example.com/jobs/1"])
+        self.assertEqual(len(calls), 3)  # the fourth review was never started
+        self.assertEqual(len(ledger), 1)
+        self.assertEqual((ledger[0]["reviewed"], ledger[0]["usd"]), (2, 0.04))
+
     def test_triage_skip_names_the_rule_that_fired(self):
         reply = {"hard_reqs": 4, "level": 0, "logistics_ok": True, "third_party": True,
                  "reason": "Lead title over-levels him."}

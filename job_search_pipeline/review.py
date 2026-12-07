@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 
 from bs4 import BeautifulSoup
@@ -1027,19 +1027,40 @@ def _reuse_reposts(misses, jd_by_url, cache, phash, results, triage_model=""):
     return todo
 
 
-def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, budget, triage_model=""):
+def _run_each(fn, jobs, on_done, stop):
+    """Call fn(job) for each job on WORKERS threads, started in order, handing (job, outcome) to on_done on this
+    thread as each call finishes. An error or interrupt sets `stop` and cancels the calls not yet started."""
+    pool = ThreadPoolExecutor(max_workers=WORKERS)
+    try:
+        futures = {pool.submit(fn, job): job for job in jobs}
+        for future in as_completed(futures):
+            on_done(futures[future], future.result())
+    except BaseException:
+        stop.set()
+        raise
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, budget, triage_model="",
+                 on_result=None):
     """Review `todo` in parallel within the budget: ({url key: result} for the reviews that succeeded,
     {url keys deferred because a cap was reached}).
     When `triage_model` is set, runs a two-stage fleet: Pass 1 screens all jobs in parallel with
-    `triage_model` for hard blockers, and Pass 2 runs deep grading with `model` only on survivors."""
+    `triage_model` for hard blockers, and Pass 2 runs deep grading with `model` only on survivors.
+    on_result(job, result) is called on this thread as each result arrives, so the caller can keep it even if
+    the run is interrupted later; an interrupt also stops any review not yet started."""
     deferred = set()
     DEFERRED = object()  # a worker's "a cap was reached" result; the main thread collects these into `deferred`
     prompt_chars = len(profile) + len(PROMPT)
     triage_chars = len(profile) + len(TRIAGE_PROMPT)
+    stop = threading.Event()
 
     def within_budget(review, prompt_len, pass_name, pass_model):
         """A worker that reserves budget before the call and releases it after, even on error."""
         def run(job):
+            if stop.is_set():
+                return DEFERRED
             key = _url_key(job)
             jd = jd_by_url.get(key) or ""
             reservation = budget.reserve(prompt_len + len(jd), pass_name, pass_model)
@@ -1048,6 +1069,9 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
             try:
                 return review(executable, pass_model, profile, job, jd, salary_by_url.get(key), PROVIDER,
                               on_usage=budget.recorder(pass_name, pass_model))
+            except (KeyboardInterrupt, SystemExit):
+                stop.set()  # before this worker can pick up the next job
+                raise
             finally:
                 budget.release(reservation)
         return run
@@ -1056,14 +1080,26 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
     run_one = within_budget(_review_one, prompt_chars, PASS_REVIEW, model)
 
     results = {}
+
+    def keep(job, result):
+        results[_url_key(job)] = result
+        if on_result:
+            on_result(job, result)
+
     survivors = list(todo)
     if triage_model and triage_model != model:
-        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            triage_outs = list(pool.map(run_triage, todo))
+        triage_outs = {}
+
+        def triaged(job, out):
+            triage_outs[id(job)] = out
+            if out is not DEFERRED and out[0] is not None:
+                keep(job, out[0])  # a Pass-1 skip is final: keep it now
+
+        _run_each(run_triage, todo, triaged, stop)
         survivors = []
         tried = failed = 0
-        for job, out in zip(todo, triage_outs, strict=True):
-            key = _url_key(job)
+        for job in todo:  # in input order, so Pass 2 still runs best-first
+            key, out = _url_key(job), triage_outs[id(job)]
             if out is DEFERRED:
                 deferred.add(key)
                 continue
@@ -1071,9 +1107,7 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
             if len(jd_by_url.get(key) or "") >= 200:  # shorter JDs are never sent to triage
                 tried += 1
                 failed += not ok
-            if early_skip is not None:
-                results[key] = early_skip
-            else:
+            if early_skip is None:
                 # Passed, or the triage reply was unreadable: either way the job gets the full review
                 survivors.append(job)
         if tried >= TRIAGE_ALL_FAILED_MIN and failed == tried:
@@ -1081,13 +1115,13 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
                   f"full review instead. Check that llm_review.triage_model {triage_model!r} still works with "
                   f"the {CLI_NAMES.get(PROVIDER, PROVIDER)} CLI, or set it to \"\" to turn triage off.")
 
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        outs = list(pool.map(run_one, survivors))
-    for job, out in zip(survivors, outs, strict=True):
+    def collect(job, out):
         if out is DEFERRED:
             deferred.add(_url_key(job))
         elif out:
-            results[_url_key(job)] = out
+            keep(job, out)
+
+    _run_each(run_one, survivors, collect, stop)
     return results, deferred
 
 
@@ -1221,27 +1255,41 @@ def review_matches(matches, enriched_path, min_score=55, stats=None, triage_mode
           + f"{len(todo)} to review{tier_note} via {PROVIDER}."
           + (f" Caps: {', '.join(f'{v:g} {k}' for k, v in budget.caps().items())}." if budget.caps() else ""))
 
-    fresh, deferred = (_run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, budget,
-                                    triage_model=triage_model)
-                       if todo else ({}, set()))
-    for job in todo:
+    fresh, deferred = {}, set()
+
+    def keep_review(job, result):
         key = _url_key(job)
-        if key and key in fresh:
-            cache[key] = cache_entry(phash, fresh[key], job, jd_by_url.get(key) or "", triage_model)
+        fresh[key] = result
+        if key:
+            cache[key] = cache_entry(phash, result, job, jd_by_url.get(key) or "", triage_model)
+
+    def spend_summary(failed):
+        return {
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "date": today, "provider": PROVIDER, "model": model,
+            "triage_model": triage_model,
+            "reviewed": len(fresh), "failed": failed, "deferred": len(deferred), "cache_hits": cache_hits,
+            "repost_hits": repost_hits, **budget.totals(),
+        }
+
+    finished = False
+    try:
+        if todo:
+            _, deferred = _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, budget,
+                                       triage_model=triage_model, on_result=keep_review)
+        finished = True
+    finally:
+        # Also on an error or Ctrl-C: the reviews that finished were paid for, so keep them and record the spend
+        _save_cache(cache, phash, changed=bool(fresh or repost_hits or cache_dirty), triage_model=triage_model)
+        if not finished and due:
+            _write_spend(spend_summary(failed=0))
     results.update(fresh)
-    _save_cache(cache, phash, changed=bool(todo or repost_hits or cache_dirty), triage_model=triage_model)
     try:
         archive_postings(cache, enriched_path)
     except OSError as error:  # the archive only feeds --calibrate; never fail a run over it
         print(f"[AI review] could not update the posting archive: {error}", file=sys.stderr)
 
     kept, skipped, failed, hidden = _apply_results(matches, results, deferred, min_score)
-    summary = {
-        "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "date": today, "provider": PROVIDER, "model": model,
-        "triage_model": triage_model,
-        "reviewed": len(fresh), "failed": failed, "deferred": len(deferred), "cache_hits": cache_hits,
-        "repost_hits": repost_hits, **budget.totals(),
-    }
+    summary = spend_summary(failed)
     if due:
         _write_spend(summary)
     if stats is not None:
