@@ -90,8 +90,11 @@ Failed means the reviewer timed out, crashed or returned an unusable reply; defe
 **How do I re-sync or re-export everything from scratch?**
 Delete `data/blocklist.json` and `data/blocklist_roles.json`. Every open match is then treated as new on the next run. Existing Obsidian notes are kept, not duplicated.
 
+**How do I stop a role from coming back, or mark it applied?**
+`uv run job-search dismiss 'URL'` blocklists the role by URL and by `company|title` and description key, so it and its reposts are skipped from then on, whatever outputs you use. `uv run job-search applied 'URL'` does the same and remembers the company, so its later roles are tagged. The HTML digest lists these commands for the roles you marked there ([HTML digest](outputs.md#html-digest)).
+
 **How do I let one synced or dismissed role show up again?**
-Synced and exported roles go into the blocklists by URL and by `company|title` (so reposts stay out too), and deleting the Notion page or Obsidian note doesn't change that. Remove the role's URL from `data/blocklist.json` and its keys from `data/blocklist_roles.json`.
+Synced and exported roles go into the blocklists by URL and by `company|title` (so reposts stay out too), and deleting the Notion page or Obsidian note doesn't change that. Run `uv run job-search dismiss --undo 'URL'` (it also works for synced roles); `applied --undo` also forgets the company.
 
 **Why does a run take 15+ minutes?**
 Almost all of it is the jobspy board searches (one per search term per entry in `sources.searches`, with a pause between queries to boards that block bursts, such as Glassdoor). The ATS feed takes under a minute and the JD scrape seconds. Trim `search_terms` or `searches` to speed it up.

@@ -132,7 +132,15 @@ explorer.exe "$(wslpath -w data/digest.html)"   # Windows (WSL)
 
 It lists matches in three groups: **New this run**, **Still open** (seen before and again now), and **Earlier** (no longer in the run because the posting closed or was already sent to Notion, Obsidian or the `.txt` export; kept for `keep_days`). A repost of a listed role under a new URL (the same company and title, or the same description) takes over the earlier card, keeping its first-seen date and a **Reposted** badge, instead of showing up as new. Each card shows the Match %, the AI verdict and reason, the gaps, and badges for third-party posters, roles already in Notion, and held reviews. Search, a minimum-match filter and a "hide third-party" toggle sit at the top. Below the matches are this run's AI-filtered roles, location drops, failed scrapes, title-rule near misses (roles a title pattern dropped although their keyword score reached `strong_floor`, a sign the pattern is too broad) and the [drop counts per rule](usage.md#why-was-a-posting-dropped), plus source counts, source warnings and AI review spend.
 
-**Mark applied** and **Hide** remember your choice in that browser only (local storage), and follow the role when it is reposted; they do not change the pipeline's blocklists. The matches behind the page are kept in `paths.digest_store` (`data/digest_matches.json`), so the page keeps matches from earlier runs even though each run only finds new ones.
+**Mark applied** and **Hide** remember your choice in that browser only (local storage), and follow the role when it is reposted. To make them stick, the page lists the matching commands above the matches, with a Copy button; run them in the pipeline folder:
+
+```bash
+uv run job-search dismiss 'URL' ['URL' ...]          # never show these roles (or their reposts) again
+uv run job-search applied 'URL' ['URL' ...]          # the same, and remember the company as applied to
+uv run job-search dismiss --undo 'URL'               # let a role come back (applied --undo also forgets the company)
+```
+
+Both add the role's URL and its `company|title` and description keys to the blocklists, so every later run and every output skips it, and save the choice in the match store, so the digest shows it in every browser. A company marked applied tags its later roles: "Applied at … before" on the digest card, and `[Applied at this company before]` in Notion. Each command works on any posting URL from the digest, Notion or Obsidian; one that isn't among recent matches is blocked by URL only. The matches behind the page are kept in `paths.digest_store` (`data/digest_matches.json`), so the page keeps matches from earlier runs even though each run only finds new ones.
 
 To open the page from your phone, serve the folder (for example `python3 -m http.server -d data 8080` on your home network, or any static host) and set `html_digest.url` to its address. The push notification then opens the digest when tapped; without a `url`, the notification shows the file path.
 

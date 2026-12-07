@@ -72,6 +72,15 @@ class DigestTests(unittest.TestCase):
         store = digest.update_store({"top_matches": [repost]}, now="2026-11-02T10:00:00+00:00")
         self.assertEqual(set(store), {repost["url"]})
 
+    def test_saved_status_survives_a_later_run_and_applied_companies_are_badged(self):
+        digest.update_store({"top_matches": [MATCH]}, now="2026-11-01T10:00:00+00:00")
+        stored = json.loads(Path(self.store).read_text())
+        stored[MATCH["url"]]["status"] = "dismissed"
+        Path(self.store).write_text(json.dumps(stored))
+        with patch.object(digest, "load_applied_companies", return_value={"acme": "Acme"}):
+            store = digest.update_store({"top_matches": [MATCH]}, now="2026-11-02T10:00:00+00:00")
+        self.assertEqual((store[MATCH["url"]]["status"], store[MATCH["url"]]["applied_company"]), ("dismissed", "Acme"))
+
     def test_held_reviews_are_labelled(self):
         store = digest.update_store({"top_matches": [dict(MATCH, ai_reason="", keyword_reason="kw", reason="[label] kw", review_failed=True,
                                                           review_deferred=True)]}, now="2026-11-01T10:00:00+00:00")

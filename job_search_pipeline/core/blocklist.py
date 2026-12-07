@@ -69,13 +69,36 @@ def append_to_blocklist(new_urls: list[str]) -> None:
     print(f"Updated blocklist with {len(new_urls)} new URLs. Total: {len(clean)}")
 
 
+def remove_from_blocklist(urls) -> int:
+    """Take URLs out of the blocklist (compared canonically); returns how many entries were removed."""
+    drop = {normalize_url(u) for u in urls if u}
+    with state_lock():
+        stored = load_json(BLOCKLIST_PATH, default=[])
+        kept = [u for u in stored if normalize_url(u) not in drop]
+        if len(kept) != len(stored):
+            atomic_write_json(BLOCKLIST_PATH, kept, indent=4)
+    return len(stored) - len(kept)
+
+
+def remove_from_role_blocklist(keys) -> int:
+    """Take role keys out of the role blocklist (stored keys compared in canonical form); returns how many."""
+    drop = {k for k in keys if k}
+    with state_lock():
+        stored = load_json(ROLE_BLOCKLIST_PATH, default=[])
+        kept = [k for k in stored if k not in drop and _canonical_role_key(k) not in drop]
+        if len(kept) != len(stored):
+            atomic_write_json(ROLE_BLOCKLIST_PATH, kept, indent=4)
+    return len(stored) - len(kept)
+
+
+def _canonical_role_key(k: str) -> str:
+    c, sep, t = k.partition("|")
+    return f"{canon_company(c)}|{t}" if sep and not k.startswith("jd:") else k
+
+
 def load_role_blocklist() -> set[str]:
     """Stored role keys, re-canonicalized so alias/suffix rule changes apply to old entries."""
-    out = set()
-    for k in load_json(ROLE_BLOCKLIST_PATH, default=[]):
-        c, sep, t = k.partition("|")
-        out.add(f"{canon_company(c)}|{t}" if sep and not k.startswith("jd:") else k)
-    return out
+    return {_canonical_role_key(k) for k in load_json(ROLE_BLOCKLIST_PATH, default=[])}
 
 
 def append_to_role_blocklist(keys) -> None:
@@ -258,6 +281,18 @@ def record_applied_companies(names) -> int:
         if new:
             atomic_write_json(APPLIED_COMPANIES_PATH, {**stored, **new}, indent=1)
     return len(new)
+
+
+def forget_applied_companies(names) -> int:
+    """Remove companies from the stored applied list (not from companies.applied_companies in config.json)."""
+    drop = {company_key(n) for n in names} - {""}
+    with state_lock():
+        stored = load_json(APPLIED_COMPANIES_PATH, default={})
+        stored = dict(stored) if isinstance(stored, dict) else {}
+        kept = {k: v for k, v in stored.items() if k not in drop}
+        if len(kept) != len(stored):
+            atomic_write_json(APPLIED_COMPANIES_PATH, kept, indent=1)
+    return len(stored) - len(kept)
 
 
 def applied_company(job: dict, applied: dict[str, str]) -> str:
