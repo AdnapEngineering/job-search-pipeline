@@ -38,6 +38,40 @@ class DigestTests(unittest.TestCase):
         self.assertEqual(set(store), {"https://example.com/jobs/2"})
         self.assertEqual(set(json.loads(Path(self.store).read_text())), {"https://example.com/jobs/2"})
 
+    def test_repost_under_a_new_url_takes_over_the_earlier_card(self):
+        run1, run2 = "2026-11-01T10:00:00+00:00", "2026-11-02T10:00:00+00:00"
+        digest.update_store({"top_matches": [MATCH]}, now=run1)
+        repost = dict(MATCH, url="https://example.com/jobs/99", title="Frontend Engineer (Remote)")
+        store = digest.update_store({"top_matches": [repost]}, now=run2)
+        self.assertEqual(set(store), {repost["url"]})
+        rec = store[repost["url"]]
+        self.assertEqual((rec["first_seen"], rec["last_seen"]), (run1, run2))
+        self.assertEqual(rec["previous_urls"], [MATCH["url"]])
+
+    def test_repost_is_matched_by_description_key_too(self):
+        digest.update_store({"top_matches": [dict(MATCH, jd_key="jd:abc")]}, now="2026-11-01T10:00:00+00:00")
+        renamed = dict(MATCH, url="https://example.com/jobs/7", title="UI Engineer", jd_key="jd:abc")
+        store = digest.update_store({"top_matches": [renamed]}, now="2026-11-02T10:00:00+00:00")
+        self.assertEqual(store[renamed["url"]]["previous_urls"], [MATCH["url"]])
+
+    def test_same_role_open_under_two_urls_in_one_run_keeps_both(self):
+        run1 = "2026-11-01T10:00:00+00:00"
+        digest.update_store({"top_matches": [MATCH]}, now=run1)
+        twin = dict(MATCH, url="https://example.com/jobs/2")
+        # The new URL comes first: the earlier card is still open, so it must not be taken over
+        store = digest.update_store({"top_matches": [twin, MATCH]}, now="2026-11-02T10:00:00+00:00")
+        self.assertEqual(set(store), {MATCH["url"], twin["url"]})
+        self.assertEqual(store[MATCH["url"]]["first_seen"], run1)
+        self.assertNotIn("previous_urls", store[twin["url"]])
+
+    def test_store_written_before_role_keys_still_matches_reposts(self):
+        Path(self.store).write_text(json.dumps({MATCH["url"]: {
+            "url": MATCH["url"], "company": "acme", "title": "Frontend Engineer", "score": 88,
+            "first_seen": "2026-11-01T10:00:00+00:00", "last_seen": "2026-11-01T10:00:00+00:00"}}))
+        repost = dict(MATCH, url="https://example.com/jobs/5")
+        store = digest.update_store({"top_matches": [repost]}, now="2026-11-02T10:00:00+00:00")
+        self.assertEqual(set(store), {repost["url"]})
+
     def test_held_reviews_are_labelled(self):
         store = digest.update_store({"top_matches": [dict(MATCH, ai_reason="", keyword_reason="kw", reason="[label] kw", review_failed=True,
                                                           review_deferred=True)]}, now="2026-11-01T10:00:00+00:00")
