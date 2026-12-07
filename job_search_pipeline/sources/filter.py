@@ -396,12 +396,12 @@ def fetch_jobspy(stats):
     try:
         # Imported lazily: linkedin_indeed imports this module, and jobspy is slow to import
         from job_search_pipeline.sources.linkedin_indeed import fetch_indeed_jobs
-        print("Fetching JobSpy postings (LinkedIn, Indeed, Glassdoor)...")
+        print("Fetching JobSpy postings (the boards in sources.searches)...")
         return fetch_indeed_jobs(stats=stats)
     except Exception as e:
         print(f"Notice: JobSpy fetch skipped or encountered an error: {e}")
         searched = {s[0] for s in _SOURCES_CFG["searches"]} & {"linkedin", "indeed", "glassdoor"}
-        for site in sorted(searched) or ["linkedin", "indeed"]:
+        for site in sorted(searched) or ["indeed"]:
             stats[site] = {"raw": 0, "kept": 0, "error": str(e)[:120]}
         return []
 

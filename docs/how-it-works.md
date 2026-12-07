@@ -3,7 +3,7 @@
 ```
 ┌────────────────────────────────────────────────────────────────────────────┐
 │ 1. Fetch & filter (sources/: filter.py, linkedin_indeed.py, job_boards.py) │
-│    • Streams gzipped ATS chunks (~1.3M rows), LinkedIn, Indeed, Glassdoor  │
+│    • Streams gzipped ATS chunks (~1.3M rows), Indeed, Glassdoor            │
 │      (optional), Remote OK, Jobicy, Himalayas, We Work Remotely, and HN    │
 │      Who's Hiring.                                                         │
 │    • The ATS feed changes once a day, so its filtered result is cached     │
@@ -11,7 +11,7 @@
 │      config change; later runs that day skip the download.                 │
 │    • Applies fast pre-filters (recency, company/recruiter exclusions,      │
 │      location/remote eligibility, title matching, salary floor).           │
-│    • Re-points aggregator reposts (LinkedIn/Indeed) to the company's own   │
+│    • Re-points aggregator reposts (Indeed/Glassdoor) to the company's own   │
 │      direct ATS URL and deduplicates against blocklist.json.               │
 └─────────────────────────────────────┬──────────────────────────────────────┘
                                       ▼

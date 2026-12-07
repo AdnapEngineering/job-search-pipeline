@@ -72,7 +72,7 @@ for one candidate. Read the candidate profile (and any sample postings the candi
 one JSON object holding the settings below, tailored to this candidate. Do not use tools, browse, or read files.
 
 How the pipeline uses the settings:
-- sources.search_terms: 3-8 job titles to search LinkedIn and Indeed for.
+- sources.search_terms: 3-8 job titles to search Indeed and the other job boards for.
 - location.*: only if the profile states where the candidate lives; otherwise leave these keys out.
   local_display_name ("Raleigh-Durham, NC"), local_metro_patterns (lower-case city/suburb names as regexes),
   home_states (two-letter codes), home_timezones ("eastern", "central", "mountain", "pacific").

@@ -102,7 +102,7 @@ def non_us_warning(city):
     region = city.split(",", 1)[1].strip()
     if not region or region.upper() in US_STATE_CODES or region.lower() in US_STATE_NAMES:
         return None
-    return (f"\"{region}\" is not a US state. Setup builds US searches (LinkedIn \"United States\", US remote "
+    return (f"\"{region}\" is not a US state. Setup builds US searches (US Indeed, US remote "
             "rules), so results may be poor; see docs/configuration.md#location-rules to search elsewhere.")
 
 
@@ -186,7 +186,7 @@ def _number(default):
 def make_config(titles, skills, city, nearby, salary, years):
     """Translate plain text answers into the existing configuration format."""
     patterns = [_phrase(title) for title in titles]
-    searches = [["linkedin", "United States", " remote", 40], ["indeed", "Remote", "", 40]]
+    searches = [["indeed", "Remote", "", 40]]
     location = {}
     if city:
         places = local_places(city, nearby)
@@ -199,7 +199,7 @@ def make_config(titles, skills, city, nearby, salary, years):
         excludes = other_state_patterns(places)
         if excludes:
             location["local_metro_exclude_patterns"] = excludes
-        searches += [["linkedin", city, "", 20], ["indeed", city, "", 20]]
+        searches += [["indeed", city, "", 20]]
     return {
         "sources": {"search_terms": titles, "searches": searches},
         "location": location,
