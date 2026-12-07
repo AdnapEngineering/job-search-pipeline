@@ -126,18 +126,18 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 
 </details>
 
-## LinkedIn, Indeed, Glassdoor and other jobspy boards
+## Indeed, Glassdoor and other jobspy boards
 
 - Used in: [`sources/linkedin_indeed.py`](../job_search_pipeline/sources/linkedin_indeed.py)
 - Queries each site that `sources.searches` names in parallel threads via [`python-jobspy`](https://github.com/speedyapply/JobSpy) 1.3, once per `sources.search_terms` entry. These boards can be named; only the ones with a search entry run, e.g. `["glassdoor", "United States", " remote", 30]`:
 
   | `site` | Board | Notes |
   | :--- | :--- | :--- |
-  | `linkedin` | LinkedIn | Blocks bursts quickly; see the job-page pause, cap and cooldown below. |
   | `indeed` | Indeed | Country from `sources.country_indeed`. |
   | `glassdoor` | Glassdoor | Uses `country_indeed` too; links are swapped for the employer's own posting before sync. |
   | `zip_recruiter` (or `ziprecruiter`) | ZipRecruiter | US and Canada. Usually answers 403/307 and no rows without `sources.proxy`. |
   | `google` | Google Jobs | Searches "`<term>` jobs near `<location>`". Often returns nothing without a proxy. |
+  | `linkedin` | LinkedIn | **Not recommended.** LinkedIn's User Agreement forbids scraping, and it usually blocks a home connection within a query or two, then again after each cooldown. Setup and the defaults leave it out; it still runs if a search names it, with the job-page pause, cap and cooldown below. For LinkedIn roles, use its job-alert emails instead. |
 
   Postings carry the board as their source (`ZipRecruiter`, `Google Jobs`, ...). jobspy's regional boards (Bayt, Naukri, BDJobs, HelloWork) are not supported, and a search naming one is skipped with a warning. ZipRecruiter and Google Jobs are throttled like LinkedIn and Glassdoor (pause, block cooldown and the proxy below).
 - Caches LinkedIn job detail pages (description, pay, seniority) in `data/linkedin_details_cache.json` across runs to avoid `HTTP 429` rate limits, and uses `job_url_direct` when a site gives an offsite company ATS link.

@@ -78,7 +78,7 @@ class GuidedSetupTest(unittest.TestCase):
         ]), 0)
         config = self.read_config()
         self.assertEqual(config["location"]["local_metro_patterns"], [r"st\.\ louis", r"st\.\ charles"])
-        self.assertEqual(config["sources"]["searches"][2][1], "St. Louis, MO")
+        self.assertEqual(config["sources"]["searches"][1][1], "St. Louis, MO")
         self.assertEqual(config["experience"]["max_min_yoe"], 7)
         self.assert_config_runs(
             "from job_search_pipeline.sources.filter import is_valid_title, is_local_metro; "
