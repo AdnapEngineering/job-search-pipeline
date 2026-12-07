@@ -8,6 +8,7 @@
 import re
 
 from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.urls import normalize_url, normalize_url_list
 
 BLOCKLIST_PATH = get_path("blocklist")
@@ -58,8 +59,9 @@ def append_to_blocklist(new_urls: list[str]) -> None:
     """Atomically append new URLs to the blocklist, deduplicating via normalize_url_list."""
     if not new_urls:
         return
-    clean = normalize_url_list(load_json(BLOCKLIST_PATH, default=[]) + list(new_urls))
-    atomic_write_json(BLOCKLIST_PATH, clean, indent=4)
+    with state_lock():
+        clean = normalize_url_list(load_json(BLOCKLIST_PATH, default=[]) + list(new_urls))
+        atomic_write_json(BLOCKLIST_PATH, clean, indent=4)
     print(f"Updated blocklist with {len(new_urls)} new URLs. Total: {len(clean)}")
 
 
@@ -76,8 +78,9 @@ def append_to_role_blocklist(keys) -> None:
     keys = {k for k in keys if k}
     if not keys:
         return
-    merged = sorted(load_role_blocklist() | keys)
-    atomic_write_json(ROLE_BLOCKLIST_PATH, merged, indent=4)
+    with state_lock():
+        merged = sorted(load_role_blocklist() | keys)
+        atomic_write_json(ROLE_BLOCKLIST_PATH, merged, indent=4)
     print(f"Updated role blocklist with {len(keys)} key(s). Total: {len(merged)}")
 
 
@@ -157,6 +160,11 @@ def record_exported(jobs: list[dict]) -> None:
     if not jobs:
         return
     extras = [e for j in jobs for e in j.get("also_open") or []]
+    with state_lock():  # both files in one hold, so another writer never sees one updated without the other
+        _record_exported(jobs, extras)
+
+
+def _record_exported(jobs, extras):
     append_to_blocklist([j["url"] for j in jobs] + [j["board_url"] for j in jobs if j.get("board_url")]
                         + [e["url"] for e in extras])
     append_to_role_blocklist([k for j in jobs for k in job_keys(j)] + [k for e in extras for k in e["keys"]])
@@ -182,11 +190,12 @@ def load_applied_companies() -> dict[str, str]:
 def record_applied_companies(names) -> int:
     """Add companies to the stored applied list, which outlives the database rows they were read from.
     Returns how many were new."""
-    stored = load_json(APPLIED_COMPANIES_PATH, default={})
-    stored = dict(stored) if isinstance(stored, dict) else {}
-    new = {k: n for n in names if (k := company_key(n)) and k not in stored}
-    if new:
-        atomic_write_json(APPLIED_COMPANIES_PATH, {**stored, **new}, indent=1)
+    with state_lock():
+        stored = load_json(APPLIED_COMPANIES_PATH, default={})
+        stored = dict(stored) if isinstance(stored, dict) else {}
+        new = {k: n for n in names if (k := company_key(n)) and k not in stored}
+        if new:
+            atomic_write_json(APPLIED_COMPANIES_PATH, {**stored, **new}, indent=1)
     return len(new)
 
 

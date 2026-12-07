@@ -31,7 +31,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 
 | File | Purpose |
 | :--- | :--- |
-| [`run_job_search.sh`](../run_job_search.sh) | Shell wrapper that runs `uv sync --locked` when uv is installed and then `.venv`'s Python when present, with a concurrency lock (`flock`, or a `mkdir` lock on macOS); appends each run to `data/cron_job_search.log`, trimmed to its newest half past 5 MB. |
+| [`run_job_search.sh`](../run_job_search.sh) | Shell wrapper that runs `uv sync --locked` when uv is installed and then `.venv`'s Python when present, with its own concurrency lock around `uv sync` and the log (`flock`, or a `mkdir` lock on macOS; the pipeline also takes its run lock in `core/locks.py`); appends each run to `data/cron_job_search.log`, trimmed to its newest half past 5 MB. |
 | [`AGENTS.md`](../AGENTS.md) | Instructions for AI coding agents: setting up a person's search step by step (setup flags, drafting and confirming `candidate_profile.md`, the first run) and the checks to run before changing code. [`CLAUDE.md`](../CLAUDE.md) imports it for Claude Code. |
 | [`config.example.json`](../config.example.json) | Tracked template for the career-agnostic configuration (sources, locations, pay, titles, skills, LLM rubric). |
 | `config.json` | Your own copy of the template, ignored by git; this is the file the pipeline reads and the one you edit. |
@@ -71,6 +71,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`core/env.py`](../job_search_pipeline/core/env.py) | Reads `$JOB_SEARCH_ENV_FILE` and `.env` into the environment. |
 | [`core/urls.py`](../job_search_pipeline/core/urls.py) | Canonical URL normalizer (strips tracking parameters, redundant `gh_jid`, and fragments). |
 | [`core/blocklist.py`](../job_search_pipeline/core/blocklist.py) | Shared dedup state: `company\|title` role keys plus the URL and role blocklists used by every stage. |
+| [`core/locks.py`](../job_search_pipeline/core/locks.py) | File locks for every way the pipeline is started: a run lock, so a second run (cron, `uv run job-search`, a side script) exits quietly while one is going, and a state lock around each write to the blocklists, applied companies and `config.json`'s `summary_block_id`. Both live next to the blocklist (`data/.pipeline_run.lock`, `data/.state.lock`). |
 | [`commands/setup.py`](../job_search_pipeline/commands/setup.py) | Dependency-free first-run setup (`uv run job-search setup`): asks a few questions and confirms a summary, or takes the answers as flags (`--titles`, `--skills`, ..., `--dry-run`), and writes a starter `config.json`. `--add-titles`, `--add-skills` and `--add-nearby` extend an existing config, keeping every derived field in step. |
 | [`commands/check.py`](../job_search_pipeline/commands/check.py) | Setup check (`--check`): dependencies, config typos and placeholders, profile, AI reviewer CLI, Notion database properties, Obsidian vault, outputs. |
 | [`commands/explain.py`](../job_search_pipeline/commands/explain.py) | `--explain URL`: traces one posting through the Stage 1 filters, the Stage 3 rules and the score breakdown. |

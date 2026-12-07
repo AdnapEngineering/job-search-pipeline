@@ -22,6 +22,7 @@ from job_search_pipeline.core.config import (
     load_json,
     short_local_time,
 )
+from job_search_pipeline.core.locks import AlreadyRunning, run_lock
 from job_search_pipeline.direct_links import (
     annotate_employer_locations,
     resolve_direct_links,
@@ -559,7 +560,12 @@ def main():
         sys.exit(f"No config found at {CONFIG_PATH}. Run `uv run job-search setup` to create one, "
                  "then run `uv run job-search --check`.")
     try:
-        run(args)
+        with run_lock():
+            run(args)
+    except AlreadyRunning:
+        # Not an error: cron and a manual run overlapping is expected, and the running one finishes the job
+        print(f"Job search already running; skipping ({datetime.now():%Y-%m-%d %H:%M:%S}).")
+        sys.exit(0)
     except Exception as e:
         if not args.no_notify:
             send_notification("Job Search Failed", f"Pipeline crashed: {e}. Check pipeline logs.",
