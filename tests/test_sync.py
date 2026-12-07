@@ -14,6 +14,7 @@ import job_search_pipeline.pipeline as run_pipeline
 from job_search_pipeline import review
 from job_search_pipeline.core import blocklist
 from job_search_pipeline.core.config import atomic_write_json, load_json
+from job_search_pipeline.outputs.html_digest import DIGEST_STORE_PATH
 
 
 class _Res:
@@ -34,6 +35,7 @@ class _Base(unittest.TestCase):
         atomic_write_json(blocklist.BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.DELIVERED_PATH, {})
+        atomic_write_json(DIGEST_STORE_PATH, {})
         self.quiet = contextlib.ExitStack()
         self.quiet.enter_context(contextlib.redirect_stdout(io.StringIO()))
         self.err = self.quiet.enter_context(contextlib.redirect_stderr(io.StringIO()))
@@ -237,7 +239,7 @@ class SummaryLabelTests(_Base):
 
     def test_notification_reports_threshold_held_and_third_party_counts(self):
         title, body = self.notify(self.MATCHES)
-        self.assertEqual(title, "Job Search: 1 Match(es) at 80%+")
+        self.assertEqual(title, "Job Search: 1 New Match(es) at 80%+")
         self.assertIn("4 open match(es), 1 at 80%+ (0 synced to Notion).", body)
         self.assertIn("1 held back: AI review failed", body)
         self.assertIn("1 from third-party posters", body)
@@ -282,6 +284,61 @@ class SummaryLabelTests(_Base):
             run_pipeline.run(args)
         sync_fn.assert_not_called()
         self.assertIn("Batch Sync to Notion: skipped (no Notion database_id configured).", out.getvalue())
+
+
+class NewMatchNotificationTests(_Base):
+    """Notifications lead with roles not seen in an earlier run, whichever outputs are on."""
+
+    def notify(self, matches, synced=(), warnings=()):
+        health = {"warnings": list(warnings)} if warnings else None
+        with patch.object(run_pipeline, "send_notification") as send:
+            run_pipeline.notify_results({"top_matches": matches}, list(synced), [], health, False, min_score=80)
+        return send.call_args.args[0], send.call_args.args[1], send.call_args.kwargs["priority"]
+
+    def test_only_new_roles_are_counted_and_listed(self):
+        matches = [match(1, 92, new=False), match(2, 85), match(3, 70, new=False)]
+        title, body, priority = self.notify(matches)
+        self.assertEqual(title, "Job Search: 1 New Match(es) at 80%+")
+        self.assertIn("1 new since the last run; 2 still open from earlier runs.", body)
+        self.assertIn("New Matches:\n• Company 2", body)
+        self.assertNotIn("Company 1 —", body)
+        self.assertEqual(priority, run_pipeline.PRIORITY_DEFAULT)
+
+    def test_nothing_new_is_said_plainly_and_quietly(self):
+        title, body, priority = self.notify([match(1, 92, new=False), match(3, 70, new=False)])
+        self.assertEqual(title, "Job Search: No New Matches at 80%+ (1 still open)")
+        self.assertIn("Nothing new since the last run.", body)
+        self.assertNotIn("Company 1 —", body)
+        self.assertEqual(priority, run_pipeline.PRIORITY_LOW)
+
+    def test_a_source_warning_keeps_its_priority_with_nothing_new(self):
+        _, _, priority = self.notify([match(1, 92, new=False)], warnings=["feed down"])
+        self.assertEqual(priority, run_pipeline.PRIORITY_HIGH)
+
+    def test_runs_without_any_output_mark_repeat_matches_as_seen(self):
+        args = run_pipeline.parse_args(["--skip-fetch", "--skip-scrape", "--no-llm-review", "--no-notify",
+                                        "--no-html", "--no-notion", "--no-obsidian", "--no-txt-export"])
+        seen = []
+        for found in ([match(1)], [match(1), match(2)]):
+            results = {"top_matches": [dict(j) for j in found]}
+            with patch.object(run_pipeline, "evaluate_jobs", return_value=results), \
+                    patch.object(run_pipeline, "resolve_direct_links", return_value=0):
+                run_pipeline.run(args)
+            seen.append({j["url"][-1]: j["new"] for j in results["top_matches"]})
+        self.assertEqual(seen, [{"1": True}, {"1": False, "2": True}])
+
+    def test_a_role_sent_on_this_run_counts_as_new(self):
+        store = {"top_matches": [match(1)]}
+        run_pipeline.track_matches(store, [], [])
+        again = {"top_matches": [match(1)]}
+        run_pipeline.track_matches(again, ["https://example.com/jobs/1"], [])
+        self.assertTrue(again["top_matches"][0]["new"])
+
+    def test_a_repost_of_a_seen_role_is_not_new(self):
+        run_pipeline.track_matches({"top_matches": [match(1)]}, [], [])
+        repost = {"top_matches": [match(1, url="https://example.com/jobs/1-repost")]}
+        run_pipeline.track_matches(repost, [], [])
+        self.assertFalse(repost["top_matches"][0]["new"])
 
 
 class OutputLedgerRunTests(_Base):

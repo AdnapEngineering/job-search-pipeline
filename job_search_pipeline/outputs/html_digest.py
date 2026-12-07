@@ -143,11 +143,14 @@ def render_html(data):
             .replace("__DATA__", _json_for_script(data)))
 
 
-def write_digest(eval_results, synced_urls=(), exported_urls=(), path=None, min_score=80, spend=None):
-    """Update the match store and rewrite the HTML page; returns the page path."""
+def write_digest(eval_results, synced_urls=(), exported_urls=(), path=None, min_score=80, spend=None,
+                 store=None, now=None):
+    """Rewrite the HTML page, updating the match store first unless this run's `store` (and its `now`) is
+    passed in; returns the page path."""
     path = path or HTML_DIGEST_PATH
-    now = datetime.now(UTC).isoformat(timespec="seconds")
-    store = update_store(eval_results, synced_urls, exported_urls, now=now)
+    if store is None:
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+        store = update_store(eval_results, synced_urls, exported_urls, now=now)
     atomic_write_text(path, render_html(page_data(eval_results, store, now, min_score, spend)))
     print(f"Saved HTML digest ({len(store)} match(es)) to: {display_path(path)}")
     return path
