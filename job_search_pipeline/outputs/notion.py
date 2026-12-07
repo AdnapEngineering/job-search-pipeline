@@ -23,6 +23,7 @@ from job_search_pipeline.core.config import (
     get_path,
     load_json,
 )
+from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.evaluate import skip_reason
 
 _NOTION_CFG = CFG["notion"]
@@ -376,15 +377,17 @@ def _create_summary_block(parent_page_id, database_id, rich_text, headers):
 
 def _remember_summary_block(block_id):
     """Persist the new block id in config.json so later runs update it in place."""
-    if os.path.exists(CONFIG_PATH) and load_json(CONFIG_PATH) is None:
-        print(f"[Notion Log] {CONFIG_PATH} is unreadable; not saving summary_block_id {block_id}.", file=sys.stderr)
-        return
-    cfg = load_json(CONFIG_PATH, default={})
-    cfg.setdefault("notion", {})["summary_block_id"] = block_id
-    try:
-        atomic_write_json(CONFIG_PATH, cfg)
-    except OSError as e:
-        print(f"[Notion Log] Could not save summary_block_id to {CONFIG_PATH}: {e}", file=sys.stderr)
+    with state_lock():
+        if os.path.exists(CONFIG_PATH) and load_json(CONFIG_PATH) is None:
+            print(f"[Notion Log] {CONFIG_PATH} is unreadable; not saving summary_block_id {block_id}.",
+                  file=sys.stderr)
+            return
+        cfg = load_json(CONFIG_PATH, default={})
+        cfg.setdefault("notion", {})["summary_block_id"] = block_id
+        try:
+            atomic_write_json(CONFIG_PATH, cfg)
+        except OSError as e:
+            print(f"[Notion Log] Could not save summary_block_id to {CONFIG_PATH}: {e}", file=sys.stderr)
 
 
 def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=None):
