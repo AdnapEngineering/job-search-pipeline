@@ -491,24 +491,24 @@ def run(args):
     if resolve_direct_links(matches, args.min_score):
         print("Re-pointed job-board links at the employer's posting (see [direct links] above).")
 
-    # 5. Export to .txt / Obsidian / Notion. Only the last active output blocklists what it wrote, so a
-    # role that fails there is retried next run instead of being dropped. Obsidian never overwrites a
-    # note, so retrying a role it already wrote is harmless.
+    # 5. Export to .txt / Obsidian / Notion. Each output skips what it already wrote, and a role is
+    # blocklisted once every active output has it, so one that fails on one output is retried there next
+    # run without being written again to the others.
     txt_path, vault = text_export_path(args), obsidian_vault(args)
     notion_active = not args.no_notion and bool(DEFAULT_DB_ID)
-    last_output = "notion" if notion_active else "obsidian" if vault else "txt"
+    active_sinks = {name for name, on in (("txt", txt_path), ("obsidian", vault), ("notion", notion_active)) if on}
     min_score = f" (Min Score: {args.min_score}%)"
     exported_urls, obsidian_urls, synced_urls = [], [], []
 
     if step("Export to Text File", bool(txt_path), banner_note=min_score):
         exported_urls = export_jobs_to_text(matches, txt_path, min_score=args.min_score,
-                                            record_in_blocklist=last_output == "txt")
+                                            active_sinks=active_sinks)
     if step("Write Notes to Obsidian", bool(vault), banner_note=min_score):
         obsidian_urls = sync_jobs_to_obsidian(matches, vault, min_score=args.min_score,
-                                              record_in_blocklist=last_output == "obsidian")
+                                              active_sinks=active_sinks)
     notion_skip = " (--no-notion flag passed)" if args.no_notion else " (no Notion database_id configured)"
     if step("Batch Sync to Notion", notion_active, notion_skip, min_score):
-        synced_urls = sync_jobs_to_notion(matches, min_score=args.min_score)
+        synced_urls = sync_jobs_to_notion(matches, min_score=args.min_score, active_sinks=active_sinks)
         print(f"Successfully synced {len(synced_urls)} new prospect(s) to Notion.")
 
     # 6. HTML digest, Markdown summary and Notion / Obsidian run logs

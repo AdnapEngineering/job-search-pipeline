@@ -24,6 +24,7 @@ class _Base(unittest.TestCase):
     def setUp(self):
         atomic_write_json(blocklist.BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
+        atomic_write_json(blocklist.DELIVERED_PATH, {})
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.vault = tmp.name
@@ -70,11 +71,13 @@ class NoteTests(_Base):
         self.assertEqual(urls, ["https://example.com/jobs/1"])
         self.assertEqual(self.read("Company 1 - Frontend Engineer 1.md"), "my edits")
 
-    def test_blocklisting_is_optional_and_stops_repeats(self):
-        obsidian.sync_jobs_to_obsidian([match(1)], self.vault, min_score=80, record_in_blocklist=False)
+    def test_written_roles_wait_for_the_other_outputs_and_are_not_written_again(self):
+        both = {"obsidian", "notion"}
+        self.assertEqual(len(obsidian.sync_jobs_to_obsidian([match(1)], self.vault, min_score=80, active_sinks=both)), 1)
         self.assertEqual(blocklist.load_blocklist(), set())
-        obsidian.sync_jobs_to_obsidian([match(1)], self.vault, min_score=80)
-        self.assertEqual(obsidian.sync_jobs_to_obsidian([match(1)], self.vault, min_score=80), [])
+        self.assertEqual(obsidian.sync_jobs_to_obsidian([match(1)], self.vault, min_score=80, active_sinks=both), [])
+        obsidian.sync_jobs_to_obsidian([match(2)], self.vault, min_score=80)
+        self.assertEqual(obsidian.sync_jobs_to_obsidian([match(2)], self.vault, min_score=80), [])
 
     def test_missing_vault_writes_nothing(self):
         missing = os.path.join(self.vault, "nope")

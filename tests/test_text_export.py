@@ -21,6 +21,7 @@ class TextExportTests(unittest.TestCase):
     def setUp(self):
         atomic_write_json(blocklist.BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
+        atomic_write_json(blocklist.DELIVERED_PATH, {})
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = os.path.join(tmp.name, "out", "matches.txt")
@@ -60,11 +61,22 @@ class TextExportTests(unittest.TestCase):
         self.assertEqual(text.count("===== Job Search Run"), 2)
         self.assertEqual(text.count("Company 1 — Frontend Engineer 1"), 1)
 
-    def test_without_blocklisting_the_same_match_is_exported_again(self):
-        for _ in range(2):
-            text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80, record_in_blocklist=False)
-        self.assertEqual(blocklist.load_blocklist(), set())
-        self.assertEqual(self.read().count("Company 1 — Frontend Engineer 1"), 2)
+    def test_a_role_waiting_on_another_output_is_written_once_and_blocklisted_when_both_have_it(self):
+        both = {"txt", "notion"}
+        for _ in range(2):  # Notion missed it both times
+            text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80, active_sinks=both)
+        self.assertEqual(self.read().count("Company 1 — Frontend Engineer 1"), 1)
+        self.assertEqual(blocklist.load_blocklist(), set())  # so Notion still gets it
+        self.assertEqual(blocklist.select_new_matches([match(1)], 80, verbose=False, sink="notion"), [match(1)])
+        blocklist.record_delivered([match(1)], "notion", both)
+        self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/1"})
+        self.assertEqual(blocklist.load_delivered(), {})
+
+    def test_a_role_left_waiting_on_an_output_since_turned_off_is_blocklisted(self):
+        text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80, active_sinks={"txt", "notion"})
+        text_export.export_jobs_to_text([match(2)], path=self.path, min_score=80)  # Notion is off now
+        self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/1", "https://example.com/jobs/2"})
+        self.assertEqual(blocklist.load_delivered(), {})
 
     def test_nothing_new_writes_nothing(self):
         self.assertEqual(text_export.export_jobs_to_text([match(1, score=50)], path=self.path, min_score=80), [])

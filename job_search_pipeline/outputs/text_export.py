@@ -6,7 +6,7 @@ a wiki, a spreadsheet import, ...) without a Notion account.
 import os
 from datetime import datetime
 
-from job_search_pipeline.core.blocklist import record_exported, select_new_matches
+from job_search_pipeline.core.blocklist import record_delivered, select_new_matches
 from job_search_pipeline.core.config import CFG, get_path
 
 TEXT_EXPORT_ENABLED = bool(CFG["text_export"]["enabled"])
@@ -27,12 +27,16 @@ def format_job(job: dict) -> str:
     return "\n".join(lines)
 
 
-def export_jobs_to_text(jobs, path=TEXT_EXPORT_PATH, min_score=75, record_in_blocklist=True):
+SINK = "txt"
+
+
+def export_jobs_to_text(jobs, path=TEXT_EXPORT_PATH, min_score=75, active_sinks=()):
     """Append new qualified jobs (score >= min_score, not blocklisted) to `path`; returns the exported URLs.
 
-    With record_in_blocklist, exported roles are blocklisted so later runs only append new ones.
+    Exported roles are recorded so later runs only append new ones; with other `active_sinks` (this run's
+    outputs) a role is blocklisted once they have it too, and is not appended again meanwhile.
     """
-    new_jobs = select_new_matches(jobs, min_score, verbose=False)
+    new_jobs = select_new_matches(jobs, min_score, verbose=False, sink=SINK)
     if not new_jobs:
         print(f"No new matches to export to {path}.")
         return []
@@ -43,7 +47,6 @@ def export_jobs_to_text(jobs, path=TEXT_EXPORT_PATH, min_score=75, record_in_blo
     with open(path, "a", encoding="utf-8") as f:
         f.write(header + "\n\n" + "\n\n".join(format_job(j) for j in new_jobs) + "\n\n")
 
-    if record_in_blocklist:
-        record_exported(new_jobs)
+    record_delivered(new_jobs, SINK, active_sinks)
     print(f"Exported {len(new_jobs)} new match(es) to {path}.")
     return [j["url"] for j in new_jobs]

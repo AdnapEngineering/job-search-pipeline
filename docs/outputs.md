@@ -68,7 +68,7 @@ APPLY: Strong skill alignment (keyword score 85%)
 
 Change `status` or add your own notes freely: an existing note is never overwritten. To get a table like the Notion database, create a Base (or a Dataview `TABLE company, role, match, status FROM #job-prospect SORT match DESC`). Each run also rewrites `<folder>/Job Search Run Summary.md` with the same counts, top matches and recent runs as the Notion Callout (`--no-obsidian-log` skips it).
 
-Written roles go into the same blocklists as Notion and the `.txt` export. When Notion is also on, Notion does the blocklisting, so a role that fails to reach Notion is retried next run (its Obsidian note is left as it is). `--check` reports whether the vault folder exists and is writable.
+Written roles go into the same blocklists as Notion and the `.txt` export. When several outputs are on, a role is blocklisted once every one of them has it: one that fails to reach Notion is retried there next run, and no output writes it twice (the waiting roles are kept in `data/delivered.json`, next to the blocklist). `--check` reports whether the vault folder exists and is writable.
 
 ## Without Notion
 
@@ -116,7 +116,7 @@ Each run appends a timestamped block containing only matches at or above `--min-
     Link: https://jobs.example.org/456
 ```
 
-Roles are matched by `company|title`, and also by JD text plus title, so the same posting under another company name (a brand and its parent, a reposter) is one role. Exported roles are added to the same URL and role blocklists (`data/blocklist.json`, `data/blocklist_roles.json`) that Notion sync uses, so a role is written once and reposts on other boards are skipped. If Notion or Obsidian is also active, that output handles the blocklisting instead, so a role that fails to reach it is retried on the next run (and may appear in the `.txt` again). To re-export everything from scratch, delete those two blocklist files.
+Roles are matched by `company|title`, and also by JD text plus title, so the same posting under another company name (a brand and its parent, a reposter) is one role. Exported roles are added to the same URL and role blocklists (`data/blocklist.json`, `data/blocklist_roles.json`) that Notion sync uses, so a role is written once and reposts on other boards are skipped. If Notion or Obsidian is also active, a role is blocklisted once every active output has it, so one that fails to reach Notion is retried there on the next run without being appended to the `.txt` again (roles waiting on an output are kept in `data/delivered.json`). To re-export everything from scratch, delete those two blocklist files.
 
 For other formats, `--md-output PATH` writes the full Markdown table (matches, manual reviews, AI skips, location drops, title-rule near misses, drop counts per rule), overwritten each run. `data/evaluated_jobs.json` holds the raw Stage 3 results as JSON for custom integrations.
 

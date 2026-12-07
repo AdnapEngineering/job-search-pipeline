@@ -9,7 +9,7 @@ import re
 import sys
 from datetime import UTC, datetime
 
-from job_search_pipeline.core.blocklist import record_exported, select_new_matches
+from job_search_pipeline.core.blocklist import record_delivered, select_new_matches
 from job_search_pipeline.core.config import CFG, atomic_write_text
 from job_search_pipeline.evaluate import skip_reason
 
@@ -81,12 +81,15 @@ def _write_new(path: str, content: str) -> bool:
         return False
 
 
-def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, record_in_blocklist=True):
+SINK = "obsidian"
+
+
+def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, active_sinks=()):
     """Write a note for each qualified job (score >= min_score, not blocklisted); returns their URLs.
 
     A note that already exists (from an interrupted run, or a same-named role) is left untouched, so
-    your edits to it (status, notes) are never lost. With record_in_blocklist, each written role is
-    blocklisted at once, so later runs only add new ones."""
+    your edits to it (status, notes) are never lost. Each written role is recorded at once, so later runs only
+    add new ones; with other `active_sinks` (this run's outputs) it is blocklisted once they have it too."""
     if not vault_path:
         print("Skipping Obsidian export: no obsidian.vault_path (or OBSIDIAN_VAULT) configured.", file=sys.stderr)
         return []
@@ -94,7 +97,7 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, r
         print(f"Skipping Obsidian export: vault folder {vault_path} does not exist.", file=sys.stderr)
         return []
 
-    candidates = select_new_matches(evaluated_jobs, min_score)
+    candidates = select_new_matches(evaluated_jobs, min_score, sink=SINK)
     print(f"Found {len(candidates)} jobs eligible for Obsidian export (Score >= {min_score}%, not blocked).")
     if not candidates:
         return []
@@ -116,8 +119,7 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, r
             print(f"{prefix} Could not write note {name!r}: {e}", file=sys.stderr)
             continue
         written.append(job)
-        if record_in_blocklist:
-            record_exported([job])
+        record_delivered([job], SINK, active_sinks)
         print(f"{prefix} {'Wrote' if created else 'Note already exists, kept'}: {name} ({job.get('score', 0)}%)")
 
     print(f"Obsidian export complete: {len(written)}/{len(candidates)} notes in {target}.")
