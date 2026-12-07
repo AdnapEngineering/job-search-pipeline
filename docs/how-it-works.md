@@ -58,7 +58,8 @@
 │      them as notes in an Obsidian vault, and/or appends them to a .txt log.│
 │    • Appends output URLs and company|title keys to persistent blocklists.  │
 │    • Updates the Notion Callout / Obsidian summary note, saves Markdown    │
-│      summary, and sends a push notification with source-health warnings.   │
+│      summary, and sends a push notification led by roles new this run,     │
+│      with source-health warnings.                                          │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 

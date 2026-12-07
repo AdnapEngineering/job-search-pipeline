@@ -23,15 +23,18 @@ from job_search_pipeline.core.config import (
     short_local_time,
 )
 from job_search_pipeline.core.locks import AlreadyRunning, run_lock
+from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.direct_links import (
     annotate_employer_locations,
     resolve_direct_links,
 )
 from job_search_pipeline.evaluate import evaluate_jobs, generate_markdown
 from job_search_pipeline.outputs.html_digest import (
+    DIGEST_STORE_PATH,
     HTML_DIGEST_ENABLED,
     HTML_DIGEST_PATH,
     HTML_DIGEST_URL,
+    update_store,
     write_digest,
 )
 from job_search_pipeline.outputs.notion import (
@@ -82,6 +85,7 @@ _SOURCE_LABELS = [
     ("hn", "HN"),
     ("remoteok", "Remote OK"),
 ]
+PRIORITY_LOW = 2
 PRIORITY_DEFAULT = 3
 PRIORITY_HIGH = 4
 NOTIFY_TOP_MATCHES = 5
@@ -346,10 +350,30 @@ def write_markdown(eval_results, path):
     print(f"\nSaved Markdown evaluation table to: {display_path(path)}")
 
 
+def track_matches(eval_results, synced_urls, exported_urls):
+    """Merge this run's matches into the match store (the digest's, kept even with the page off) and flag each
+    match `new` when no earlier run had it (a repost of a stored role is not new), or an output took it this
+    run. Returns (store, now)."""
+    before = load_json(DIGEST_STORE_PATH, default={})
+    before = set(before) if isinstance(before, dict) else set()
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    store = update_store(eval_results, synced_urls, exported_urls, now=now)
+    sent = {normalize_url(u) for u in [*synced_urls, *exported_urls]}
+    for job in eval_results.get("top_matches", []):
+        if job.get("url"):
+            key = normalize_url(job["url"])
+            rec = store.get(key) or {}
+            job["new"] = key in sent or (key not in before and not rec.get("previous_urls"))
+    return store, now
+
+
 def notify_results(eval_results, synced_urls, exported_urls, health, notion_enabled, min_score=80, digest_path=None,
                    obsidian_urls=()):
     top_matches = eval_results["top_matches"]
     tally = match_tally(top_matches, min_score)
+    # Matches not flagged by track_matches (a caller that skips it) count as new, as before
+    new = [j for j in top_matches if j.get("new", True)]
+    new_at = match_tally(new, min_score)["at_threshold"]
     manual_reviews = eval_results.get("manual_reviews", [])
     ai_skipped = eval_results.get("ai_skipped", [])
     location_filtered = eval_results.get("location_filtered", [])
@@ -358,6 +382,9 @@ def notify_results(eval_results, synced_urls, exported_urls, health, notion_enab
 
     lines = [f"{len(top_matches)} open match(es), {tally['at_threshold']} at {min_score}%+"
              + (f" ({len(synced_urls)} synced to Notion)." if notion_enabled else ".")]
+    if top_matches and len(new) < len(top_matches):
+        lines.append(f"{len(new)} new since the last run; {len(top_matches) - len(new)} still open from earlier runs."
+                     if new else "Nothing new since the last run.")
     if obsidian_urls:
         lines.append(f"{len(obsidian_urls)} new note(s) added to Obsidian.")
     if exported_urls:
@@ -382,25 +409,28 @@ def notify_results(eval_results, synced_urls, exported_urls, health, notion_enab
     if warnings or review_skipped:
         lines.append("")
         lines.extend(f"⚠️ {w}" for w in [*([review_skipped] if review_skipped else []), *warnings])
-    if top_matches:
-        lines.extend(["", "Top Matches:"])
-        for job in top_matches[:NOTIFY_TOP_MATCHES]:
+    if new:
+        lines.extend(["", "Top Matches:" if len(new) == len(top_matches) else "New Matches:"])
+        for job in new[:NOTIFY_TOP_MATCHES]:
             flag = " [third-party]" if job.get("third_party") else ""
             lines.append(f"• {job.get('company', 'Unknown')} — {job.get('title', 'Role')} ({job.get('score', 0)}%){flag}")
 
     # Headers must stay ASCII: requests encodes them as latin-1
     if not top_matches:
         title = "Job Search Complete: No Matches"
+    elif new_at:
+        title = f"Job Search: {new_at} New Match(es) at {min_score}%+"
     elif tally["at_threshold"]:
-        title = f"Job Search: {tally['at_threshold']} Match(es) at {min_score}%+"
+        title = f"Job Search: No New Matches at {min_score}%+ ({tally['at_threshold']} still open)"
     else:
         title = f"Job Search: No New Matches at {min_score}%+ ({len(top_matches)} below)"
     if review_skipped:
         title += " (AI review skipped)"
     if warnings:
         title += " (source warning)"
-    send_notification(title, "\n".join(lines), priority=PRIORITY_HIGH if warnings or review_skipped else PRIORITY_DEFAULT,
-                      click=HTML_DIGEST_URL if digest_path else "")
+    # Nothing new and nothing wrong: still sent, so a silent run is noticed, but at low priority (no sound on ntfy)
+    priority = PRIORITY_HIGH if warnings or review_skipped else PRIORITY_DEFAULT if new else PRIORITY_LOW
+    send_notification(title, "\n".join(lines), priority=priority, click=HTML_DIGEST_URL if digest_path else "")
 
 
 def step(name, enabled, skip_note="", banner_note="", banner=True):
@@ -511,11 +541,12 @@ def run(args):
         synced_urls = sync_jobs_to_notion(matches, min_score=args.min_score, active_sinks=active_sinks)
         print(f"Successfully synced {len(synced_urls)} new prospect(s) to Notion.")
 
-    # 6. HTML digest, Markdown summary and Notion / Obsidian run logs
+    # 6. Match store (what is new this run), HTML digest, Markdown summary and Notion / Obsidian run logs
+    store, now = track_matches(eval_results, synced_urls, [*exported_urls, *obsidian_urls])
     digest_path = html_digest_path(args)
     if step("Write HTML Digest", bool(digest_path)):
         write_digest(eval_results, synced_urls, [*exported_urls, *obsidian_urls], digest_path, min_score=args.min_score,
-                     spend=eval_results.get("ai_spend"))
+                     spend=eval_results.get("ai_spend"), store=store, now=now)
     if args.md_output:
         write_markdown(eval_results, args.md_output)
 

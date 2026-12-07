@@ -1,4 +1,4 @@
-# Outputs: Notion, Obsidian, text and HTML
+# Outputs: Notion, Obsidian, text, HTML and notifications
 
 [← README](../README.md)
 ## Notion
@@ -135,3 +135,9 @@ It lists matches in three groups: **New this run**, **Still open** (seen before 
 **Mark applied** and **Hide** remember your choice in that browser only (local storage), and follow the role when it is reposted; they do not change the pipeline's blocklists. The matches behind the page are kept in `paths.digest_store` (`data/digest_matches.json`), so the page keeps matches from earlier runs even though each run only finds new ones.
 
 To open the page from your phone, serve the folder (for example `python3 -m http.server -d data 8080` on your home network, or any static host) and set `html_digest.url` to its address. The push notification then opens the digest when tapped; without a `url`, the notification shows the file path.
+
+## Push notifications
+
+With `NOTIFY_URL` (or `notifications.notify_url`) set, every run sends one [ntfy](https://ntfy.sh) notification. It leads with what is **new**: roles no earlier run found, plus any sent to Notion, Obsidian or the `.txt` export on this run. Its title counts the new ones at your `min_score` ("Job Search: 2 New Match(es) at 80%+"), and it lists only new roles. Roles still open from earlier runs are counted on one line, not listed again, and a repost of one under a new URL is not new. A run that finds nothing new still sends, so a silent pipeline gets noticed, but titled "No New Matches" at low priority (no sound); source warnings and a skipped AI review keep high priority.
+
+What counts as seen comes from the digest's match store (`paths.digest_store`), which is kept even when the HTML page is off, so this works with every output turned off.
