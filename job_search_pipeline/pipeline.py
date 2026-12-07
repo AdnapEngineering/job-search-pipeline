@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 import requests
 
+from job_search_pipeline.core import source_history
 from job_search_pipeline.core.blocklist import (
     is_blocked,
     load_blocklist,
@@ -73,18 +74,7 @@ _SKILLS_CFG = CFG["skills_and_scoring"]
 _NOTIF_CFG = CFG["notifications"]
 
 FEED_STALE_HOURS = int(_SOURCES_CFG["feed_stale_hours"])
-_SOURCE_LABELS = [
-    ("linkedin", "LinkedIn"),
-    ("indeed", "Indeed"),
-    ("glassdoor", "Glassdoor"),
-    ("zip_recruiter", "ZipRecruiter"),
-    ("google", "Google Jobs"),
-    ("jobicy", "Jobicy"),
-    ("himalayas", "Himalayas"),
-    ("wwr", "WWR"),
-    ("hn", "HN"),
-    ("remoteok", "Remote OK"),
-]
+_SOURCE_LABELS = [(k, label) for k, label in source_history.SOURCE_LABELS if k != "github_feed"]
 PRIORITY_LOW = 2
 PRIORITY_DEFAULT = 3
 PRIORITY_HIGH = 4
@@ -225,6 +215,7 @@ COMMANDS_HELP = """commands (before any flags):
   rescore                  re-score the postings already fetched, after a skills or scoring edit
   dismiss URL ...          never show these roles (or their reposts) again; --undo reverses
   applied URL ...          dismiss them and remember the company as applied to; --undo reverses
+  sources [--runs N]       rows, matches and blocks per source over the last runs (default 14)
 
 first-run and rescore accept the flags below too, e.g. `job-search rescore --min-score 70`."""
 
@@ -470,6 +461,18 @@ def record_source_health(eval_results):
     return health
 
 
+def record_source_history(eval_results, min_score):
+    """Append this run's per-source rows and matches to the source history (`job-search sources` reads it)."""
+    stats = load_json(SOURCE_STATS_PATH)
+    if not isinstance(stats, dict):
+        return
+    enriched = load_json(ENRICHED_JOBS, default=[])
+    entry = source_history.run_entry(stats, eval_results.get("top_matches", []), eval_results.get("ai_skipped", []),
+                                     enriched if isinstance(enriched, list) else [], min_score,
+                                     datetime.now(UTC).isoformat(timespec="seconds"))
+    source_history.record(entry)
+
+
 FEW_MATCHES = 5
 
 
@@ -531,6 +534,9 @@ def run(args):
         ai_review(eval_results, args.review_min_score, triage_model=args.triage_model)
     matches = eval_results["top_matches"]
     print_match_summary(eval_results, args.min_score)
+    # Before direct links re-point job-board URLs: matches are attributed to a source by their fetched URL
+    if health is not None:
+        record_source_history(eval_results, args.min_score)
 
     # Glassdoor (resolve_direct_hosts) links on roles about to be written point at the employer's posting
     if resolve_direct_links(matches, args.min_score):
