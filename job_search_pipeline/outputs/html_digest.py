@@ -2,13 +2,15 @@
 
 Every run merges its open matches into a small store (`digest_matches.json`) and rewrites the page,
 so matches from earlier runs stay listed (marked "earlier") for `html_digest.keep_days` days after
-they were last seen. Open the page in any browser; it works offline from `file://`. Marking a match
+they were last seen. A repost of a stored role under a new URL (same company and title, or the same
+description) takes over the earlier card instead of showing up as new. Open the page in any browser; it works offline from `file://`. Marking a match
 applied or hidden is remembered in that browser only.
 """
 import html
 import json
 from datetime import UTC, datetime, timedelta
 
+from job_search_pipeline.core.blocklist import job_keys, role_key
 from job_search_pipeline.core.config import (
     CFG,
     atomic_write_json,
@@ -26,6 +28,7 @@ DIGEST_STORE_PATH = get_path("digest_store")
 HTML_DIGEST_URL = str(_DIGEST_CFG.get("url") or "")
 KEEP_DAYS = int(_DIGEST_CFG["keep_days"])
 ROW_LIMIT = 200
+PREVIOUS_URLS_KEEP = 5
 
 _MATCH_FIELDS = ("company", "title", "location", "posted", "score", "keyword_score", "verdict", "blockers",
                  "third_party", "review_failed", "review_deferred")
@@ -52,24 +55,45 @@ def _match_record(job, now, synced, exported):
     return rec
 
 
+def _record_keys(rec):
+    """The role keys a stored record is known by; records saved before keys were stored fall back to company|title."""
+    return set(rec.get("keys") or []) | {role_key(rec.get("company"), rec.get("title"))} - {""}
+
+
 def update_store(eval_results, synced_urls=(), exported_urls=(), now=None):
     """Merge this run's open matches into the store and return it (keyed by canonical URL).
 
-    Matches not seen this run keep their last record until KEEP_DAYS after they were last seen."""
+    A match whose URL is new but whose role keys (company|title, description key) belong to a stored record not
+    seen this run is a repost: it takes over that record, keeping its first_seen and listing the old URL in
+    previous_urls. Matches not seen this run keep their last record until KEEP_DAYS after they were last seen."""
     now = now or datetime.now(UTC).isoformat(timespec="seconds")
     store = load_json(DIGEST_STORE_PATH, default={})
     if not isinstance(store, dict):
         store = {}
     synced = {normalize_url(u) for u in synced_urls}
     exported = {normalize_url(u) for u in exported_urls}
-    for job in eval_results.get("top_matches", []):
-        if not job.get("url"):
-            continue
-        key = normalize_url(job["url"])
-        old = store.get(key) or {}
+    jobs = [(normalize_url(job["url"]), job) for job in eval_results.get("top_matches", []) if job.get("url")]
+    # URLs already stored first, so a record still open under its own URL is never taken over by a repost
+    seen_now = {key for key, _ in jobs if key in store}
+    for key, job in sorted(jobs, key=lambda kj: kj[0] not in store):
+        old = store.get(key)
+        previous = []
+        if old is None:
+            keys = job_keys(job)
+            moved = next((k for k, rec in store.items() if k not in seen_now and isinstance(rec, dict)
+                          and keys & _record_keys(rec)), None) if keys else None
+            if moved:
+                old = store.pop(moved)
+                previous = [moved, *[u for u in old.get("previous_urls") or [] if u != key]][:PREVIOUS_URLS_KEEP]
+        old = old or {}
+        previous = previous or old.get("previous_urls") or []
         rec = _match_record(job, now, key in synced or old.get("synced"), key in exported or old.get("exported"))
         rec["first_seen"] = old.get("first_seen") or now
+        rec["keys"] = sorted(job_keys(job))
+        if previous:
+            rec["previous_urls"] = previous
         store[key] = rec
+        seen_now.add(key)
     cutoff = (datetime.fromisoformat(now) - timedelta(days=KEEP_DAYS)).isoformat(timespec="seconds")
     store = {k: v for k, v in store.items() if isinstance(v, dict) and str(v.get("last_seen", "")) >= cutoff}
     atomic_write_json(DIGEST_STORE_PATH, store, indent=1)
@@ -236,6 +260,18 @@ summary { cursor: pointer; font-weight: 600; }
   var marks = {};
   try { marks = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { marks = {}; }
   function saveMarks() { try { localStorage.setItem(KEY, JSON.stringify(marks)); } catch (e) {} }
+  // A mark set on a card before it was reposted under a new URL still applies to it
+  function markOf(m) {
+    if (marks[m.url]) return marks[m.url];
+    var prev = (m.previous_urls || []).filter(function (u) { return marks[u]; });
+    return prev.length ? marks[prev[0]] : "";
+  }
+  function setMark(m, kind) {
+    var had = markOf(m) === kind;
+    (m.previous_urls || []).forEach(function (u) { delete marks[u]; });
+    if (had) delete marks[m.url]; else marks[m.url] = kind;
+    saveMarks();
+  }
 
   function el(tag, attrs, kids) {
     var n = document.createElement(tag);
@@ -275,7 +311,7 @@ summary { cursor: pointer; font-weight: 600; }
   stats.forEach(function (p) { document.getElementById("stats").appendChild(el("div", {cls: "stat"}, [el("b", {text: String(p[0])}), el("span", {text: p[1]})])); });
 
   function card(m) {
-    var mark = marks[m.url] || "";
+    var mark = markOf(m);
     var sub = el("div", {cls: "sub"}, [
       m.location ? el("span", {text: m.location}) : null,
       m.posted ? el("span", {text: "Posted " + m.posted}) : null,
@@ -284,12 +320,14 @@ summary { cursor: pointer; font-weight: 600; }
       m.verdict ? el("span", {cls: "badge", text: m.verdict.toUpperCase()}) : null,
       m.third_party ? el("span", {cls: "badge", text: "Third-party poster"}) : null,
       m.synced ? el("span", {cls: "badge", text: "In Notion"}) : null,
+      (m.previous_urls || []).length ? el("span", {cls: "badge", text: "Reposted",
+        title: "Seen before under " + m.previous_urls.join(", ")}) : null,
       m.review_failed ? el("span", {cls: "badge", text: m.review_deferred ? "Review deferred" : "Review failed"}) : null
     ]);
     var chips = (m.blockers || []).length ? el("div", {cls: "chips"}, m.blockers.map(function (b) { return el("span", {cls: "chip gap", text: b}); })) : null;
     function toggle(kind, label) {
       var b = el("button", {type: "button", "aria-pressed": String(mark === kind), text: label});
-      b.addEventListener("click", function () { if (marks[m.url] === kind) delete marks[m.url]; else marks[m.url] = kind; saveMarks(); render(); });
+      b.addEventListener("click", function () { setMark(m, kind); render(); });
       return b;
     }
     var actions = el("div", {cls: "actions"}, [safeUrl(m.url) ? link(m.url, "Open posting ↗") : null,
@@ -308,7 +346,7 @@ summary { cursor: pointer; font-weight: 600; }
     var min = +document.getElementById("min").value;
     if (m.score < min) return false;
     if (document.getElementById("no3p").checked && m.third_party) return false;
-    if (marks[m.url] === "hidden" && !document.getElementById("showHidden").checked) return false;
+    if (markOf(m) === "hidden" && !document.getElementById("showHidden").checked) return false;
     if (q) {
       var hay = [m.company, m.title, m.location, m.reason, (m.blockers || []).join(" ")].join(" ").toLowerCase();
       if (hay.indexOf(q) < 0) return false;
@@ -318,7 +356,7 @@ summary { cursor: pointer; font-weight: 600; }
 
   function section(host, label, note, items) {
     var shown = items.filter(visible).sort(function (a, b) {
-      return ((marks[a.url] === "applied") - (marks[b.url] === "applied")) || (b.score - a.score);
+      return ((markOf(a) === "applied") - (markOf(b) === "applied")) || (b.score - a.score);
     });
     host.appendChild(el("h2", null, [label, el("small", {text: shown.length + (shown.length !== items.length ? " of " + items.length : "") + (note ? " · " + note : "")})]));
     if (!shown.length) host.appendChild(el("div", {cls: "empty", text: items.length ? "Nothing matches the filters." : "None."}));
@@ -331,7 +369,7 @@ summary { cursor: pointer; font-weight: 600; }
     var earlier = D.matches.filter(function (m) { return m.last_seen !== D.generated; });
     section(host, "New this run", "", fresh);
     section(host, "Still open", "seen in earlier runs and again now", openOld);
-    section(host, "Earlier", "not in this run: closed, reposted, or already sent on; kept " + D.keep_days + " days", earlier);
+    section(host, "Earlier", "not in this run: closed or already sent on; kept " + D.keep_days + " days", earlier);
   }
 
   function table(label, rows, cols, total) {
