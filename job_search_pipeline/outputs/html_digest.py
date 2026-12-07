@@ -4,13 +4,19 @@ Every run merges its open matches into a small store (`digest_matches.json`) and
 so matches from earlier runs stay listed (marked "earlier") for `html_digest.keep_days` days after
 they were last seen. A repost of a stored role under a new URL (same company and title, or the same
 description) takes over the earlier card instead of showing up as new. Open the page in any browser; it works offline from `file://`. Marking a match
-applied or hidden is remembered in that browser only.
+applied or hidden is remembered in that browser only, until `job-search dismiss` / `applied` saves it in the
+store (the page lists the commands for marks not saved yet).
 """
 import html
 import json
 from datetime import UTC, datetime, timedelta
 
-from job_search_pipeline.core.blocklist import job_keys, role_key
+from job_search_pipeline.core.blocklist import (
+    applied_company,
+    job_keys,
+    load_applied_companies,
+    role_key,
+)
 from job_search_pipeline.core.config import (
     CFG,
     atomic_write_json,
@@ -72,6 +78,7 @@ def update_store(eval_results, synced_urls=(), exported_urls=(), now=None):
         store = {}
     synced = {normalize_url(u) for u in synced_urls}
     exported = {normalize_url(u) for u in exported_urls}
+    applied = load_applied_companies()
     jobs = [(normalize_url(job["url"]), job) for job in eval_results.get("top_matches", []) if job.get("url")]
     # URLs already stored first, so a record still open under its own URL is never taken over by a repost
     seen_now = {key for key, _ in jobs if key in store}
@@ -90,6 +97,10 @@ def update_store(eval_results, synced_urls=(), exported_urls=(), now=None):
         rec = _match_record(job, now, key in synced or old.get("synced"), key in exported or old.get("exported"))
         rec["first_seen"] = old.get("first_seen") or now
         rec["keys"] = sorted(job_keys(job))
+        if old.get("status"):  # set by `job-search dismiss` / `applied`
+            rec["status"] = old["status"]
+        if company := applied_company(job, applied):
+            rec["applied_company"] = company
         if previous:
             rec["previous_urls"] = previous
         store[key] = rec
@@ -223,6 +234,10 @@ a { color: var(--accent); }
 .actions a { background: var(--accent); border-color: var(--accent); color: var(--surface); }
 .actions button[aria-pressed=true] { background: var(--chip); font-weight: 600; }
 .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
+.pending { background: var(--surface); border: 1px dashed var(--accent); border-radius: 10px; padding: 10px 12px; margin: 12px 0; font-size: 14px; }
+.pending pre { margin: 8px 0 0; padding: 8px; background: var(--chip); border-radius: 8px; font-size: 12px;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.pending .actions { margin-top: 8px; }
 details { margin: 12px 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
 summary { cursor: pointer; font-weight: 600; }
 .tbl { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
@@ -250,6 +265,7 @@ summary { cursor: pointer; font-weight: 600; }
     <label><input type="checkbox" id="no3p"> Hide third-party</label>
     <label><input type="checkbox" id="showHidden"> Show hidden</label>
   </div>
+  <div id="pending"></div>
   <section id="lists"></section>
   <section id="extra"></section>
   <p class="meta" id="foot"></p>
@@ -263,17 +279,47 @@ summary { cursor: pointer; font-weight: 600; }
   var marks = {};
   try { marks = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { marks = {}; }
   function saveMarks() { try { localStorage.setItem(KEY, JSON.stringify(marks)); } catch (e) {} }
-  // A mark set on a card before it was reposted under a new URL still applies to it
-  function markOf(m) {
+  // `job-search dismiss` / `applied` save the choice in the match store, for every browser
+  function savedMark(m) { return m.status === "dismissed" ? "hidden" : m.status === "applied" ? "applied" : ""; }
+  // A mark set in this browser wins ("none" clears a saved one); one set before a repost still applies to it
+  function localMark(m) {
     if (marks[m.url]) return marks[m.url];
     var prev = (m.previous_urls || []).filter(function (u) { return marks[u]; });
     return prev.length ? marks[prev[0]] : "";
   }
+  function markOf(m) { var l = localMark(m); return l === "none" ? "" : l || savedMark(m); }
   function setMark(m, kind) {
     var had = markOf(m) === kind;
     (m.previous_urls || []).forEach(function (u) { delete marks[u]; });
-    if (had) delete marks[m.url]; else marks[m.url] = kind;
+    if (!had) marks[m.url] = kind;
+    else if (savedMark(m) === kind) marks[m.url] = "none";
+    else delete marks[m.url];
     saveMarks();
+  }
+  function shellQuote(u) { return "'" + String(u).replace(/'/g, "'\\''") + "'"; }
+  // Marks made only in this browser, as the commands that make them stick everywhere
+  function pendingCommands() {
+    var todo = {hidden: [], applied: [], undo_hidden: [], undo_applied: []};
+    D.matches.forEach(function (m) {
+      var l = localMark(m), saved = savedMark(m);
+      if ((l === "hidden" || l === "applied") && saved !== l) todo[l].push(shellQuote(m.url));
+      if (l && saved && l !== saved) todo["undo_" + saved].push(shellQuote(m.url));
+    });
+    var cmds = [];
+    if (todo.undo_hidden.length) cmds.push("uv run job-search dismiss --undo " + todo.undo_hidden.join(" "));
+    if (todo.undo_applied.length) cmds.push("uv run job-search applied --undo " + todo.undo_applied.join(" "));
+    if (todo.hidden.length) cmds.push("uv run job-search dismiss " + todo.hidden.join(" "));
+    if (todo.applied.length) cmds.push("uv run job-search applied " + todo.applied.join(" "));
+    return cmds;
+  }
+  function copyText(text, button) {
+    function done() { button.textContent = "Copied ✓"; setTimeout(function () { button.textContent = "Copy"; }, 1500); }
+    function fallback() {
+      var t = el("textarea"); t.value = text; document.body.appendChild(t); t.select();
+      try { document.execCommand("copy"); done(); } catch (e) {} document.body.removeChild(t);
+    }
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
   }
 
   function el(tag, attrs, kids) {
@@ -323,6 +369,7 @@ summary { cursor: pointer; font-weight: 600; }
       m.verdict ? el("span", {cls: "badge", text: m.verdict.toUpperCase()}) : null,
       m.third_party ? el("span", {cls: "badge", text: "Third-party poster"}) : null,
       m.synced ? el("span", {cls: "badge", text: "In Notion"}) : null,
+      m.applied_company ? el("span", {cls: "badge", text: "Applied at " + title(m.applied_company) + " before"}) : null,
       (m.previous_urls || []).length ? el("span", {cls: "badge", text: "Reposted",
         title: "Seen before under " + m.previous_urls.join(", ")}) : null,
       m.review_failed ? el("span", {cls: "badge", text: m.review_deferred ? "Review deferred" : "Review failed"}) : null
@@ -366,7 +413,21 @@ summary { cursor: pointer; font-weight: 600; }
     shown.forEach(function (m) { host.appendChild(card(m)); });
   }
 
+  function renderPending() {
+    var host = document.getElementById("pending"); host.textContent = "";
+    var cmds = pendingCommands();
+    if (!cmds.length) return;
+    var text = cmds.join("\n");
+    var copy = el("button", {type: "button", text: "Copy"});
+    copy.addEventListener("click", function () { copyText(text, copy); });
+    host.appendChild(el("div", {cls: "pending"}, [
+      el("div", {text: "Your applied / hidden marks live in this browser only. To make them stick (every browser, and " +
+        "later runs skip these roles and their reposts), run this in the pipeline folder:"}),
+      el("pre", {text: text}), el("div", {cls: "actions"}, [copy])]));
+  }
+
   function render() {
+    renderPending();
     var host = document.getElementById("lists"); host.textContent = "";
     var openOld = current.filter(function (m) { return m.first_seen !== D.generated; });
     var earlier = D.matches.filter(function (m) { return m.last_seen !== D.generated; });
@@ -408,7 +469,7 @@ summary { cursor: pointer; font-weight: 600; }
     foot.push("AI review caps: " + Object.keys(D.spend.caps).map(function (k) { return D.spend.caps[k] + " " + k; }).join(", ") +
       (D.spend.deferred ? " · " + D.spend.deferred + " deferred by the " + D.spend.stopped_by + " cap" : ""));
   }
-  foot.push("Applied / hidden marks are saved in this browser only.");
+  foot.push("Applied / hidden marks are saved in this browser only, unless saved with job-search dismiss / applied.");
   document.getElementById("foot").textContent = foot.join(" · ");
 
   ["q", "min", "no3p", "showHidden"].forEach(function (id) { document.getElementById(id).addEventListener("input", render); });
