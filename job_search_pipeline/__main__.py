@@ -1,7 +1,8 @@
 """`job-search` (or `python3 -m job_search_pipeline`) runs the whole pipeline; see pipeline.py for the flags.
 
 `job-search setup` creates a starter config.json, `job-search --check` checks the setup, and `job-search dismiss` /
-`job-search applied` blocklist roles (commands/marks.py). Both run before the
+`job-search applied` blocklist roles (commands/marks.py). `job-search first-run` and `job-search rescore` are short
+names for the flag sets in SHORTCUTS. Both run before the
 pipeline modules are imported: those compile the config's regexes and import every dependency at import time, so a
 typo in a pattern or a missing package would otherwise stop the very commands meant to diagnose it.
 """
@@ -10,9 +11,17 @@ import sys
 
 from job_search_pipeline.core.env import load_env_files
 
+# Short names for the flag combinations the docs suggest; flags after the name are passed through
+SHORTCUTS = {
+    "first-run": ["--no-notion", "--no-llm-review", "--no-notify"],
+    "rescore": ["--skip-fetch", "--skip-scrape", "--no-notion", "--no-llm-review", "--no-notify"],
+}
+
 
 def main():
     argv = sys.argv[1:]
+    if argv[:1] and argv[0] in SHORTCUTS:
+        argv = SHORTCUTS[argv[0]] + argv[1:]
     if argv[:1] == ["setup"]:
         from job_search_pipeline.commands.setup import main as setup
         sys.exit(setup(argv[1:]))
@@ -33,7 +42,7 @@ def main():
         if (e.name or "").startswith("job_search_pipeline"):
             raise
         sys.exit(f"Missing dependency {e.name!r}. Run `uv sync` (or `pip install -e .` inside a virtualenv).")
-    run()
+    run(argv)
 
 
 if __name__ == "__main__":

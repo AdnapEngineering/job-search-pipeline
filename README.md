@@ -73,7 +73,7 @@ uv run job-search setup
 
 ```bash
 uv run job-search --check
-uv run job-search --no-notion --no-llm-review --no-notify
+uv run job-search first-run     # a search with Notion, the AI review and notifications off
 ```
 
 The check may warn that optional AI features are missing; that is fine for this first search. The search streams about 1.3 million job-board rows and usually takes **several minutes**: leave it running until it prints `Pipeline complete.` Then open `data/digest.html` in your browser: `open data/digest.html` on macOS, `explorer.exe "$(wslpath -w data/digest.html)"` on Windows (WSL), `xdg-open data/digest.html` on Linux.
@@ -92,7 +92,7 @@ uv run job-search setup --add-nearby "Round Rock, Cedar Park"   # more cities th
 
 Titles are separated by commas, so leave commas out of a title: spaces and punctuation between words are interchangeable, and "Software Engineer Full Stack" also finds "Software Engineer, Full Stack" and "Software Engineer - Full Stack". Local city names skip same-named cities in other states ("Portland" for Portland, OR skips "Portland, ME"); for a nearby city in another state, put its state after it ("Vancouver, WA").
 
-Each keeps a copy of the previous config in `config.json.bak`. New skills can be re-scored in seconds against the postings already fetched (`uv run job-search --skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`); new titles or cities need a full search. See [Configuration](docs/configuration.md) for every other rule, or to search outside the US.
+Each keeps a copy of the previous config in `config.json.bak`. New skills can be re-scored in seconds against the postings already fetched (`uv run job-search rescore`); new titles or cities need a full search. See [Configuration](docs/configuration.md) for every other rule, or to search outside the US.
 
 ---
 

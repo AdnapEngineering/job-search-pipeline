@@ -48,7 +48,7 @@ Setup exits with `2` and a message on bad input, and `1` if a config already exi
 
 ```bash
 uv run job-search --check
-mkdir -p data && uv run job-search --no-notion --no-llm-review --no-notify > data/first_run.log 2>&1   # in the background
+mkdir -p data && uv run job-search first-run > data/first_run.log 2>&1   # in the background
 ```
 
 Do this before the profile: the first search needs no profile, no AI and no accounts, so the person sees real matches within minutes. Warnings about missing optional AI features are fine here. **Use exactly that command for the first run**, not `./run_job_search.sh`: the wrapper also turns on the AI review, Notion and alerts once they are set up. (`--check` suggests the right one: the first-search command until a search has run.)
@@ -73,7 +73,7 @@ A hand-written `hn_role_pattern` or `jd_local_metro_pattern` is left alone, with
 **Which changes need a new fetch.** Titles, location and the pay floor are applied in Stage 1, during the fetch, so they need a full run (several minutes; any config change also makes the next full run re-download the ATS feed instead of using its cache). Skills, scoring weights and the Stage 3 drop rules only need a re-score of the postings already fetched, which takes seconds:
 
 ```bash
-uv run job-search --skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify
+uv run job-search rescore
 ```
 
 ### 4. Draft `candidate_profile.md` (for AI review)

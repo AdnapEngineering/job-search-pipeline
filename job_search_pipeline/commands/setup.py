@@ -40,7 +40,7 @@ _WORD_GAP = r"[\s,:/|()\u2013\u2014-]+"
 _COMPOUND_RE = re.compile(r"\b(full)[\s-]?(stack)\b|\b(front|back)[\s-]?(end)\b")
 _COMPOUND_PATTERNS = {"fullstack": r"full[\s-]?stack", "frontend": r"front[\s-]?end", "backend": r"back[\s-]?end"}
 GOOD_SKILL_COUNT = 6
-FIRST_SEARCH = "uv run job-search --no-notion --no-llm-review --no-notify"
+FIRST_SEARCH = "uv run job-search first-run"
 
 
 def _flexible(text):
@@ -450,7 +450,7 @@ def _extend(parser, args, path):
     backup = save_config(path, updated)
     print(f"\nSaved {path} (previous version in {os.path.basename(backup)}).")
     print("Title and city changes need a full search to take effect; skill changes can be re-scored in seconds "
-          "with `uv run job-search --skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`.")
+          "with `uv run job-search rescore`.")
     return 0
 
 
