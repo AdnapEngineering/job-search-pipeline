@@ -11,7 +11,7 @@ Your search settings live in `config.json`, which guided setup creates for you. 
 
 Every run also writes a page of matches you can open in a browser, with no account needed. This one uses made-up data:
 
-![The HTML digest: stat tiles, search and filters, and match cards with Match %, AI verdict, reason, gap chips and badges](docs/digest.png)
+![The HTML digest: stat tiles, search and filters, and match cards with Match %, AI verdict, reason, gap chips and badges, grouped into new this run, still open and earlier](docs/digest.png)
 
 ---
 
