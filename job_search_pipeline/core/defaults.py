@@ -168,6 +168,7 @@ DEFAULTS = {
         "top_yoe_penalty": 10,
         "reject_clearance": True,
         "clearance_ignore_terms": [],
+        "clearance_obtainable_ok": False,
         "reject_foreign_language_req": True,
     },
     "titles": {

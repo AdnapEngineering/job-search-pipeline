@@ -390,6 +390,22 @@ _AVOID_KEYWORDS_PATTERN = re.compile(
 _CLEARANCE_NEGATION_RE = re.compile(r"\b(?:no|not|without|doesn't|does not)\b[^.\n]{0,25}$")
 # Matched clearance wording to let through, e.g. ["public trust"] (a background check, not a clearance)
 _CLEARANCE_IGNORE_TERMS = {t.lower() for t in (_EXP_CFG.get("clearance_ignore_terms") or [])}
+# clearance_obtainable_ok: let through a clearance the candidate would obtain later ("willingness to pursue
+# security clearance", "ability to obtain a secret clearance", "active clearance or the ability to obtain one"),
+# while one that must already be held ("must hold an active TS/SCI") still rejects
+_CLEARANCE_OBTAINABLE_OK = bool(_EXP_CFG.get("clearance_obtainable_ok"))
+_CLEARANCE_OBTAIN_CUE_RE = re.compile(
+    r"\b(?:willing(?:ness)?|pursue|obtain(?:ing)?|eligib(?:le|ility)|(?:able|ability) to (?:get|be granted))\b")
+_CLEARANCE_OR_OBTAIN_RE = re.compile(
+    r"^[^.\n]{0,30}\bor (?:the )?(?:ability|able|willing(?:ness)?|eligib(?:le|ility)) to (?:obtain|get|pursue)\b")
+
+
+def _clearance_obtainable(text, m):
+    """True when the clearance at match `m` is one to obtain later, not one already held."""
+    before = text[max(0, m.start() - 80):m.start()]
+    before = re.split(r"[.\n]", before)[-1]  # same sentence or bullet only
+    return bool(_CLEARANCE_OBTAIN_CUE_RE.search(before + m.group(0))
+                or _CLEARANCE_OR_OBTAIN_RE.search(text[m.end():m.end() + 80]))
 
 
 def _clearance_hit(text):
@@ -399,7 +415,8 @@ def _clearance_hit(text):
     for m in _AVOID_KEYWORDS_PATTERN.finditer(text):
         if (m.group(0) not in _CLEARANCE_IGNORE_TERMS
                 and not _CLEARANCE_NEGATION_RE.search(text[max(0, m.start() - 40):m.start()])
-                and not _in_soft_section(text, m.start())):  # "Ways to stand out: active clearance"
+                and not _in_soft_section(text, m.start())  # "Ways to stand out: active clearance"
+                and not (_CLEARANCE_OBTAINABLE_OK and _clearance_obtainable(text, m))):
             return m.group(0)
     return ''
 
