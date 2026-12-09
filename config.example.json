@@ -223,6 +223,7 @@
     "top_yoe_penalty": 10,
     "reject_clearance": true,
     "clearance_ignore_terms": [],
+    "clearance_obtainable_ok": false,
     "reject_foreign_language_req": true
   },
   "titles": {

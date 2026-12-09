@@ -203,6 +203,25 @@ class ClearanceTests(unittest.TestCase):
             self.assertFalse(ev._clearance_hit("must be able to obtain a public trust"))
             self.assertTrue(ev._clearance_hit("public trust today, ts/sci within a year"))
 
+    def test_obtainable_clearances_pass_when_enabled_but_held_ones_still_reject(self):
+        cases = {
+            "us citizenship, with willingness to pursue security clearance in the future": False,
+            "ability to obtain a secret clearance": False,
+            "must be able to obtain and maintain a dod clearance": False,
+            "an active security clearance or the ability to obtain one": False,
+            "eligible for a security clearance": False,
+            "must hold an active ts/sci with polygraph": True,
+            "an active security clearance is required.": True,
+            "public trust today, ts/sci within a year": True,
+        }
+        with unittest.mock.patch.object(ev, "_CLEARANCE_OBTAINABLE_OK", True):
+            for text, want in cases.items():
+                with self.subTest(text=text):
+                    self.assertEqual(bool(ev._clearance_hit(text)), want)
+
+    def test_obtainable_clearances_still_reject_by_default(self):
+        self.assertTrue(ev._clearance_hit("willingness to pursue security clearance in the future"))
+
 
 if __name__ == "__main__":
     unittest.main()
