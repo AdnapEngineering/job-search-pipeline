@@ -18,11 +18,11 @@ from job_search_pipeline.outputs.html_digest import DIGEST_STORE_PATH
 
 
 class _Res:
-    def __init__(self, status_code, headers=None):
-        self.status_code, self.headers, self.text = status_code, headers or {}, ""
+    def __init__(self, status_code, headers=None, text="", payload=None):
+        self.status_code, self.headers, self.text, self._payload = status_code, headers or {}, text, payload
 
     def json(self):
-        return {}
+        return self._payload or {}
 
 
 def match(n, score=90, **extra):
@@ -99,6 +99,89 @@ class NotionSyncTests(_Base):
         job = match(1, reason="[Third-party poster] APPLY: fits", third_party=True)
         props = sync._build_notion_payload(job, "db")["properties"]
         self.assertTrue(props["Why It Matches"]["rich_text"][0]["text"]["content"].startswith("[Third-party poster]"))
+
+
+class OptionalPropertyTests(_Base):
+    MISSING = ('{"object":"error","status":400,"code":"validation_error",'
+               '"message":"Originally Posted is not a property that exists."}')
+
+    def test_a_database_without_the_optional_column_still_syncs(self):
+        # Every match carries "posted", so every page used to fail with 400 on such a database,
+        # though the docs and --check call the column optional
+        sent = []
+
+        def post(url, json=None, **kwargs):
+            sent.append(json["properties"])
+            return _Res(400, text=self.MISSING) if "Originally Posted" in json["properties"] else _Res(200)
+
+        jobs = [match(1, posted="2026-12-01"), match(2, posted="2026-12-02")]
+        with patch.object(sync._session, "post", side_effect=post):
+            urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80)
+        self.assertEqual(urls, ["https://example.com/jobs/1", "https://example.com/jobs/2"])
+        self.assertEqual(len(sent), 3)  # one refused try, then the column is left out for the rest of the run
+        self.assertNotIn("Originally Posted", sent[2])
+        self.assertIn("Originally Posted", self.err.getvalue())
+
+    def test_other_bad_payloads_are_not_retried(self):
+        with patch.object(sync._session, "post", return_value=_Res(400, text='{"message":"Link is not a url"}')) as post:
+            urls = sync.sync_jobs_to_notion([match(1, posted="2026-12-01")], database_id="db", min_score=80)
+        self.assertEqual((urls, post.call_count), ([], 1))
+
+    def test_the_optional_column_is_sent_when_the_database_has_it(self):
+        props = sync._build_notion_payload(match(1, posted="2026-12-01T10:00:00"), "db")["properties"]
+        self.assertEqual(props["Originally Posted"], {"date": {"start": "2026-12-01"}})
+
+
+class SummaryBlockTests(_Base):
+    RESULTS = {"top_matches": [match(1)], "total_evaluated": 1}
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config = os.path.join(tmp.name, "config.json")
+        atomic_write_json(self.config, {"notion": {"summary_block_id": "old-block"}})
+        for target, value in ((sync, "CONFIG_PATH"), (sync, "RUN_HISTORY_PATH")):
+            self.quiet.enter_context(patch.object(target, value, self.config if value == "CONFIG_PATH"
+                                                  else os.path.join(tmp.name, "history.json")))
+        self.quiet.enter_context(patch.object(sync, "DEFAULT_DB_ID", "db"))
+        self.quiet.enter_context(patch.object(sync, "_database_parent_page", return_value="parent-page"))
+
+    def run_summary(self, patch_reply):
+        created = _Res(200, payload={"results": [{"id": "new-block"}]})
+
+        def patched(url, **kwargs):
+            if url.endswith("/children"):
+                return created
+            if isinstance(patch_reply, Exception):
+                raise patch_reply
+            return patch_reply
+
+        with patch.object(sync._session, "patch", side_effect=patched) as call:
+            block = sync.log_run_summary_to_notion(self.RESULTS, [], min_score=80, history=[])
+        return block, [c.args[0] for c in call.call_args_list]
+
+    def test_an_existing_block_is_updated_in_place(self):
+        block, urls = self.run_summary(_Res(200))
+        self.assertEqual((block, len(urls)), ("old-block", 1))
+
+    def test_a_deleted_or_archived_block_is_recreated_and_remembered(self):
+        for reply in (_Res(404), _Res(400, text="Can't edit block that is archived.")):
+            with self.subTest(status=reply.status_code):
+                atomic_write_json(self.config, {"notion": {"summary_block_id": "old-block"}})
+                block, urls = self.run_summary(reply)
+                self.assertEqual(block, "new-block")
+                self.assertTrue(urls[-1].endswith("/blocks/parent-page/children"))
+                self.assertEqual(load_json(self.config)["notion"]["summary_block_id"], "new-block")
+
+    def test_a_transient_failure_does_not_create_a_duplicate_block(self):
+        # A 502 or a timeout used to add a second Callout and repoint config at it, leaving the old one stale
+        for reply in (_Res(502), _Res(429), sync.requests.Timeout("slow")):
+            with self.subTest(reply=reply):
+                block, urls = self.run_summary(reply)
+                self.assertIsNone(block)
+                self.assertEqual(len(urls), 1)
+                self.assertEqual(load_json(self.config)["notion"]["summary_block_id"], "old-block")
 
 
 class _Query:
