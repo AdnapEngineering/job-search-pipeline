@@ -79,8 +79,9 @@ def _rich_text(content: str) -> dict:
     return {"rich_text": [{"text": {"content": content}}]}
 
 
-def _build_notion_payload(job: dict, database_id: str) -> dict:
-    """Build the Notion page-create payload from a job dict."""
+def _build_notion_payload(job: dict, database_id: str, optional: bool = True) -> dict:
+    """Build the Notion page-create payload from a job dict. `optional=False` leaves out the
+    OPTIONAL_NOTION_PROPERTIES, for a database that doesn't have them."""
     first_seen = job.get("first_seen")
     date_str = first_seen[:10] if first_seen else datetime.now(UTC).strftime("%Y-%m-%d")
     why = " ".join(filter(None, [APPLIED_NOTE if job.get("applied_company") else "",
@@ -96,7 +97,7 @@ def _build_notion_payload(job: dict, database_id: str) -> dict:
         "Link": {"url": job.get("url", "")},
         "Date Posted": {"date": {"start": date_str}},
     }
-    if job.get("posted"):
+    if optional and job.get("posted"):
         properties["Originally Posted"] = {"date": {"start": job["posted"][:10]}}
     return {"parent": {"database_id": database_id}, "properties": properties}
 
@@ -156,6 +157,11 @@ def harvest_applied_companies(database_id, headers):
 SINK = "notion"
 
 
+def _missing_optional_property(res):
+    """True when Notion refused a page because the database lacks one of the OPTIONAL_NOTION_PROPERTIES."""
+    return res.status_code == 400 and any(name in (res.text or "") for name in OPTIONAL_NOTION_PROPERTIES)
+
+
 def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75, active_sinks=()):
     """Create a Notion page for each qualified job (score >= min_score); returns the URLs that were created.
     Each page is recorded as soon as it exists, so an interrupted run cannot create it again; with other
@@ -179,13 +185,19 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
 
     created = []
     total = len(candidates)
+    optional = True  # dropped for the rest of the run once the database turns out not to have them
 
     for idx, job in enumerate(candidates, 1):
         company = (job.get("company") or "Unknown").title()
         title = job.get("title") or "Unknown Role"
         prefix = f"[{idx}/{total}]"
         try:
-            res = _create_page(_build_notion_payload(job, database_id), headers)
+            res = _create_page(_build_notion_payload(job, database_id, optional), headers)
+            if optional and _missing_optional_property(res):
+                optional = False
+                print(f"Notion database has no {', '.join(OPTIONAL_NOTION_PROPERTIES)} property; "
+                      "syncing without it.", file=sys.stderr)
+                res = _create_page(_build_notion_payload(job, database_id, optional), headers)
             if res.status_code in (200, 201):
                 created.append(job)
                 record_delivered([job], SINK, active_sinks)
@@ -329,17 +341,30 @@ def record_run(eval_results, synced_urls, min_score=80) -> list[dict]:
     return previous
 
 
-def _update_summary_block(block_id, rich_text, headers) -> bool:
+def _summary_block_gone(res) -> bool:
+    """True when Notion says the saved summary block no longer exists (deleted, or archived in the trash)."""
+    return res.status_code == 404 or (res.status_code == 400 and "archived" in (res.text or "").lower())
+
+
+def _update_summary_block(block_id, rich_text, headers) -> str:
+    """'updated', 'gone' (the block was deleted, so a new one is needed) or 'failed' (a transient error:
+    creating a new block then would leave the old one on the page as a stale duplicate)."""
     try:
         res = _session.patch(f"{NOTION_API}/blocks/{block_id}", headers=headers,
                              json={"callout": {"rich_text": rich_text}}, timeout=REQUEST_TIMEOUT)
         if res.status_code in (200, 201):
             print(f"[Notion Log] Run summary updated in Notion (block {block_id}).")
-            return True
-        print(f"[Notion Log] Existing summary block returned {res.status_code}. Re-creating block...", file=sys.stderr)
+            return "updated"
+        if _summary_block_gone(res):
+            print(f"[Notion Log] Summary block {block_id} no longer exists ({res.status_code}). Re-creating it...",
+                  file=sys.stderr)
+            return "gone"
+        print(f"[Notion Log] Could not update summary block {block_id} ({res.status_code}); "
+              "leaving it until the next run.", file=sys.stderr)
     except requests.RequestException as e:
-        print(f"[Notion Log] Failed to update block {block_id}: {e}", file=sys.stderr)
-    return False
+        print(f"[Notion Log] Failed to update block {block_id}: {e}; leaving it until the next run.",
+              file=sys.stderr)
+    return "failed"
 
 
 def _database_parent_page(database_id, headers):
@@ -409,8 +434,12 @@ def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=N
     previous_runs = record_run(eval_results, synced_urls, min_score) if history is None else history
     rich_text = _build_summary_rich_text(eval_results, synced_urls, min_score=min_score, history=previous_runs)
 
-    if summary_block_id and _update_summary_block(summary_block_id, rich_text, headers):
-        return summary_block_id
+    if summary_block_id:
+        outcome = _update_summary_block(summary_block_id, rich_text, headers)
+        if outcome == "updated":
+            return summary_block_id
+        if outcome == "failed":
+            return None
 
     parent_page_id = notion_cfg.get("summary_page_id") or _database_parent_page(DEFAULT_DB_ID, headers)
     if not parent_page_id:

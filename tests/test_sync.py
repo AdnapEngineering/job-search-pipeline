@@ -18,11 +18,11 @@ from job_search_pipeline.outputs.html_digest import DIGEST_STORE_PATH
 
 
 class _Res:
-    def __init__(self, status_code, headers=None):
-        self.status_code, self.headers, self.text = status_code, headers or {}, ""
+    def __init__(self, status_code, headers=None, text="", payload=None):
+        self.status_code, self.headers, self.text, self._payload = status_code, headers or {}, text, payload
 
     def json(self):
-        return {}
+        return self._payload or {}
 
 
 def match(n, score=90, **extra):
@@ -99,6 +99,171 @@ class NotionSyncTests(_Base):
         job = match(1, reason="[Third-party poster] APPLY: fits", third_party=True)
         props = sync._build_notion_payload(job, "db")["properties"]
         self.assertTrue(props["Why It Matches"]["rich_text"][0]["text"]["content"].startswith("[Third-party poster]"))
+
+
+class OptionalPropertyTests(_Base):
+    MISSING = ('{"object":"error","status":400,"code":"validation_error",'
+               '"message":"Originally Posted is not a property that exists."}')
+
+    def test_a_database_without_the_optional_column_still_syncs(self):
+        # Every match carries "posted", so every page used to fail with 400 on such a database,
+        # though the docs and --check call the column optional
+        sent = []
+
+        def post(url, json=None, **kwargs):
+            sent.append(json["properties"])
+            return _Res(400, text=self.MISSING) if "Originally Posted" in json["properties"] else _Res(200)
+
+        jobs = [match(1, posted="2026-12-01"), match(2, posted="2026-12-02")]
+        with patch.object(sync._session, "post", side_effect=post):
+            urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80)
+        self.assertEqual(urls, ["https://example.com/jobs/1", "https://example.com/jobs/2"])
+        self.assertEqual(len(sent), 3)  # one refused try, then the column is left out for the rest of the run
+        self.assertNotIn("Originally Posted", sent[2])
+        self.assertIn("Originally Posted", self.err.getvalue())
+
+    def test_other_bad_payloads_are_not_retried(self):
+        with patch.object(sync._session, "post", return_value=_Res(400, text='{"message":"Link is not a url"}')) as post:
+            urls = sync.sync_jobs_to_notion([match(1, posted="2026-12-01")], database_id="db", min_score=80)
+        self.assertEqual((urls, post.call_count), ([], 1))
+
+    def test_the_optional_column_is_sent_when_the_database_has_it(self):
+        props = sync._build_notion_payload(match(1, posted="2026-12-01T10:00:00"), "db")["properties"]
+        self.assertEqual(props["Originally Posted"], {"date": {"start": "2026-12-01"}})
+
+
+class SummaryBlockTests(_Base):
+    RESULTS = {"top_matches": [match(1)], "total_evaluated": 1}
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config = os.path.join(tmp.name, "config.json")
+        atomic_write_json(self.config, {"notion": {"summary_block_id": "old-block"}})
+        for target, value in ((sync, "CONFIG_PATH"), (sync, "RUN_HISTORY_PATH")):
+            self.quiet.enter_context(patch.object(target, value, self.config if value == "CONFIG_PATH"
+                                                  else os.path.join(tmp.name, "history.json")))
+        self.quiet.enter_context(patch.object(sync, "DEFAULT_DB_ID", "db"))
+        self.quiet.enter_context(patch.object(sync, "_database_parent_page", return_value="parent-page"))
+
+    def run_summary(self, patch_reply):
+        created = _Res(200, payload={"results": [{"id": "new-block"}]})
+
+        def patched(url, **kwargs):
+            if url.endswith("/children"):
+                return created
+            if isinstance(patch_reply, Exception):
+                raise patch_reply
+            return patch_reply
+
+        with patch.object(sync._session, "patch", side_effect=patched) as call:
+            block = sync.log_run_summary_to_notion(self.RESULTS, [], min_score=80, history=[])
+        return block, [c.args[0] for c in call.call_args_list]
+
+    def test_an_existing_block_is_updated_in_place(self):
+        block, urls = self.run_summary(_Res(200))
+        self.assertEqual((block, len(urls)), ("old-block", 1))
+
+    def test_a_deleted_or_archived_block_is_recreated_and_remembered(self):
+        for reply in (_Res(404), _Res(400, text="Can't edit block that is archived.")):
+            with self.subTest(status=reply.status_code):
+                atomic_write_json(self.config, {"notion": {"summary_block_id": "old-block"}})
+                block, urls = self.run_summary(reply)
+                self.assertEqual(block, "new-block")
+                self.assertTrue(urls[-1].endswith("/blocks/parent-page/children"))
+                self.assertEqual(load_json(self.config)["notion"]["summary_block_id"], "new-block")
+
+    def test_a_transient_failure_does_not_create_a_duplicate_block(self):
+        # A 502 or a timeout used to add a second Callout and repoint config at it, leaving the old one stale
+        for reply in (_Res(502), _Res(429), sync.requests.Timeout("slow")):
+            with self.subTest(reply=reply):
+                block, urls = self.run_summary(reply)
+                self.assertIsNone(block)
+                self.assertEqual(len(urls), 1)
+                self.assertEqual(load_json(self.config)["notion"]["summary_block_id"], "old-block")
+
+
+class SyncErrorTests(_Base):
+    def test_a_failed_page_is_reported_and_the_rest_still_sync(self):
+        replies = [sync.requests.Timeout("slow"), sync.requests.ConnectionError("reset"), _Res(503, text="busy"),
+                   _Res(200)]
+        jobs = [match(n) for n in range(1, 5)]
+        with patch.object(sync._session, "post", side_effect=replies):
+            urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80)
+        self.assertEqual(urls, ["https://example.com/jobs/4"])
+        self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/4"})  # the rest retry next run
+        err = self.err.getvalue()
+        for text in ("Timeout syncing", "Request error", "(503): busy"):
+            self.assertIn(text, err)
+
+    def test_no_database_id_skips_the_sync(self):
+        with patch.object(sync._session, "post") as post:
+            self.assertEqual(sync.sync_jobs_to_notion([match(1)], database_id="", min_score=80), [])
+        post.assert_not_called()
+
+
+class HarvestErrorTests(unittest.TestCase):
+    def test_unreachable_or_garbled_replies_record_nothing(self):
+        class _Garbled(_Res):
+            def json(self):
+                raise ValueError("not JSON")
+
+        for reply in (sync.requests.ConnectionError("down"), _Garbled(200)):
+            with self.subTest(reply=type(reply).__name__), \
+                    patch.object(sync._session, "post", side_effect=[reply]), \
+                    patch.object(sync, "record_applied_companies") as record:
+                self.assertEqual(sync.harvest_applied_companies("db", {}), 0)
+                record.assert_not_called()
+
+
+class SummaryContentTests(unittest.TestCase):
+    def test_every_section_appears_and_stays_inside_notions_limits(self):
+        results = {
+            "top_matches": [match(n, reason="APPLY: " + "fits " * 40) for n in range(1, 8)],
+            "manual_reviews": [{"company": "Scrape Co", "title": "Frontend", "url": "https://s.test/1",
+                                "reason": "Failed scrape / missing description"}],
+            "ai_skipped": [{"company": f"Skip {n}", "title": "Frontend", "verdict": "skip",
+                            "reason": "SKIP: backend"} for n in range(6)],
+            "location_filtered": [{}, {}],
+            "total_evaluated": 40,
+            "source_health": {"line": "Sources: Indeed 10", "warnings": ["Glassdoor returned 0 rows"]},
+        }
+        history = [{"time": f"2026-12-0{n} 13:10", "summary": f"run {n}"} for n in range(1, 7)]
+        segments = sync._build_summary_rich_text(results, ["https://example.com/jobs/1"], min_score=80,
+                                                 history=history)
+        text = "".join(seg["text"]["content"] for seg in segments)
+        for expected in ("Evaluated: 40", "Manual Reviews Required (1", "Scrape Co", "showing 5 of 7",
+                         "Filtered by AI Review (6)", "...and 2 more", "Glassdoor returned 0 rows",
+                         "Recent Runs", "run 6"):
+            self.assertIn(expected, text)
+        self.assertNotIn("run 2", text)  # only the last 4 runs
+        self.assertLessEqual(len(segments), 100)  # Notion's cap on rich-text segments per block
+        self.assertTrue(all(len(seg["text"]["content"]) <= sync.RICH_TEXT_MAX for seg in segments))
+        linked = [seg for seg in segments if seg["text"].get("link")]
+        self.assertTrue(linked and all(seg["text"]["link"]["url"].startswith("http") for seg in linked))
+
+
+class RememberSummaryBlockTests(unittest.TestCase):
+    def test_an_unreadable_config_is_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w") as f:
+                f.write('{"notion": {"database_id": "db",}')  # a typo the person is mid-way through fixing
+            with patch.object(sync, "CONFIG_PATH", path), contextlib.redirect_stderr(io.StringIO()) as err:
+                sync._remember_summary_block("new-block")
+            with open(path) as f:
+                self.assertEqual(f.read(), '{"notion": {"database_id": "db",}')
+            self.assertIn("unreadable", err.getvalue())
+
+    def test_the_block_id_is_added_without_losing_other_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            atomic_write_json(path, {"notion": {"database_id": "db"}, "sources": {"lookback_days": 5}})
+            with patch.object(sync, "CONFIG_PATH", path):
+                sync._remember_summary_block("new-block")
+            self.assertEqual(load_json(path), {"notion": {"database_id": "db", "summary_block_id": "new-block"},
+                                               "sources": {"lookback_days": 5}})
 
 
 class _Query:
