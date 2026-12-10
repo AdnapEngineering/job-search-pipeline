@@ -229,7 +229,30 @@ async def _fetch_bamboohr(session, url, parsed, company):
     result = (data or {}).get('result')
     opening = result.get('jobOpening') if isinstance(result, dict) else None
     desc = clean_html(opening.get('description') if isinstance(opening, dict) else '')
-    return desc if len(desc) > _MIN_API_DESC_LEN else None
+    if len(desc) <= _MIN_API_DESC_LEN:
+        return None
+    return desc + _bamboohr_location_note(opening)
+
+
+# BambooHR's jobOpening.locationType: '0' on-site, '1' remote, '2' hybrid
+_BAMBOOHR_LOCATION_TYPES = {'0': 'On-site', '1': 'Remote', '2': 'Hybrid'}
+
+
+def _bamboohr_location_note(opening):
+    """A 'Workplace: ...' line from BambooHR's structured location fields, or ''.
+    Many BambooHR boards give the feed no location and say nothing about remote work in the JD body, so
+    without this the evaluator's jd_location gate drops remote roles (e.g. "Growth Engineer (Global)")."""
+    kind = _BAMBOOHR_LOCATION_TYPES.get(str(opening.get('locationType')))
+    if not kind:
+        return ''
+    place = []
+    for field in ('atsLocation', 'location'):
+        loc = opening.get(field)
+        if isinstance(loc, dict):
+            place = [str(loc[k]) for k in ('city', 'state', 'country', 'addressCountry') if loc.get(k)]
+            if place:
+                break
+    return f"\n\nWorkplace: {kind}" + (f" ({', '.join(place)})" if place else '')
 
 
 async def _fetch_workday(session, url, parsed, company):

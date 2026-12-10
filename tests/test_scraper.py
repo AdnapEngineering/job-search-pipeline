@@ -307,6 +307,32 @@ class FetchJdTests(unittest.TestCase):
                                            url: _RoutedResponse(text="<p>" + LONG_JD + "</p>")})
                 self.assertIn("design team", desc)
 
+    def test_bamboohr_location_type_is_kept_as_a_workplace_line(self):
+        url = "https://acme.bamboohr.com/careers/42"
+        api = "https://acme.bamboohr.com/careers/42/detail"
+        cases = [
+            ({"locationType": "1", "location": {"city": None, "state": None}}, "Workplace: Remote", None),
+            ({"locationType": "2", "atsLocation": {"city": "Austin", "state": "Texas", "country": None}},
+             "Workplace: Hybrid (Austin, Texas)", None),
+            ({"locationType": None}, None, "Workplace:"),
+        ]
+        for fields, expected, absent in cases:
+            with self.subTest(fields=fields):
+                payload = {"result": {"jobOpening": {"description": LONG_JD, **fields}}}
+                desc, _ = self.fetch(url, {api: _RoutedResponse(payload=payload)})
+                self.assertIn("design team", desc)
+                if expected:
+                    self.assertTrue(desc.endswith(expected), desc[-60:])
+                if absent:
+                    self.assertNotIn(absent, desc)
+
+    def test_remote_bamboohr_role_with_no_feed_location_passes_the_jd_location_gate(self):
+        from job_search_pipeline import evaluate
+        desc = "Build growth experiments in React and TypeScript with our product team. " * 3
+        self.assertFalse(evaluate.jd_location_ok(desc))
+        self.assertTrue(evaluate.jd_location_ok(desc + bs._bamboohr_location_note({"locationType": "1"})))
+        self.assertFalse(evaluate.jd_location_ok(desc + bs._bamboohr_location_note({"locationType": "0"})))
+
     def test_prescraped_jd_mentioning_current_openings_is_kept(self):
         jd = LONG_JD + " View all current openings at Acme."
         job = {"url": "https://www.linkedin.com/jobs/view/123", "ats": "Linkedin", "description_ai": jd}
