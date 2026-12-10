@@ -25,6 +25,20 @@ class SalaryTests(unittest.TestCase):
         self.assertEqual(jb.parse_usd_salary("$120-160/hr"), {"min": 249600, "max": 332800})
         self.assertEqual(jb.parse_usd_salary("$60 - $80 per hour"), {"min": 124800, "max": 166400})
 
+    def test_funding_and_revenue_ranges_are_not_read_as_pay(self):
+        # "$40-60" with no k used to be annualized as an hourly rate ($83-125K), sinking real pay under the floor
+        for text, want in {
+            "Acme | Series B ($40-60M raised) | Remote (US) | $150-180k": (150000, 180000),
+            "Acme | $2-3B ARR | $140 - 170K": (140000, 170000),
+            "Acme | raised $10 to 20 million | $150k-$200k": (150000, 200000),
+            "Acme | $150-180k, equity": (150000, 180000),
+            "Acme | $120,000 - $150,000.": (120000, 150000),
+        }.items():
+            with self.subTest(text=text):
+                self.assertEqual(jb.parse_usd_salary(text), {"min": want[0], "max": want[1]})
+        self.assertIsNone(jb.parse_usd_salary("Acme | ($40-60M raised) | Remote"))
+        self.assertIsNone(jb.parse_usd_salary("Acme | $5-8MM ARR"))
+
     def test_no_salary(self):
         self.assertIsNone(jb.parse_usd_salary("Competitive pay"))
         self.assertIsNone(jb.parse_usd_salary(""))
@@ -162,8 +176,8 @@ class HimalayasTests(unittest.TestCase):
         self.assertEqual((len(jobs), len(calls)), (1, 2))
 
 
-def wwr_item(title, region="USA Only", days_ago=0, job_type="Full-Time"):
-    when = format_datetime(datetime.now(UTC) - timedelta(days=days_ago))
+def wwr_item(title, region="USA Only", days_ago=0, job_type="Full-Time", when=None):
+    when = when or format_datetime(datetime.now(UTC) - timedelta(days=days_ago))
     slug = title.lower().replace(" ", "-").replace(":", "")
     return (f"<item><title>{title}</title><region>{region}</region><country></country><type>{job_type}</type>"
             f"<description>&lt;p&gt;React.&lt;/p&gt;</description><pubDate>{when}</pubDate>"
@@ -194,6 +208,16 @@ class WeWorkRemotelyTests(unittest.TestCase):
                            wwr_item("Gig Co: Frontend Engineer", job_type="Contract"),
                            wwr_item("No company separator")])
         self.assertEqual(jobs, {})
+
+    def test_a_date_without_a_zone_does_not_sink_the_whole_feed(self):
+        # "-0000" (and no zone at all) parse to a naive datetime; comparing it with an aware "now" raised
+        # TypeError, so fetch_wwr died and the board reported "fetch failed" for every post
+        naive = (datetime.now(UTC) - timedelta(hours=2)).strftime("%a, %d %b %Y %H:%M:%S")
+        jobs = self.fetch([wwr_item("Acme: Senior Frontend Engineer", when=naive + " -0000"),
+                           wwr_item("Hooli: Frontend Engineer", when=naive),
+                           wwr_item("Initech: Frontend Engineer")])
+        self.assertEqual(set(jobs), {"Acme", "Hooli", "Initech"})
+        self.assertIsNotNone(datetime.fromisoformat(jobs["Acme"]["first_seen"]).tzinfo)
 
 
 if __name__ == "__main__":

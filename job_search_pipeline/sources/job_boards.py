@@ -49,8 +49,9 @@ _US_ELIGIBLE_RE = re.compile(
     re.IGNORECASE
 )
 
+# A range ending in M/B ("$40-60M raised", "$1-2B ARR") is funding or revenue, not pay: the lookahead skips it
 _SALARY_RE = re.compile(
-    r'\$\s?(\d[\d,.]*)\s*(k)?\s*(?:-|–|—|to)\s*\$?\s?(\d[\d,.]*)\s*(k)?'
+    r'\$\s?(\d[\d,.]*)\s*(k)?\s*(?:-|–|—|to)\s*\$?\s?(\d[\d,.]*+)\s*(k)?(?!\s*(?:m|mm|mil|million|b|bn|billion)\b)'
     r'|\$\s?(\d[\d,.]*)\s*(k)\b',
     re.IGNORECASE,
 )
@@ -275,6 +276,8 @@ def _wwr_job(item):
         posted = parsedate_to_datetime(text('pubDate'))
     except (TypeError, ValueError):
         return None
+    if posted.tzinfo is None:  # "-0000" or no zone: naive, which _is_recent can't compare with an aware now
+        posted = posted.replace(tzinfo=UTC)
     if not _is_recent(posted):
         return None
     if text('type') and 'full' not in text('type').lower():
