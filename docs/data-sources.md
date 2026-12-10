@@ -182,8 +182,9 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
    ```bash
    curl -sL -H "Accept: application/json" \
      "https://<company>.bamboohr.com/careers/<job_id>/detail" \
-     | jq '.result.jobOpening | {jobOpeningName, location, description}'
+     | jq '.result.jobOpening | {jobOpeningName, location, locationType, description}'
    ```
+   - `locationType` (`0` on-site, `1` remote, `2` hybrid) is added to the description as a `Workplace: ...` line. Many BambooHR rows reach the feed with no location and a JD that never says "remote", so without it the `jd_location` rule would drop remote roles.
 
 5. **Workday CXS API**
    - URL pattern: `https://{tenant}.wd1.myworkdayjobs.com/wday/cxs/{tenant}/{site}/job/{job_slug}`
