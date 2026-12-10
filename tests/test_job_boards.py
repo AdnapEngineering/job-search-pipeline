@@ -220,5 +220,78 @@ class WeWorkRemotelyTests(unittest.TestCase):
         self.assertIsNotNone(datetime.fromisoformat(jobs["Acme"]["first_seen"]).tzinfo)
 
 
+
+def _iso(days_ago=0):
+    return (datetime.now(UTC) - timedelta(days=days_ago)).isoformat()
+
+
+class RemoteOkTests(unittest.TestCase):
+    def fetch(self, items):
+        with patch.object(jb, "_get_json", return_value=[{"legal": "API terms notice"}] + items):
+            return {j["company"]: j for j in jb.fetch_remoteok()}
+
+    def item(self, company, **extra):
+        return {"position": "Senior Frontend Engineer", "company": company, "date": _iso(),
+                "url": f"https://remoteok.com/remote-jobs/{company.lower()}", "location": "",
+                "description": "<p>React and TypeScript.</p>", **extra}
+
+    def test_recent_eligible_posts_are_kept_with_salary_and_location(self):
+        jobs = self.fetch([self.item("Acme", salary_min=150000, salary_max=190000, location="USA"),
+                           self.item("Hooli")])
+        self.assertEqual(set(jobs), {"Acme", "Hooli"})
+        self.assertEqual(jobs["Acme"]["salary"], {"min": 150000, "max": 190000})
+        self.assertEqual(jobs["Acme"]["location"], "Remote - USA")
+        self.assertEqual((jobs["Hooli"]["salary"], jobs["Hooli"]["location"]), (None, "Remote"))
+        self.assertEqual(jobs["Acme"]["description_full"].strip(), "React and TypeScript.")
+
+    def test_stale_foreign_and_linkless_posts_are_dropped(self):
+        jobs = self.fetch([self.item("Old Co", date=_iso(30)),
+                           self.item("Euro Co", location="Germany"),
+                           self.item("No Link Co", url=None),
+                           self.item("Undated Co", date=None)])
+        self.assertEqual(jobs, {})
+
+
+class JobicyTests(unittest.TestCase):
+    def fetch(self, items):
+        with patch.object(jb, "_get_json", return_value={"jobs": items}):
+            return {j["company"]: j for j in jb.fetch_jobicy()}
+
+    def item(self, company, **extra):
+        return {"jobTitle": "Senior Frontend Engineer", "companyName": company, "pubDate": _iso(),
+                "url": f"https://jobicy.com/jobs/{company.lower()}", "jobGeo": "USA", "jobType": ["Full-Time"],
+                "jobDescription": "&lt;p&gt;React.&lt;/p&gt;", **extra}
+
+    def test_full_time_us_posts_are_kept_and_hourly_pay_is_annualized(self):
+        jobs = self.fetch([self.item("Acme", salaryCurrency="USD", salaryMin=70, salaryMax=90,
+                                     salaryPeriod="hourly"),
+                           self.item("Hooli &amp; Co", salaryCurrency="EUR", salaryMin=90000, salaryMax=120000)])
+        self.assertEqual(set(jobs), {"Acme", "Hooli & Co"})  # HTML entities in names are decoded
+        self.assertEqual(jobs["Acme"]["salary"], {"min": 145600, "max": 187200})
+        self.assertIsNone(jobs["Hooli & Co"]["salary"])  # only USD feeds the pay floor
+        self.assertEqual(jobs["Acme"]["description_full"].strip(), "React.")
+
+    def test_contract_stale_and_foreign_posts_are_dropped(self):
+        jobs = self.fetch([self.item("Gig Co", jobType=["Contract"]),
+                           self.item("Old Co", pubDate=_iso(30)),
+                           self.item("Euro Co", jobGeo="Germany")])
+        self.assertEqual(jobs, {})
+
+
+class BoardIsolationTests(unittest.TestCase):
+    def test_one_failing_board_is_recorded_and_the_others_still_count(self):
+        def boom():
+            raise OSError("HTTP Error 503")
+
+        boards = [("remoteok", "Remote OK", boom), ("jobicy", "Jobicy", lambda: [{"url": "https://j/1"}])]
+        stats = {}
+        with patch.object(jb, "enabled_boards", return_value=boards), \
+                patch("sys.stdout"), patch("sys.stderr"):
+            jobs = jb.fetch_board_jobs(stats)
+        self.assertEqual(jobs, [{"url": "https://j/1"}])
+        self.assertEqual(stats["jobicy"], {"kept": 1})
+        self.assertEqual(stats["remoteok"]["kept"], 0)
+        self.assertIn("503", stats["remoteok"]["error"])
+
 if __name__ == "__main__":
     unittest.main()

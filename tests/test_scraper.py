@@ -209,8 +209,8 @@ class StoredJdTests(unittest.TestCase):
 
 
 class _RoutedResponse(_Response):
-    def __init__(self, status=200, payload=None, text="", final_path=None):
-        super().__init__(status, payload)
+    def __init__(self, status=200, payload=None, text="", final_path=None, error=None):
+        super().__init__(status, payload, error)
         self._text = text
         self.history = [object()] if final_path else []
         self.url = SimpleNamespace(path=final_path)
@@ -316,6 +316,83 @@ class FetchJdTests(unittest.TestCase):
         self.assertEqual(out["description_full"], jd)
         self.assertEqual(session.requested, [])
 
+
+
+class HtmlFallbackTests(unittest.TestCase):
+    """_fetch_html, the last resort when no ATS API knows the posting: every outcome is a usable marker."""
+    URL = "https://careers.acme.com/jobs/senior-frontend-123"
+
+    def fetch(self, response):
+        session = _RoutedSession({self.URL: response})
+        return asyncio.run(bs._fetch_html(session, self.URL, urlparse(self.URL).path))
+
+    def test_gone_postings_are_marked_expired(self):
+        for status in (404, 410):
+            with self.subTest(status=status):
+                self.assertEqual(self.fetch(_RoutedResponse(status)), f"Posting expired (HTTP {status})")
+
+    def test_other_statuses_give_no_description_rather_than_a_page_of_junk(self):
+        for status in (403, 500, 503):
+            with self.subTest(status=status):
+                self.assertEqual(self.fetch(_RoutedResponse(status, text="<p>Access denied</p>" * 50)),
+                                 "No description extracted")
+
+    def test_redirect_up_to_the_board_is_expired_but_to_another_posting_is_not(self):
+        self.assertEqual(self.fetch(_RoutedResponse(text=LONG_JD, final_path="/jobs")),
+                         "Posting expired (redirected to job board)")
+        self.assertIn("design team", self.fetch(_RoutedResponse(text=LONG_JD, final_path="/jobs/senior-frontend-456")))
+
+    def test_network_failures_become_error_markers(self):
+        self.assertEqual(self.fetch(_RoutedResponse(error=TimeoutError())), "Error: timeout on direct scrape")
+        self.assertTrue(self.fetch(_RoutedResponse(error=aiohttp.ClientConnectionError("reset"))).startswith("Error: "))
+
+
+class ProcessJobTests(unittest.TestCase):
+    def run_job(self, job, routes):
+        session = _RoutedSession(routes)
+        with contextlib.redirect_stderr(io.StringIO()):
+            out = asyncio.run(bs.process_job(asyncio.Semaphore(1), session, job))
+        return out, session.requested
+
+    def test_an_unscraped_job_gets_its_full_jd_requirements_and_stack(self):
+        intro = "<p>About Acme and the team we are building in Portland.</p>" * 60
+        reqs = "<h3>Requirements</h3><ul>" + "<li>5+ years of React and TypeScript</li>" * 30 + "</ul>"
+        api = "https://boards-api.greenhouse.io/v1/boards/acme/jobs/1"
+        job = {"url": "https://boards.greenhouse.io/acme/jobs/1", "company": "Acme", "ats": "Greenhouse"}
+        out, requested = self.run_job(job, {api: _RoutedResponse(payload={"content": intro + reqs})})
+        self.assertEqual(requested, [api])
+        self.assertIn("About Acme", out["description_full"])
+        self.assertTrue(out["description_ai"].startswith("Requirements"))  # the trimmed window the AI reads
+        self.assertIsInstance(out["stack_detected"], list)
+
+    def test_a_complete_job_is_not_fetched_again(self):
+        job = {"url": "https://boards.greenhouse.io/acme/jobs/1", "description_ai": "x" * 200,
+               "description_full": "x" * 200}
+        out, requested = self.run_job(job, {})
+        self.assertEqual(requested, [])
+        self.assertEqual(out["description_full"], "x" * 200)
+        self.assertIn("stack_detected", out)
+
+
+class LoadEnrichedTests(unittest.TestCase):
+    def test_keeps_complete_and_known_expired_jobs_and_retries_the_rest(self):
+        import os
+        import tempfile
+
+        from job_search_pipeline.core.config import atomic_write_json
+        jobs = [
+            {"url": "https://a.test/complete", "description_ai": "x" * 200, "description_full": "x" * 200},
+            {"url": "https://a.test/expired", "description_ai": "Posting expired (HTTP 404)"},
+            {"url": "https://a.test/error", "description_ai": "Error: timeout on direct scrape"},
+            {"url": "https://a.test/empty", "description_ai": "No description extracted"},
+            {"description_ai": "x" * 200, "description_full": "x" * 200},  # no URL: can't be matched up
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "enriched.json")
+            atomic_write_json(path, jobs)
+            kept = bs._load_enriched(path)
+            self.assertEqual(set(kept), {"https://a.test/complete", "https://a.test/expired"})
+            self.assertEqual(bs._load_enriched(os.path.join(tmp, "missing.json")), {})
 
 if __name__ == "__main__":
     unittest.main()
