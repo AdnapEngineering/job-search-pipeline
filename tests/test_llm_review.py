@@ -530,6 +530,25 @@ class SpendAndRepostTests(unittest.TestCase):
         self.assertLess(review.signature_similarity(sig, review.jd_signature(other)), 0.1)
 
 
+class PostingLengthTests(unittest.TestCase):
+    OPENING = "About the role. " + "We build tools for shops. " * 150
+    REQUIREMENTS = "Requirements\n" + "Experience with web services. " * 80
+    STATES = "This position is remote for candidates based in the following states: Maine, Texas, and Ohio."
+
+    def test_a_long_posting_is_sent_whole(self):
+        """Where a hire may live is often stated near the end, after the benefits."""
+        full = "\n\n".join([self.OPENING, self.REQUIREMENTS, "Generous time off. " * 1000, self.STATES])
+        self.assertGreater(len(full), 25000)
+        self.assertEqual(review.jd_for_review(full, self.REQUIREMENTS), full)
+
+    def test_an_oversized_posting_keeps_its_opening_and_requirements(self):
+        full = "\n\n".join([self.OPENING, self.REQUIREMENTS, "Generous time off. " * 4000])
+        jd = review.jd_for_review(full, self.REQUIREMENTS)
+        self.assertLessEqual(len(jd), review.JD_CHARS)
+        self.assertTrue(jd.startswith(full[:review.JD_HEAD_CHARS]))
+        self.assertIn(self.REQUIREMENTS.strip(), jd)
+
+
 class TieredTriageFleetTests(unittest.TestCase):
     """Two-stage review fleet: Pass-1 lightweight triage filters hard blockers before Pass-2 deep rubric grading."""
 
