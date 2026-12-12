@@ -256,8 +256,12 @@ def record_delivered(jobs: list[dict], sink: str, active_sinks=()) -> None:
 
 APPLIED_COMPANIES_PATH = get_path("applied_companies")
 APPLIED_NOTE = "[Applied at this company before]"
-# A company key shorter than this only matches exactly: "north" must not match "northwind"
-_APPLIED_PREFIX_MIN = 6
+# A company key shorter than this only matches whole words: "north" must not match "northwind"
+_PREFIX_MIN = 6
+# ...and one shorter than this only matches exactly: "go" must not match "Go Daddy"
+_WORD_PREFIX_MIN = 3
+_WORD_BREAK_RE = re.compile(r"[\W_]+")
+_APOSTROPHE_RE = re.compile(r"['’]")
 
 
 def load_applied_companies() -> dict[str, str]:
@@ -295,19 +299,47 @@ def forget_applied_companies(names) -> int:
     return len(stored) - len(kept)
 
 
-def applied_company(job: dict, applied: dict[str, str]) -> str:
-    """The name of an applied-to company `job` belongs to, or ''. Keys match exactly, or by prefix once the
-    shorter one has _APPLIED_PREFIX_MIN characters ("upstartnetwork" for "upstart")."""
-    key = company_key(job.get("company"))
+def _leading_word_keys(company) -> set[str]:
+    """Company keys of the name cut short after each word but the last: "Rally UXR" -> {"rally"}."""
+    words = _WORD_BREAK_RE.split(_APOSTROPHE_RE.sub("", company or "").strip())
+    return {company_key(" ".join(words[:n])) for n in range(1, len(words))} - {""}
+
+
+def company_match(company: str | None, known: dict[str, str]) -> tuple[str, str]:
+    """(key, level) of the company in `known` ({company key: name}) that `company` is, or ("", "").
+
+    "exact" means the same company key. "possible" means one name starts with the other, so it can be a different
+    employer: by prefix once the shorter key has _PREFIX_MIN characters ("upstartnetwork" for "upstart"), and by
+    whole words below that ("Rally UXR" for "Rally", never "Northwind" for "North"). The longest one wins."""
+    key = company_key(company)
     if not key:
-        return ""
-    if key in applied:
-        return applied[key]
-    for other, name in applied.items():
+        return "", ""
+    if key in known:
+        return key, "exact"
+    leading = _leading_word_keys(company)
+    possible = []
+    for other, name in known.items():
         short, long_ = sorted((key, other), key=len)
-        if len(short) >= _APPLIED_PREFIX_MIN and long_.startswith(short):
-            return name
-    return ""
+        if len(short) < _WORD_PREFIX_MIN or not long_.startswith(short):
+            continue
+        if len(short) >= _PREFIX_MIN or short in (leading if short == other else _leading_word_keys(name)):
+            possible.append(other)
+    return (max(possible, key=len), "possible") if possible else ("", "")
+
+
+def applied_company(job: dict, applied: dict[str, str]) -> str:
+    """The name of an applied-to company `job` belongs or may belong to (see company_match), or ''."""
+    key, _ = company_match(job.get("company"), applied)
+    return applied[key] if key else ""
+
+
+def applied_note(job: dict) -> str:
+    """The tag for a job carrying `applied_company`, naming that company when it is only a possible match."""
+    name = job.get("applied_company")
+    if not name:
+        return ""
+    same = company_key(job.get("company")) == company_key(name)
+    return APPLIED_NOTE if same else f"{APPLIED_NOTE} (possible match: {name})"
 
 
 def is_blocked(job: dict, blocked_urls: set[str], blocked_roles: set[str]) -> bool:
