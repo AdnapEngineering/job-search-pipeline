@@ -6,22 +6,29 @@
 Notion is optional (see [Obsidian](#obsidian) and [other platforms](#without-notion)). To use it:
 
 1. Create an integration at [notion.so/my-integrations](https://www.notion.so/my-integrations) and copy its secret into `NOTION_TOKEN`.
-2. Create a database with these properties, named exactly as shown (any other properties you add are left alone), and copy its ID (the 32 characters in its URL) into `NOTION_DATABASE_ID`:
+2. Pick or create a Notion page to hold the database and share it with the integration: open the page, choose **••• → Connections** and add your integration. Skipping this is the usual cause of 404 errors.
+3. Create the database on that page. Copy the page's link and keep the quotes around it:
 
-   | Property | Type |
-   | :--- | :--- |
-   | `Company & Stage` | Title |
-   | `Role Title & Compensation` | Text |
-   | `Location` | Text |
-   | `Why It Matches` | Text |
-   | `Match %` | Text |
-   | `Link` | URL |
-   | `Date Posted` | Date |
-   | `Originally Posted` | Date (optional) |
-   | `Applied` | Checkbox (optional) |
+   ```bash
+   uv run job-search notion-setup --parent 'https://www.notion.so/Your-Page-0123456789abcdef0123456789abcdef'
+   ```
 
-3. Connect the integration to the database: open the database, choose **••• → Connections** and add your integration. Skipping this is the usual cause of 404 errors.
-4. Run `uv run job-search --check`. It confirms the token works, the database is reachable, and every property exists with the right type.
+   This creates a "Job Prospects" database with every property below and saves its ID as `notion.database_id` in `config.json` (the previous version is kept in `config.json.bak`). If an ID is already set there, the new one is only printed; add `--save` to switch to it. Each run creates another database, so run it once. `NOTION_DATABASE_ID` in `.env` wins over `config.json`, so leave it unset or update it.
+4. Run `uv run job-search --check`. It confirms the token works, the database is reachable, and every property the sync needs exists with the right type.
+
+**Using a database you already have.** Put its ID (the 32 characters in its URL) in `NOTION_DATABASE_ID` or `notion.database_id`, share it with the integration the same way, and run `uv run job-search notion-setup --check`. It changes nothing: it lists each property that is missing or has the wrong type, and how to fix it. The names must match exactly; any other properties are left alone:
+
+| Property | Type |
+| :--- | :--- |
+| `Company & Stage` | Title |
+| `Role Title & Compensation` | Text |
+| `Location` | Text |
+| `Why It Matches` | Text |
+| `Match %` | Text |
+| `Link` | URL |
+| `Date Posted` | Date |
+| `Originally Posted` | Date (optional) |
+| `Applied` | Checkbox (optional) |
 
 The first run also adds a run-summary Callout below the database on its parent page, and remembers it in `notion.summary_block_id`. Later runs update it in place. If you delete it, the next run adds a new one; a temporary Notion error just skips that run's update, so it never leaves a stale second Callout.
 

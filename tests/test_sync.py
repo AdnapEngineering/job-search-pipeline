@@ -133,6 +133,22 @@ class OptionalPropertyTests(_Base):
         self.assertEqual(props["Originally Posted"], {"date": {"start": "2026-12-01"}})
 
 
+class DatabaseSchemaTests(unittest.TestCase):
+    """The schema notion-setup creates must accept everything the sync writes and reads."""
+
+    def test_every_written_property_is_in_the_schema_with_its_type(self):
+        written = sync._build_notion_payload(match(1, posted="2026-12-01"), "db")["properties"]
+        schema = sync.database_schema()
+        self.assertEqual({name: list(schema[name]) for name in written},
+                         {name: list(value) for name, value in written.items()})
+
+    def test_the_applied_checkbox_is_included_and_nothing_else(self):
+        schema = sync.database_schema()
+        self.assertEqual(schema.pop(sync.APPLIED_PROPERTY), {"checkbox": {}})
+        self.assertEqual(set(schema), set(sync.NOTION_PROPERTIES) | set(sync.OPTIONAL_NOTION_PROPERTIES))
+        self.assertEqual([name for name, spec in schema.items() if "title" in spec], ["Company & Stage"])
+
+
 class SummaryBlockTests(_Base):
     RESULTS = {"top_matches": [match(1)], "total_evaluated": 1}
 

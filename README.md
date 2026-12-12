@@ -94,6 +94,14 @@ Titles are separated by commas, so leave commas out of a title: spaces and punct
 
 Each keeps a copy of the previous config in `config.json.bak`. New skills can be re-scored in seconds against the postings already fetched (`uv run job-search rescore`); new titles or cities need a full search. See [Configuration](docs/configuration.md) for every other rule, or to search outside the US.
 
+### Optional: send matches to Notion
+
+Create an integration, put its secret in `.env` as `NOTION_TOKEN`, share a Notion page with it, and let one command build the database and save its ID ([step by step](docs/outputs.md#notion)):
+
+```bash
+uv run job-search notion-setup --parent 'https://www.notion.so/Your-Page-...'
+```
+
 ---
 
 ## Contents

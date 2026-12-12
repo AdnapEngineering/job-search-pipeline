@@ -10,6 +10,7 @@ A command goes first, before any flags (`uv run job-search --help` lists them to
 | `setup` | Create `config.json` from guided questions, or extend it (`--add-titles`, `--add-skills`, `--add-nearby`); see [Configuration](configuration.md). |
 | `first-run` | A search with Notion, the AI review and the push notification off: `--no-notion --no-llm-review --no-notify`. |
 | `rescore` | Re-score the postings already fetched, in seconds, after a skills or scoring edit: `--skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`. |
+| `notion-setup --parent PAGE` | Create the Notion database on a page shared with your integration and save its ID (`--save` replaces one already set); `notion-setup --check` lists what an existing database is missing. See [Notion](outputs.md#notion). |
 | `dismiss URL ...` | Never show these roles, or their reposts, again; `--undo` lets them back. See [HTML digest](outputs.md#html-digest). |
 | `applied URL ...` | The same as `dismiss`, and remember each company as applied to; `--undo` reverses both. |
 | `sources [--runs N]` | What each source brought over the last N runs (default 14): rows, rows kept, matches, matches at your score bar, APPLY verdicts, and runs it was blocked or cooling down, with a note on any source that returns nothing, is nearly always blocked, or brings rows but no matches. Read from `data/source_history.json`, which every run that fetches adds to. |
@@ -97,7 +98,7 @@ When running inside **Antigravity**, two dynamic `run_workflow` scripts in [`wor
 ## Troubleshooting
 
 **Notion returns 404 / "database not found".**
-The database isn't shared with your integration: open it, choose **••• → Connections**, and add the integration. Then run `--check`, which also reports missing or mistyped properties. See [Notion](outputs.md).
+The database isn't shared with your integration: open it, choose **••• → Connections**, and add the integration. Then run `uv run job-search notion-setup --check`, which also lists missing or mistyped properties and how to fix them. See [Notion](outputs.md).
 
 **A match shows `[AI review failed, held for retry]` or `[AI review deferred: budget cap reached, held for next run]`.**
 Failed means the reviewer timed out, crashed or returned an unusable reply; deferred means a `budget` cap was reached. Either way the job is held back from Notion, Obsidian and the `.txt` export and reviewed first on the next run. See [AI reviewer](configuration.md#ai-reviewer) and [AI review spend and caps](configuration.md#ai-review-spend-and-caps).

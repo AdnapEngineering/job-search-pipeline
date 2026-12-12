@@ -216,6 +216,7 @@ COMMANDS_HELP = """commands (before any flags):
   dismiss URL ...          never show these roles (or their reposts) again; --undo reverses
   applied URL ...          dismiss them and remember the company as applied to; --undo reverses
   sources [--runs N]       rows, matches and blocks per source over the last runs (default 14)
+  notion-setup             create the Notion database (--parent PAGE) or check the one you have (--check)
 
 first-run and rescore accept the flags below too, e.g. `job-search rescore --min-score 70`."""
 
