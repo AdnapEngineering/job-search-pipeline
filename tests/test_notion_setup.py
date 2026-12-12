@@ -189,6 +189,82 @@ class CreateTests(_Base):
         self.post.assert_not_called()
 
 
+class CheckTests(_Base):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(sync, "DEFAULT_DB_ID", NEW_DB))
+
+    def check(self, changes=(), drop=()):
+        """--check against a database with the sync's schema, minus `drop`, with the types in `changes`."""
+        kinds = {name: next(iter(spec)) for name, spec in sync.database_schema().items() if name not in drop}
+        kinds.update(changes)
+        self.reply(self.get, _Res(200, {"title": [{"plain_text": "Jobs"}],
+                                        "properties": {name: {"type": kind} for name, kind in kinds.items()}}))
+        return self.run_command("--check")
+
+    def test_a_matching_database_passes(self):
+        code, out = self.check({"Notes": "rich_text"})  # other columns are the person's own
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.get.call_args.args[0], f"{sync.NOTION_API}/databases/{NEW_DB}")
+        self.assertNotIn("Notes", out)
+        self.post.assert_not_called()
+
+    def test_a_missing_and_a_mistyped_property_are_both_listed_with_the_fix(self):
+        code, out = self.check({"Match %": "number"}, drop=["Link"])
+        self.assertEqual(code, 1)
+        self.assertIn('"Link" is missing: add a property with that name and type URL', out)
+        self.assertIn('"Match %" is number: change its type to Text', out)
+        self.assertNotIn("Location", out)
+
+    def test_the_title_column_is_renamed_not_added(self):
+        # Notion allows exactly one title property, so neither adding one nor changing a type can work
+        code, out = self.check({"Name": "title"}, drop=["Company & Stage"])
+        self.assertEqual(code, 1)
+        self.assertIn('rename the title column "Name" to "Company & Stage"', out)
+        code, out = self.check({"Name": "title", "Company & Stage": "rich_text"})
+        self.assertEqual(code, 1)
+        self.assertIn('rename or delete it, then rename the title column "Name" to "Company & Stage"', out)
+
+    def test_another_property_as_the_title_column(self):
+        code, out = self.check({"Link": "title"}, drop=["Company & Stage"])
+        self.assertEqual(code, 1)
+        self.assertIn('rename the title column "Link" to "Company & Stage"', out)
+        self.assertIn('then add a property "Link" with type URL', out)
+        self.assertNotIn("change its type", out)
+
+    def test_missing_optional_properties_are_mentioned_but_pass(self):
+        code, out = self.check(drop=["Originally Posted", "Applied"])
+        self.assertEqual(code, 0)
+        self.assertIn('"Originally Posted" (Date)', out)
+        self.assertIn('"Applied" (Checkbox)', out)
+
+    def test_errors_exit_1_with_the_fix(self):
+        for reply, expected in (
+                (_Res(404, {"message": "Could not find database"}), "share the database with your integration"),
+                (_Res(403, {"message": "Insufficient permissions"}), "Read content"),
+                (_Res(200), "unexpected reply"),
+                (_Res(200, {"object": "error"}), "unexpected reply"),
+                (sync.requests.ConnectionError("down"), "could not reach")):
+            with self.subTest(expected=expected):
+                self.reply(self.get, reply)
+                code, out = self.run_command("--check")
+                self.assertEqual(code, 1)
+                self.assertIn(expected, out)
+
+    def test_without_a_database_id_it_says_how_to_make_one(self):
+        with patch.object(sync, "DEFAULT_DB_ID", ""):
+            code, out = self.run_command("--check")
+        self.assertEqual(code, 1)
+        self.assertIn("--parent", out)
+        self.get.assert_not_called()
+
+    def test_it_does_not_combine_with_creating(self):
+        self.assertEqual(self.run_command("--check", "--parent", PAGE)[0], 2)
+        self.assertEqual(self.run_command("--check", "--save")[0], 2)
+        self.get.assert_not_called()
+        self.post.assert_not_called()
+
+
 class EntryTests(unittest.TestCase):
     def test_the_command_is_routed_before_the_setup_check(self):
         # `notion-setup --check` must not fall through to `job-search --check`

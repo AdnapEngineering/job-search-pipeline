@@ -2,7 +2,8 @@
 
 PAGE is the link or id of a Notion page shared with the integration. The database's properties come from
 outputs/notion.py, the names the sync uses. The new id is saved to config.json when none is set there yet;
-replacing one takes --save. config.json is copied to config.json.bak first.
+replacing one takes --save. config.json is copied to config.json.bak first. `--check` compares the configured
+database with the same names and types, and changes nothing.
 """
 import argparse
 import os
@@ -13,6 +14,8 @@ from urllib.parse import parse_qs, urlparse
 from job_search_pipeline.commands.setup import config_path, save_config
 
 DATABASE_TITLE = "Job Prospects"
+# What Notion's own menus call each property type
+TYPE_LABELS = {"title": "Title", "rich_text": "Text", "url": "URL", "date": "Date", "checkbox": "Checkbox"}
 _ID_RE = re.compile(r"(?<![0-9a-f])([0-9a-f]{8})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{12})$")
 
 
@@ -136,24 +139,86 @@ def _create(sync, page_id, save):
     return 0
 
 
+def audit(sync, kinds):
+    """(problems, notes) for a database whose properties are `kinds` (name -> Notion type), each with its fix.
+    Notes are the optional properties it lacks: the sync works without them."""
+    problems, notes = [], []
+    title_column = next((name for name, kind in kinds.items() if kind == "title"), "")
+    for name, spec in sync.database_schema().items():
+        kind, actual = next(iter(spec)), kinds.get(name)
+        label = TYPE_LABELS[kind]
+        if actual == kind:
+            continue
+        if kind == "title":  # a database always has exactly one, so it can only be renamed
+            rename = f'rename the title column "{title_column}" to "{name}"'
+            problems.append(f'"{name}" is missing: {rename}' if actual is None else
+                            f'"{name}" is {actual}, not the title column: rename or delete it, then {rename}')
+        elif actual == "title":
+            problems.append(f'"{name}" is the title column: rename that column, then add a property "{name}" '
+                            f"with type {label}")
+        elif actual is not None:
+            problems.append(f'"{name}" is {actual}: change its type to {label}')
+        elif name in sync.NOTION_PROPERTIES:
+            problems.append(f'"{name}" is missing: add a property with that name and type {label}')
+        else:
+            notes.append(f'"{name}" ({label})')
+    return problems, notes
+
+
+def _check(sync):
+    database_id = sync.DEFAULT_DB_ID
+    if not database_id:
+        return _error("Error: no database to check: NOTION_DATABASE_ID and notion.database_id are both empty. "
+                      "Create one with `uv run job-search notion-setup --parent PAGE`.")
+    try:
+        res = sync._session.get(f"{sync.NOTION_API}/databases/{database_id}", headers=sync._notion_headers(),
+                                timeout=sync.REQUEST_TIMEOUT)
+    except sync.requests.RequestException as e:
+        return _error(f"Error: could not reach the Notion API: {e}")
+    if problem := _refusal(res, "database", "Read content"):
+        return _error(problem)
+    try:
+        kinds = {name: spec["type"] for name, spec in res.json()["properties"].items()}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return _error("Error: unexpected reply from Notion; try again.")
+
+    problems, notes = audit(sync, kinds)
+    if problems:
+        print(f"Database {database_id} needs {len(problems)} change(s) in Notion:")
+        for problem in problems:
+            print(f"  ✗ {problem}")
+    else:
+        print(f"Database {database_id} has every property the sync needs.")
+    if notes:
+        print(f"Optional, not there: {', '.join(notes)}. See docs/outputs.md for what they add.")
+    return 1 if problems else 0
+
+
 def _parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="job-search notion-setup",
-        description="Create the Notion database that matches are synced to, with every property the sync needs. "
-                    "Needs NOTION_TOKEN (in .env) and a page shared with that integration.",
+        description="Create the Notion database that matches are synced to, with every property the sync needs, "
+                    "or check the one you have. Needs NOTION_TOKEN (in .env) and a page shared with that integration.",
     )
-    parser.add_argument("--parent", metavar="PAGE", required=True,
-                        help="link or id of the Notion page to create the database on (quote links)")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--parent", metavar="PAGE",
+                      help="link or id of the Notion page to create the database on (quote links)")
+    mode.add_argument("--check", action="store_true",
+                      help="list the properties the configured database is missing or has with the wrong type, and "
+                           "how to fix each; changes nothing and exits 1 if there are any")
     parser.add_argument("--save", action="store_true",
-                        help="save the new id even when config.json already has a notion.database_id (it is saved "
-                             "without this flag when there is none)")
-    return parser, parser.parse_args(argv)
+                        help="with --parent: save the new id even when config.json already has a "
+                             "notion.database_id (it is saved without this flag when there is none)")
+    args = parser.parse_args(argv)
+    if args.check and args.save:
+        parser.error("--save only goes with --parent")
+    return parser, args
 
 
 def main(argv=None):
     parser, args = _parse_args(sys.argv[1:] if argv is None else argv)
-    page_id = notion_id(args.parent)
-    if not page_id:
+    page_id = None if args.check else notion_id(args.parent)
+    if not args.check and not page_id:
         parser.error("--parent needs a Notion page link or its 32-character id")
     try:
         import job_search_pipeline.outputs.notion as sync
@@ -165,7 +230,7 @@ def main(argv=None):
     except RuntimeError:
         return _error("Error: no Notion token. Create an integration at notion.so/my-integrations and set "
                       "NOTION_TOKEN in .env.")
-    return _create(sync, page_id, args.save)
+    return _check(sync) if args.check else _create(sync, page_id, args.save)
 
 
 if __name__ == "__main__":
