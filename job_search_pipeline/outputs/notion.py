@@ -3,7 +3,7 @@ import json
 import os
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import requests
 
@@ -12,6 +12,7 @@ from job_search_pipeline.core.blocklist import (
     BLOCKLIST_PATH,
     also_open_text,
     applied_company,
+    job_keys,
     load_applied_companies,
     record_applied_companies,
     record_delivered,
@@ -52,6 +53,7 @@ RUN_HISTORY_KEEP = 10
 RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_MAX_WAIT = 30  # seconds; caps a Retry-After header
 PENDING_PATH = os.path.join(os.path.dirname(BLOCKLIST_PATH), "notion_pending.json")
+PENDING_MAX_DAYS = 7  # then the page is created without a lookup, so a stuck entry can't hide a job forever
 
 _session = requests.Session()
 _session.mount("https://", requests.adapters.HTTPAdapter(
@@ -165,6 +167,42 @@ def _remember_pending(job):
         atomic_write_json(PENDING_PATH, pending, indent=1)
 
 
+def _forget_pending(key):
+    with state_lock():
+        pending = load_pending()
+        if pending.pop(key, None) is not None:
+            atomic_write_json(PENDING_PATH, pending, indent=1)
+
+
+def _pending_entry_is_live(entry, now):
+    """False for an entry older than PENDING_MAX_DAYS, or one too damaged to look up."""
+    try:
+        return bool(entry["job"]["url"]) and now - datetime.fromisoformat(entry["since"]) <= timedelta(days=PENDING_MAX_DAYS)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _prune_pending() -> dict:
+    """The ledger without its expired and damaged entries, which are also dropped from the file."""
+    with state_lock():
+        pending = load_pending()
+        now = datetime.now(UTC)
+        live = {key: entry for key, entry in pending.items() if _pending_entry_is_live(entry, now)}
+        if len(live) != len(pending):
+            atomic_write_json(PENDING_PATH, live, indent=1)
+    return live
+
+
+def _pending_key(job, pending):
+    """The ledger key of `job`'s unconfirmed page, or None. A repost matches by role key, as in the blocklist:
+    its URL can differ from the one sent (a direct link replacing the job board's)."""
+    url = normalize_url(job["url"])
+    if url in pending:
+        return url
+    keys = job_keys(job)
+    return next((key for key, entry in pending.items() if keys & job_keys(entry["job"])), None)
+
+
 APPLIED_PROPERTY = "Applied"
 APPLIED_QUERY_PAGES = 20  # 100 rows a page
 
@@ -205,9 +243,12 @@ def _missing_optional_property(res):
 
 
 def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75, active_sinks=()):
-    """Create a Notion page for each qualified job (score >= min_score); returns the URLs that were created.
+    """Create a Notion page for each qualified job (score >= min_score); returns the URLs now in Notion.
     Each page is recorded as soon as it exists, so an interrupted run cannot create it again; with other
-    `active_sinks` (this run's outputs) it is blocklisted once they have it too."""
+    `active_sinks` (this run's outputs) it is blocklisted once they have it too.
+
+    A job whose last attempt ended without an answer is first looked up by its Link. If the page is there, it
+    is recorded and its URL returned as well; if the lookup fails, the job waits for the next run."""
     if not database_id:
         print("Skipping Notion sync: no Notion database_id configured.", file=sys.stderr)
         return []
@@ -225,14 +266,30 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
             candidates[i] = {**job, "applied_company": name}
             print(f"Already applied at {name}: {job.get('company')} - {job.get('title')} is tagged {APPLIED_NOTE}")
 
-    created = []
+    created, confirmed = [], []
     total = len(candidates)
+    pending = _prune_pending()
     optional = True  # dropped for the rest of the run once the database turns out not to have them
 
     for idx, job in enumerate(candidates, 1):
         company = (job.get("company") or "Unknown").title()
         title = job.get("title") or "Unknown Role"
         prefix = f"[{idx}/{total}]"
+        if key := _pending_key(job, pending):
+            sent = pending[key]["job"]
+            found = _find_page_by_link(sent["url"], database_id, headers)
+            time.sleep(SYNC_DELAY_SECONDS)
+            if found is None:
+                print(f"{prefix} Could not check whether {company} is already in Notion; trying again next run.",
+                      file=sys.stderr)
+                continue
+            if found:
+                confirmed.append(job)
+                record_delivered([sent], SINK, active_sinks)  # as it was sent, so its held-back roles go with it
+                _forget_pending(key)
+                print(f"{prefix} Already in Notion: {company} - {title}")
+                continue
+            _forget_pending(key)
         try:
             res = _create_page(_build_notion_payload(job, database_id, optional), headers)
             if optional and _missing_optional_property(res):
@@ -256,8 +313,9 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
 
         time.sleep(SYNC_DELAY_SECONDS)
 
-    print(f"Notion sync complete: {len(created)}/{total} jobs successfully created.")
-    return [job["url"] for job in created]
+    print(f"Notion sync complete: {len(created)}/{total} jobs successfully created."
+          + (f" {len(confirmed)} more confirmed from an earlier run." if confirmed else ""))
+    return [job["url"] for job in created + confirmed]
 
 
 def match_tally(top_matches, min_score):
