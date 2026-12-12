@@ -127,6 +127,13 @@ APPLIED_PROPERTY = "Applied"
 APPLIED_QUERY_PAGES = 20  # 100 rows a page
 
 
+def database_schema() -> dict:
+    """The `properties` of a new Job Prospects database (what `job-search notion-setup` creates), built from
+    the names the sync writes and reads, so the two cannot drift apart."""
+    kinds = {**NOTION_PROPERTIES, **OPTIONAL_NOTION_PROPERTIES, APPLIED_PROPERTY: "checkbox"}
+    return {name: {kind: {}} for name, kind in kinds.items()}
+
+
 def harvest_applied_companies(database_id, headers):
     """Record the companies of rows ticked in the database's optional "Applied" checkbox, so a later role at
     one of them is tagged even after its row is deleted. Returns how many companies were new; a database
