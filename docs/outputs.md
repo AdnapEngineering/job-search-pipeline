@@ -27,6 +27,8 @@ The first run also adds a run-summary Callout below the database on its parent p
 
 Without the optional `Originally Posted` column, the first page Notion refuses for it is sent again without it, and the rest of the run leaves it out.
 
+**When Notion doesn't confirm a page.** After a timeout, a dropped connection or a server error (5xx), the page may or may not exist. The role is noted in `data/notion_pending.json`, and the next run searches the database for its `Link` before creating anything. If the page is there, the role counts as synced; if not, the page is created; if the search fails, the role waits for another run. After 7 days without an answer the page is created without the search. Keep the `Link` column as the pipeline wrote it, since the search needs an exact match.
+
 **Roles at companies you already applied to.** Tick a row's optional `Applied` checkbox when you apply. Before each sync the pipeline reads the ticked rows and remembers their companies in `data/applied_companies.json`, so it still knows after you delete the row. A later role at one of those companies is still synced, but its `Why It Matches` starts with `[Applied at this company before]`, so you can check the earlier application first. Companies you applied to outside the pipeline can be listed in `companies.applied_companies`.
 
 ## Obsidian
