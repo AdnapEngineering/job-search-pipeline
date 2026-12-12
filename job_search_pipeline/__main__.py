@@ -33,6 +33,9 @@ def main():
     if argv[:1] == ["sources"]:
         from job_search_pipeline.commands.sources import main as sources
         sys.exit(sources(argv))
+    if argv[:1] == ["notion-setup"]:  # before --check, which is also one of its flags
+        from job_search_pipeline.commands.notion_setup import main as notion_setup
+        sys.exit(notion_setup(argv[1:]))
     if "--check" in argv:
         from job_search_pipeline.commands.check import run_checks
         sys.exit(run_checks())
