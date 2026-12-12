@@ -9,6 +9,7 @@ import requests
 
 from job_search_pipeline.core.blocklist import (
     APPLIED_NOTE,
+    BLOCKLIST_PATH,
     also_open_text,
     applied_company,
     load_applied_companies,
@@ -24,6 +25,7 @@ from job_search_pipeline.core.config import (
     load_json,
 )
 from job_search_pipeline.core.locks import state_lock
+from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.evaluate import skip_reason
 
 _NOTION_CFG = CFG["notion"]
@@ -49,6 +51,7 @@ RICH_TEXT_MAX = 2000  # Notion's limit for one rich-text segment
 RUN_HISTORY_KEEP = 10
 RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_MAX_WAIT = 30  # seconds; caps a Retry-After header
+PENDING_PATH = os.path.join(os.path.dirname(BLOCKLIST_PATH), "notion_pending.json")
 
 _session = requests.Session()
 _session.mount("https://", requests.adapters.HTTPAdapter(
@@ -110,17 +113,56 @@ def _retry_after_seconds(res, attempt):
     return max(0.0, min(wait, RATE_LIMIT_MAX_WAIT))
 
 
-def _create_page(payload, headers):
-    """POST one page, waiting out HTTP 429. The session's own retries skip POST (not idempotent), but a
+def _post(path, payload, headers):
+    """POST to the API, waiting out HTTP 429. The session's own retries skip POST (not idempotent), but a
     rate-limited request was never processed, so repeating it cannot create a duplicate page."""
     for attempt in range(RATE_LIMIT_RETRIES + 1):
-        res = _session.post(f"{NOTION_API}/pages", headers=headers, json=payload, timeout=REQUEST_TIMEOUT)
+        res = _session.post(f"{NOTION_API}/{path}", headers=headers, json=payload, timeout=REQUEST_TIMEOUT)
         if res.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
             return res
         wait = _retry_after_seconds(res, attempt)
         print(f"Notion rate limit (429); retrying in {wait:.0f}s ({attempt + 1}/{RATE_LIMIT_RETRIES}).", file=sys.stderr)
         time.sleep(wait)
     return res
+
+
+def _create_page(payload, headers):
+    return _post("pages", payload, headers)
+
+
+def _find_page_by_link(url, database_id, headers):
+    """True when the database has a page whose Link is `url`, False when it has none, None when Notion
+    gave no usable answer."""
+    body = {"filter": {"property": "Link", "url": {"equals": url}}, "page_size": 1}
+    try:
+        res = _post(f"databases/{database_id}/query", body, headers)
+        data = res.json() if res.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return None
+    results = data.get("results") if isinstance(data, dict) else None
+    return bool(results) if isinstance(results, list) else None
+
+
+# What record_delivered needs to blocklist a job later exactly as it was sent
+_PENDING_FIELDS = ("url", "company", "title", "jd_key", "dup_keys", "board_url", "also_open")
+
+
+def load_pending() -> dict:
+    """{canonical URL: {"since": ISO time, "job": {...}}} for pages Notion may have created without
+    confirming it (see _remember_pending)."""
+    raw = load_json(PENDING_PATH, default={})
+    return raw if isinstance(raw, dict) else {}
+
+
+def _remember_pending(job):
+    """Note that creating `job`'s page ended without an answer, so the page may or may not exist."""
+    with state_lock():
+        pending = load_pending()
+        pending[normalize_url(job["url"])] = {
+            "since": datetime.now(UTC).isoformat(timespec="seconds"),
+            "job": {k: job[k] for k in _PENDING_FIELDS if job.get(k)},
+        }
+        atomic_write_json(PENDING_PATH, pending, indent=1)
 
 
 APPLIED_PROPERTY = "Applied"
@@ -207,6 +249,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
             else:
                 print(f"{prefix} Failed to sync {company} ({res.status_code}): {res.text}", file=sys.stderr)
         except requests.Timeout:
+            _remember_pending(job)
             print(f"{prefix} Timeout syncing {company}; skipping.", file=sys.stderr)
         except requests.RequestException as e:
             print(f"{prefix} Request error on {company}: {e}", file=sys.stderr)

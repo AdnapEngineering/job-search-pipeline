@@ -35,6 +35,7 @@ class _Base(unittest.TestCase):
         atomic_write_json(blocklist.BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.DELIVERED_PATH, {})
+        atomic_write_json(sync.PENDING_PATH, {})
         atomic_write_json(DIGEST_STORE_PATH, {})
         self.quiet = contextlib.ExitStack()
         self.quiet.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -201,6 +202,47 @@ class SyncErrorTests(_Base):
         with patch.object(sync._session, "post") as post:
             self.assertEqual(sync.sync_jobs_to_notion([match(1)], database_id="", min_score=80), [])
         post.assert_not_called()
+
+
+class PendingPageTests(_Base):
+    """A page Notion may have created without confirming it is looked up by Link, never blindly created again."""
+
+    URL = "https://example.com/jobs/1"
+
+    def sync(self, jobs, replies, **kwargs):
+        """Run one sync against `replies` (in order); returns (synced URLs, [(endpoint, body), ...])."""
+        with patch.object(sync._session, "post", side_effect=list(replies)) as post:
+            urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80, **kwargs)
+        return urls, [(c.args[0].removeprefix(sync.NOTION_API), c.kwargs["json"]) for c in post.call_args_list]
+
+    def test_a_timeout_leaves_the_job_pending_and_not_blocklisted(self):
+        urls, _ = self.sync([match(1), match(2)], [sync.requests.ReadTimeout("slow"), _Res(200)])
+        self.assertEqual(urls, ["https://example.com/jobs/2"])
+        self.assertEqual(set(load_json(sync.PENDING_PATH)), {self.URL})
+        self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/2"})
+
+    def test_the_link_lookup_tells_found_from_missing_from_unknown(self):
+        class _Garbled(_Res):
+            def json(self):
+                raise ValueError("not JSON")
+
+        cases = [(_Res(200, payload={"results": [{"id": "page"}]}), True), (_Res(200, payload={"results": []}), False),
+                 (_Res(200, payload={"object": "error"}), None), (_Res(200, payload=["odd"]), None),
+                 (_Garbled(200), None), (_Res(400), None), (_Res(502), None),
+                 (sync.requests.ReadTimeout("slow"), None)]
+        for reply, expected in cases:
+            with self.subTest(reply=reply, expected=expected):
+                with patch.object(sync._session, "post", side_effect=[reply]) as post:
+                    self.assertIs(sync._find_page_by_link("https://x.test/1?a=b", "db", {}), expected)
+                self.assertTrue(post.call_args.args[0].endswith("/databases/db/query"))
+                self.assertEqual(post.call_args.kwargs["json"]["filter"],
+                                 {"property": "Link", "url": {"equals": "https://x.test/1?a=b"}})
+
+    def test_a_rate_limited_lookup_waits_and_tries_again(self):
+        replies = [_Res(429, {"Retry-After": "2"}), _Res(200, payload={"results": []})]
+        with patch.object(sync._session, "post", side_effect=replies):
+            self.assertIs(sync._find_page_by_link(self.URL, "db", {}), False)
+        self.sleep.assert_called_once_with(2.0)
 
 
 class HarvestErrorTests(unittest.TestCase):
