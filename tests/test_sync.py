@@ -35,6 +35,7 @@ class _Base(unittest.TestCase):
         atomic_write_json(blocklist.BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.DELIVERED_PATH, {})
+        atomic_write_json(sync.PENDING_PATH, {})
         atomic_write_json(DIGEST_STORE_PATH, {})
         self.quiet = contextlib.ExitStack()
         self.quiet.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -201,6 +202,155 @@ class SyncErrorTests(_Base):
         with patch.object(sync._session, "post") as post:
             self.assertEqual(sync.sync_jobs_to_notion([match(1)], database_id="", min_score=80), [])
         post.assert_not_called()
+
+
+class PendingPageTests(_Base):
+    """A page Notion may have created without confirming it is looked up by Link, never blindly created again."""
+
+    URL = "https://example.com/jobs/1"
+
+    def sync(self, jobs, replies, **kwargs):
+        """Run one sync against `replies` (in order); returns (synced URLs, [(endpoint, body), ...])."""
+        with patch.object(sync._session, "post", side_effect=list(replies)) as post:
+            urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80, **kwargs)
+        return urls, [(c.args[0].removeprefix(sync.NOTION_API), c.kwargs["json"]) for c in post.call_args_list]
+
+    def test_a_timeout_leaves_the_job_pending_and_not_blocklisted(self):
+        urls, _ = self.sync([match(1), match(2)], [sync.requests.ReadTimeout("slow"), _Res(200)])
+        self.assertEqual(urls, ["https://example.com/jobs/2"])
+        self.assertEqual(set(load_json(sync.PENDING_PATH)), {self.URL})
+        self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/2"})
+
+    def test_the_link_lookup_tells_found_from_missing_from_unknown(self):
+        class _Garbled(_Res):
+            def json(self):
+                raise ValueError("not JSON")
+
+        cases = [(_Res(200, payload={"results": [{"id": "page"}]}), True), (_Res(200, payload={"results": []}), False),
+                 (_Res(200, payload={"object": "error"}), None), (_Res(200, payload=["odd"]), None),
+                 (_Garbled(200), None), (_Res(400), None), (_Res(502), None),
+                 (sync.requests.ReadTimeout("slow"), None)]
+        for reply, expected in cases:
+            with self.subTest(reply=reply, expected=expected):
+                with patch.object(sync._session, "post", side_effect=[reply]) as post:
+                    self.assertIs(sync._find_page_by_link("https://x.test/1?a=b", "db", {}), expected)
+                self.assertTrue(post.call_args.args[0].endswith("/databases/db/query"))
+                self.assertEqual(post.call_args.kwargs["json"]["filter"],
+                                 {"property": "Link", "url": {"equals": "https://x.test/1?a=b"}})
+
+    def test_a_rate_limited_lookup_waits_and_tries_again(self):
+        replies = [_Res(429, {"Retry-After": "2"}), _Res(200, payload={"results": []})]
+        with patch.object(sync._session, "post", side_effect=replies):
+            self.assertIs(sync._find_page_by_link(self.URL, "db", {}), False)
+        self.sleep.assert_called_once_with(2.0)
+
+    QUERY, PAGES = "/databases/db/query", "/pages"
+    FOUND, MISSING = _Res(200, payload={"results": [{"id": "page"}]}), _Res(200, payload={"results": []})
+
+    def time_out(self, job):
+        self.sync([job], [sync.requests.ReadTimeout("slow")])
+
+    def test_a_page_that_turns_out_to_exist_is_blocklisted_and_never_created_again(self):
+        self.time_out(match(1))
+        urls, sent = self.sync([match(1)], [self.FOUND])
+        self.assertEqual([path for path, _ in sent], [self.QUERY])
+        self.assertEqual(sent[0][1]["filter"]["url"], {"equals": self.URL})
+        self.assertEqual(urls, [self.URL])  # it is in Notion now, so the digest and summary count it
+        self.assertEqual(blocklist.load_blocklist(), {self.URL})
+        self.assertEqual(sync.load_pending(), {})
+        self.assertEqual(self.sync([match(1)], []), ([], []))  # the next sync asks Notion nothing
+
+    def test_a_page_that_was_never_created_is_created_once(self):
+        self.time_out(match(1))
+        urls, sent = self.sync([match(1)], [self.MISSING, _Res(200)])
+        self.assertEqual([path for path, _ in sent], [self.QUERY, self.PAGES])
+        self.assertEqual((urls, blocklist.load_blocklist()), ([self.URL], {self.URL}))
+        self.assertEqual(sync.load_pending(), {})
+
+    def test_a_second_timeout_makes_the_job_pending_again(self):
+        self.time_out(match(1))
+        self.sync([match(1)], [self.MISSING, sync.requests.ReadTimeout("slow")])
+        self.assertEqual(set(sync.load_pending()), {self.URL})
+
+    def test_a_failed_lookup_leaves_the_job_pending_and_the_rest_still_sync(self):
+        self.time_out(match(1))
+        before = sync.load_pending()
+        for reply in (_Res(502), sync.requests.ConnectionError("down")):
+            with self.subTest(reply=reply):
+                atomic_write_json(blocklist.BLOCKLIST_PATH, [])
+                atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
+                urls, sent = self.sync([match(1), match(2)], [reply, _Res(200)])
+                self.assertEqual([path for path, _ in sent], [self.QUERY, self.PAGES])
+                self.assertEqual(urls, ["https://example.com/jobs/2"])
+                self.assertNotIn(self.URL, blocklist.load_blocklist())
+                self.assertEqual(sync.load_pending(), before)  # its age is not reset, so it still expires
+
+    def test_a_repost_under_another_url_is_looked_up_by_the_link_that_was_sent(self):
+        # A direct employer link can replace the board's between runs; the page would carry the old one
+        self.time_out(match(1))
+        repost = match(1, url="https://example.com/direct/1")
+        _, sent = self.sync([repost], [self.FOUND])
+        self.assertEqual([(path, body["filter"]["url"]["equals"]) for path, body in sent], [(self.QUERY, self.URL)])
+        self.assertEqual(self.sync([repost], []), ([], []))
+
+    def test_held_back_roles_on_the_unconfirmed_page_are_blocklisted_with_it(self):
+        extra = {"title": "Other", "score": 85, "url": "https://example.com/jobs/9", "keys": ["company1|other"]}
+        self.time_out(match(1, also_open=[extra]))
+        self.sync([match(1)], [self.FOUND])
+        self.assertEqual(blocklist.load_blocklist(), {self.URL, extra["url"]})
+        self.assertIn("company1|other", blocklist.load_role_blocklist())
+
+    def test_with_another_output_on_a_found_page_counts_as_notions_delivery(self):
+        self.time_out(match(1))
+        self.sync([match(1)], [self.FOUND], active_sinks=("notion", "txt"))
+        self.assertEqual(blocklist.load_blocklist(), set())  # the .txt export has yet to write it
+        self.assertEqual(blocklist.load_delivered()[self.URL]["sinks"], ["notion"])
+
+    def test_an_expired_or_malformed_entry_is_dropped_and_the_page_created_without_a_lookup(self):
+        now = sync.datetime.now(sync.UTC)
+        old = (now - sync.timedelta(days=sync.PENDING_MAX_DAYS, minutes=1)).isoformat()
+        for entry in ({"since": old, "job": match(1)}, {"since": "soon", "job": match(1)},
+                      {"since": now.replace(tzinfo=None).isoformat(), "job": match(1)},
+                      {"since": now.isoformat(), "job": {}}, {"since": now.isoformat()}, {}, "odd"):
+            with self.subTest(entry=entry):
+                atomic_write_json(blocklist.BLOCKLIST_PATH, [])
+                atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
+                atomic_write_json(sync.PENDING_PATH, {self.URL: entry})
+                _, sent = self.sync([match(1)], [_Res(200)])
+                self.assertEqual([path for path, _ in sent], [self.PAGES])
+                self.assertEqual(sync.load_pending(), {})
+
+    def test_an_entry_inside_the_limit_is_still_looked_up(self):
+        since = sync.datetime.now(sync.UTC) - sync.timedelta(days=sync.PENDING_MAX_DAYS - 1)
+        atomic_write_json(sync.PENDING_PATH, {self.URL: {"since": since.isoformat(), "job": match(1)}})
+        _, sent = self.sync([match(1)], [self.FOUND])
+        self.assertEqual([path for path, _ in sent], [self.QUERY])
+
+    def test_every_unconfirmed_outcome_is_looked_up_before_another_create(self):
+        errors = sync.requests.exceptions
+        for reply in (_Res(500), _Res(502), _Res(503), _Res(504), errors.ConnectionError("reset"),
+                      errors.ChunkedEncodingError("cut off mid-reply")):
+            with self.subTest(reply=getattr(reply, "status_code", reply)):
+                atomic_write_json(sync.PENDING_PATH, {})
+                atomic_write_json(blocklist.BLOCKLIST_PATH, [])
+                atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
+                self.sync([match(1)], [reply])
+                self.assertEqual(set(sync.load_pending()), {self.URL})
+                self.assertEqual(blocklist.load_blocklist(), set())
+                _, sent = self.sync([match(1)], [self.FOUND])
+                self.assertEqual([path for path, _ in sent], [self.QUERY])
+
+    def test_a_refused_page_is_not_pending(self):
+        # Notion answered, so no page exists: the next run creates it without a lookup
+        for status in (400, 401, 404, 409, 429):
+            with self.subTest(status=status), patch.object(sync._session, "post", return_value=_Res(status)):
+                sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
+                self.assertEqual(sync.load_pending(), {})
+
+    def test_an_error_on_the_retry_without_the_optional_column_is_pending_too(self):
+        refused = _Res(400, text=OptionalPropertyTests.MISSING)
+        self.sync([match(1, posted="2026-12-01")], [refused, _Res(502)])
+        self.assertEqual(set(sync.load_pending()), {self.URL})
 
 
 class HarvestErrorTests(unittest.TestCase):
@@ -514,13 +664,17 @@ class OutputLedgerRunTests(_Base):
                                         "--no-html", "--no-notion-log", "--no-obsidian", "--min-score", "80",
                                         "--txt-output", txt_path])
         notion = functools.partial(sync.sync_jobs_to_notion, database_id="db")
+
+        def post(url, **kwargs):  # the lookup of a page left unconfirmed by the 503 finds nothing
+            return _Res(200, payload={"results": []}) if url.endswith("/query") else _Res(notion_status)
+
         with patch.object(run_pipeline, "evaluate_jobs", return_value={"top_matches": [match(1)]}), \
                 patch.object(run_pipeline, "DEFAULT_DB_ID", "db"), \
                 patch.object(run_pipeline, "sync_jobs_to_notion", notion), \
                 patch.object(run_pipeline, "resolve_direct_links", return_value=0), \
-                patch.object(sync._session, "post", return_value=_Res(notion_status)) as post:
+                patch.object(sync._session, "post", side_effect=post) as posts:
             run_pipeline.run(args)
-        return post.call_count
+        return sum(c.args[0].endswith("/pages") for c in posts.call_args_list)
 
     def test_notion_failure_is_retried_without_appending_the_txt_again(self):
         with tempfile.TemporaryDirectory() as tmp:
