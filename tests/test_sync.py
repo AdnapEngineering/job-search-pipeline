@@ -488,6 +488,27 @@ class AppliedCompanyTests(_Base):
         self.assertEqual(blocklist.applied_company({"company": "Box"}, applied), "Box")
         self.assertTrue(self.why(match(1, applied_company="Toast")).startswith(blocklist.APPLIED_NOTE))
 
+    def test_company_match_levels(self):
+        def level(company, *known):
+            return blocklist.company_match(company, {blocklist.company_key(n): n for n in known})
+        self.assertEqual(level("Toast, Inc.", "Toast"), ("toast", "exact"))
+        self.assertEqual(level("Rally Uxr", "Rally"), ("rally", "possible"))
+        self.assertEqual(level("Rally", "Rally UXR"), ("rallyuxr", "possible"))
+        self.assertEqual(level("Upstart Network, Inc.", "Upstart"), ("upstart", "possible"))
+        # A short name matches whole words only, from the first word
+        for company, known in (("Northwind Traders", "North"), ("Boxed", "Box"), ("Big Rally", "Rally"),
+                               ("Lowe's", "Lowe"), ("Go Daddy", "Go"), ("", "Rally"), (None, "Rally")):
+            self.assertEqual(level(company, known), ("", ""), (company, known))
+        # An exact match wins over a possible one, then the longest name does
+        self.assertEqual(level("Rally Uxr", "Rally", "Rally UXR"), ("rallyuxr", "exact"))
+        self.assertEqual(level("Blue River Health", "Blue", "Blue River"), ("blueriver", "possible"))
+
+    def test_a_possible_match_is_tagged_with_the_name_it_matched(self):
+        self.assertEqual(blocklist.applied_company({"company": "Rally Uxr"}, {"rally": "Rally"}), "Rally")
+        possible = self.why({**match(1, applied_company="Rally"), "company": "Rally Uxr"})
+        self.assertTrue(possible.startswith(f"{blocklist.APPLIED_NOTE} (possible match: Rally) "), possible)
+        self.assertNotIn("possible match", self.why({**match(1, applied_company="Rally"), "company": "Rally, Inc."}))
+
 
 def role(company, title, score, n):
     return {"company": company, "title": title, "score": score, "url": f"https://example.com/jobs/{n}",

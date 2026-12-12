@@ -8,10 +8,10 @@ from datetime import UTC, datetime, timedelta
 import requests
 
 from job_search_pipeline.core.blocklist import (
-    APPLIED_NOTE,
     BLOCKLIST_PATH,
     also_open_text,
     applied_company,
+    applied_note,
     job_keys,
     load_applied_companies,
     record_applied_companies,
@@ -89,7 +89,7 @@ def _build_notion_payload(job: dict, database_id: str, optional: bool = True) ->
     OPTIONAL_NOTION_PROPERTIES, for a database that doesn't have them."""
     first_seen = job.get("first_seen")
     date_str = first_seen[:10] if first_seen else datetime.now(UTC).strftime("%Y-%m-%d")
-    why = " ".join(filter(None, [APPLIED_NOTE if job.get("applied_company") else "",
+    why = " ".join(filter(None, [applied_note(job),
                                  job.get("reason") or "Matches target criteria", also_open_text(job),
                                  job.get("direct_link_note")]))
 
@@ -271,7 +271,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
     for i, job in enumerate(candidates):
         if name := applied_company(job, applied):
             candidates[i] = {**job, "applied_company": name}
-            print(f"Already applied at {name}: {job.get('company')} - {job.get('title')} is tagged {APPLIED_NOTE}")
+            print(f"Already applied at {name}: {job.get('company')} - {job.get('title')} is tagged {applied_note(candidates[i])}")
 
     created, confirmed = [], []
     total = len(candidates)
