@@ -326,6 +326,32 @@ class PendingPageTests(_Base):
         _, sent = self.sync([match(1)], [self.FOUND])
         self.assertEqual([path for path, _ in sent], [self.QUERY])
 
+    def test_every_unconfirmed_outcome_is_looked_up_before_another_create(self):
+        errors = sync.requests.exceptions
+        for reply in (_Res(500), _Res(502), _Res(503), _Res(504), errors.ConnectionError("reset"),
+                      errors.ChunkedEncodingError("cut off mid-reply")):
+            with self.subTest(reply=getattr(reply, "status_code", reply)):
+                atomic_write_json(sync.PENDING_PATH, {})
+                atomic_write_json(blocklist.BLOCKLIST_PATH, [])
+                atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
+                self.sync([match(1)], [reply])
+                self.assertEqual(set(sync.load_pending()), {self.URL})
+                self.assertEqual(blocklist.load_blocklist(), set())
+                _, sent = self.sync([match(1)], [self.FOUND])
+                self.assertEqual([path for path, _ in sent], [self.QUERY])
+
+    def test_a_refused_page_is_not_pending(self):
+        # Notion answered, so no page exists: the next run creates it without a lookup
+        for status in (400, 401, 404, 409, 429):
+            with self.subTest(status=status), patch.object(sync._session, "post", return_value=_Res(status)):
+                sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
+                self.assertEqual(sync.load_pending(), {})
+
+    def test_an_error_on_the_retry_without_the_optional_column_is_pending_too(self):
+        refused = _Res(400, text=OptionalPropertyTests.MISSING)
+        self.sync([match(1, posted="2026-12-01")], [refused, _Res(502)])
+        self.assertEqual(set(sync.load_pending()), {self.URL})
+
 
 class HarvestErrorTests(unittest.TestCase):
     def test_unreachable_or_garbled_replies_record_nothing(self):
@@ -638,13 +664,17 @@ class OutputLedgerRunTests(_Base):
                                         "--no-html", "--no-notion-log", "--no-obsidian", "--min-score", "80",
                                         "--txt-output", txt_path])
         notion = functools.partial(sync.sync_jobs_to_notion, database_id="db")
+
+        def post(url, **kwargs):  # the lookup of a page left unconfirmed by the 503 finds nothing
+            return _Res(200, payload={"results": []}) if url.endswith("/query") else _Res(notion_status)
+
         with patch.object(run_pipeline, "evaluate_jobs", return_value={"top_matches": [match(1)]}), \
                 patch.object(run_pipeline, "DEFAULT_DB_ID", "db"), \
                 patch.object(run_pipeline, "sync_jobs_to_notion", notion), \
                 patch.object(run_pipeline, "resolve_direct_links", return_value=0), \
-                patch.object(sync._session, "post", return_value=_Res(notion_status)) as post:
+                patch.object(sync._session, "post", side_effect=post) as posts:
             run_pipeline.run(args)
-        return post.call_count
+        return sum(c.args[0].endswith("/pages") for c in posts.call_args_list)
 
     def test_notion_failure_is_retried_without_appending_the_txt_again(self):
         with tempfile.TemporaryDirectory() as tmp:

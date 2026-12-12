@@ -304,11 +304,14 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
             elif res.status_code == 400:
                 print(f"{prefix} Bad payload for {company}: {res.text}", file=sys.stderr)
             else:
+                if res.status_code >= 500:  # unlike a 4xx, the page may have been created before the error
+                    _remember_pending(job)
                 print(f"{prefix} Failed to sync {company} ({res.status_code}): {res.text}", file=sys.stderr)
         except requests.Timeout:
             _remember_pending(job)
             print(f"{prefix} Timeout syncing {company}; skipping.", file=sys.stderr)
-        except requests.RequestException as e:
+        except requests.RequestException as e:  # dropped connection or a reply cut short
+            _remember_pending(job)
             print(f"{prefix} Request error on {company}: {e}", file=sys.stderr)
 
         time.sleep(SYNC_DELAY_SECONDS)
