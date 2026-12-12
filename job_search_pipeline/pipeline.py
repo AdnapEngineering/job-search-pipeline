@@ -215,6 +215,7 @@ COMMANDS_HELP = """commands (before any flags):
   rescore                  re-score the postings already fetched, after a skills or scoring edit
   dismiss URL ...          never show these roles (or their reposts) again; --undo reverses
   applied URL ...          dismiss them and remember the company as applied to; --undo reverses
+  watch URL ...            check a company's own job board on every run; no URL lists them, --remove NAME stops
   sources [--runs N]       rows, matches and blocks per source over the last runs (default 14)
   notion-setup             create the Notion database (--parent PAGE) or check the one you have (--check)
 

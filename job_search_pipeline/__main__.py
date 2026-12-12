@@ -1,7 +1,7 @@
 """`job-search` (or `python3 -m job_search_pipeline`) runs the whole pipeline; see pipeline.py for the flags.
 
 `job-search setup` creates a starter config.json, `job-search --check` checks the setup, and `job-search dismiss` /
-`job-search applied` blocklist roles (commands/marks.py), `job-search sources` reports on sources, and
+`job-search applied` blocklist roles (commands/marks.py), `job-search watch` follows companies' own job boards, `job-search sources` reports on sources, and
 `job-search notion-setup` creates the Notion database. `job-search first-run` and `job-search rescore` are short
 names for the flag sets in SHORTCUTS. Both run before the
 pipeline modules are imported: those compile the config's regexes and import every dependency at import time, so a
@@ -31,6 +31,9 @@ def main():
     if argv[:1] in (["dismiss"], ["applied"]):
         from job_search_pipeline.commands.marks import main as mark
         sys.exit(mark(argv))
+    if argv[:1] == ["watch"]:
+        from job_search_pipeline.commands.watch import main as watch
+        sys.exit(watch(argv[1:]))
     if argv[:1] == ["sources"]:
         from job_search_pipeline.commands.sources import main as sources
         sys.exit(sources(argv))

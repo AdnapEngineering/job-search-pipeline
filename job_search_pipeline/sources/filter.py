@@ -423,6 +423,17 @@ def fetch_boards(stats):
         return []
 
 
+def fetch_watched(stats):
+    """Roles on the watched companies' own boards (none unless `job-search watch` added some)."""
+    try:
+        from job_search_pipeline.sources.watchlist import fetch_watchlist
+        return fetch_watchlist(stats=stats)
+    except Exception as e:
+        print(f"Notice: watchlist fetch skipped or encountered an error: {e}")
+        stats["watchlist"] = {"raw": 0, "kept": 0, "error": str(e)[:120]}
+        return []
+
+
 def merge_with_existing(fresh_jobs, ats_index, blocked_urls):
     """Previously saved jobs plus unseen fresh ones, minus blocked, stale, excluded and duplicate-aggregator rows."""
     existing_jobs = load_json(FILTERED_JOBS_PATH, default=[])
@@ -460,6 +471,7 @@ async def main():
             print(f"GitHub feed fetch failed, continuing with the other sources: {type(e).__name__}: {e}",
                   file=sys.stderr)
             stats["github_feed"] = {"fetched": 0, "kept": 0, "error": f"{type(e).__name__}: {e}"[:120]}
+    filtered.extend(fetch_watched(stats))
     if _SOURCES_CFG["jobspy_enabled"]:
         filtered.extend(fetch_jobspy(stats))
         print(f"Candidate rows so far (before final deduplication): {len(filtered):,}")

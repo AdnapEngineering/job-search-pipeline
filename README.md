@@ -253,6 +253,7 @@ A few commands cover everyday chores ([Usage](docs/usage.md#commands) has them a
 
 ```bash
 uv run job-search rescore                 # re-score fetched postings after a skills edit, in seconds
+uv run job-search watch 'URL'             # check a company's own job board on every run (see docs/data-sources.md)
 uv run job-search dismiss 'URL'           # never show a role, or its reposts, again (applied 'URL' also tags the company)
 uv run job-search sources                 # what each source brought over the last 14 runs, and which ones to drop
 ```

@@ -36,6 +36,23 @@ curl -sL "https://riley-dorrington.github.io/job-board-data/data/chunks/jobs_chu
 
 </details>
 
+## Company watchlist
+
+The aggregator feed doesn't cover every company, and can miss a company's whole board. The watchlist reads the boards of companies you choose directly, on every run:
+
+```bash
+uv run job-search watch 'https://jobs.ashbyhq.com/company'     # a board or posting link, or a careers page that uses one
+uv run job-search watch                                        # list the watched companies
+uv run job-search watch --remove 'Company'
+```
+
+- Supported boards: Ashby, Greenhouse and Lever, through their public APIs. A careers page is searched for a link to, or an embed of, one of them; if none is found, open one of the company's postings and use its link.
+- Its roles go through the same filters, scoring, AI review and outputs as every other source, so it works with or without Notion.
+- A role counts as new when the watchlist first sees it, whatever its published date, so adding a company also brings in roles it already had open. They then age out after `sources.lookback_days` like any other.
+- A role that is also in the feed is listed once and credited to the feed, so the Watchlist row in `uv run job-search sources` shows what the watchlist added.
+- The list lives in `data/watchlist.json`, with when each open role was first seen. With no companies on it, nothing is fetched.
+- Used in: [`sources/watchlist.py`](../job_search_pipeline/sources/watchlist.py)
+
 ## Remote OK
 
 - Endpoint: `https://remoteok.com/api`
