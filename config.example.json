@@ -450,7 +450,7 @@
     "codex_path": "",
     "timeout_seconds": 180,
     "workers": 3,
-    "jd_chars": 9000,
+    "jd_chars": 30000,
     "jd_head_chars": 2500,
     "review_version": "1",
     "repost_similarity": 0.8,
