@@ -13,6 +13,7 @@ A command goes first, before any flags (`uv run job-search --help` lists them to
 | `notion-setup --parent PAGE` | Create the Notion database on a page shared with your integration and save its ID (`--save` replaces one already set); `notion-setup --check` lists what an existing database is missing. See [Notion](outputs.md#notion). |
 | `dismiss URL ...` | Never show these roles, or their reposts, again; `--undo` lets them back. See [HTML digest](outputs.md#html-digest). |
 | `applied URL ...` | The same as `dismiss`, and remember each company as applied to; `--undo` reverses both. |
+| `watch URL ...` | Check a company's own job board (Ashby, Greenhouse or Lever) on every run; with no URL, list the watched companies; `--remove NAME` stops. See [Company watchlist](data-sources.md#company-watchlist). |
 | `sources [--runs N]` | What each source brought over the last N runs (default 14): rows, rows kept, matches, matches at your score bar, APPLY verdicts, and runs it was blocked or cooling down, with a note on any source that returns nothing, is nearly always blocked, or brings rows but no matches. Read from `data/source_history.json`, which every run that fetches adds to. |
 
 `first-run` and `rescore` take the flags below as well, for example `uv run job-search rescore --min-score 70`.

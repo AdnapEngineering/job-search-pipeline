@@ -177,6 +177,13 @@ async def _fetch_ashby(session, url, parsed, company):
     return None
 
 
+def lever_description(data):
+    """The full description of a Lever posting, which its API splits into intro, lists and closing text."""
+    lists_text = ''.join(f"\n\n{lst.get('text') or ''}:\n" + clean_html(lst.get('content') or '')
+                         for lst in (data.get('lists') or []) if isinstance(lst, dict))
+    return clean_html(data.get('description') or '') + lists_text + '\n\n' + clean_html(data.get('additional') or '')
+
+
 async def _fetch_lever(session, url, parsed, company):
     if 'lever.co' not in parsed.netloc.lower():
         return None
@@ -186,9 +193,7 @@ async def _fetch_lever(session, url, parsed, company):
     data = await _get_json(session, f'https://api.lever.co/v0/postings/{parts[0]}/{parts[1]}')
     if not data:
         return None
-    lists_text = ''.join(f"\n\n{lst.get('text') or ''}:\n" + clean_html(lst.get('content') or '')
-                         for lst in (data.get('lists') or []) if isinstance(lst, dict))
-    full_desc = clean_html(data.get('description') or '') + lists_text + '\n\n' + clean_html(data.get('additional') or '')
+    full_desc = lever_description(data)
     return full_desc if len(full_desc.strip()) > _MIN_API_DESC_LEN else None
 
 

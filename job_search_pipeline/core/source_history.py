@@ -17,6 +17,7 @@ KEEP_RUNS = 90
 
 SOURCE_LABELS = [
     ("github_feed", "GitHub feed"),
+    ("watchlist", "Watchlist"),
     ("linkedin", "LinkedIn"),
     ("indeed", "Indeed"),
     ("glassdoor", "Glassdoor"),
@@ -33,7 +34,7 @@ _LABEL = dict(SOURCE_LABELS)
 _ATS_SOURCE = {
     "linkedin": "linkedin", "indeed": "indeed", "glassdoor": "glassdoor", "ziprecruiter": "zip_recruiter",
     "google jobs": "google", "remoteok": "remoteok", "jobicy": "jobicy", "himalayas": "himalayas",
-    "we work remotely": "wwr", "hn who's hiring": "hn",
+    "we work remotely": "wwr", "hn who's hiring": "hn", "watchlist": "watchlist",
 }
 
 
@@ -48,7 +49,7 @@ def source_of(ats):
 
 def run_entry(stats, matches, ai_skipped, enriched, min_score, now):
     """One history entry from the last fetch's stats and this run's matches (attributed via the postings' `ats`)."""
-    ats_by_url = {normalize_url(j["url"]): j.get("ats") for j in enriched if isinstance(j, dict) and j.get("url")}
+    ats_by_url = {normalize_url(j["url"]): j.get("via") or j.get("ats") for j in enriched if isinstance(j, dict) and j.get("url")}
     sources = {}
     for key, _ in SOURCE_LABELS:
         s = stats.get(key)

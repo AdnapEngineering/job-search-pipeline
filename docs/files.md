@@ -13,7 +13,7 @@ job-search-pipeline/
 │   ├── direct_links.py       employer ATS lookup: location before review, link before output
 │   ├── outputs/              Stage 5: where matches go
 │   ├── core/                 shared by every stage: config, defaults, .env, URLs, blocklist
-│   └── commands/             setup, --check, --explain, --calibrate, --init-config, dismiss / applied, sources
+│   └── commands/             setup, --check, --explain, --calibrate, --init-config, dismiss / applied, watch, sources
 ├── workflows/                Antigravity multi-agent workflow scripts
 ├── tests/
 ├── docs/                     the rest of the documentation, and README images
@@ -40,6 +40,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | `data/github_feed_cache.json` | The GitHub feed rows that passed Stage 1 and its ATS index, tagged with the feed snapshot and a hash of the config; reused until either changes, so only the first run after the daily refresh downloads the full feed. Delete it to force a full pull. |
 | `data/applied_companies.json` | Companies read from ticked `Applied` rows in the Notion database or marked with `job-search applied`, kept after the rows are deleted, so a later role at one of them is tagged in Notion and the digest. Delete it to forget them. |
 | `data/notion_pending.json` | Roles whose Notion page was sent but never confirmed (timeout, dropped connection or 5xx). The next run looks each one up by `Link` before creating a page; entries are dropped once settled or after 7 days. |
+| `data/watchlist.json` | Companies added with `job-search watch`, and when each of their open roles was first seen. |
 | `data/source_history.json` | One entry per fetching run (the last 90): each source's rows, rows kept, blocks and cooldowns, and the open matches, matches at the score bar and APPLY verdicts it brought. `job-search sources` reports on it. |
 | `data/digest_matches.json` | The match store (`paths.digest_store`): every open match of the last `html_digest.keep_days` days with when it was first and last seen, so the digest and the push notification know what is new. Kept even with the HTML page off. |
 | `data/throttle_state.json` | When LinkedIn, Glassdoor, ZipRecruiter or Google Jobs last blocked the pipeline and when its cooldown ends (`sources.block_cooldown_hours`); delete it to query a cooling site again on the next run. |
@@ -60,6 +61,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`pipeline.py`](../job_search_pipeline/pipeline.py) | End-to-end orchestrator and CLI flags, source-health monitor, pre-LLM blocklist filter, and notifier. |
 | [`sources/filter.py`](../job_search_pipeline/sources/filter.py) | Stage 1 async downloader for the GitHub ATS chunk feed, the location/title/salary filters, and orchestrator for the other sources. |
 | [`sources/linkedin_indeed.py`](../job_search_pipeline/sources/linkedin_indeed.py) | Stage 1 LinkedIn, Indeed & Glassdoor scraper (`python-jobspy`): LinkedIn job-page cache and per-run page cap, 429 detection, cooldowns after a block, optional proxy, and remote evidence checks. |
+| [`sources/watchlist.py`](../job_search_pipeline/sources/watchlist.py) | Stage 1 connector for the companies on the watchlist: every open role on their Ashby, Greenhouse or Lever board. |
 | [`sources/job_boards.py`](../job_search_pipeline/sources/job_boards.py) | Stage 1 connector for Remote OK, Jobicy, Himalayas, We Work Remotely, and Hacker News "Who is hiring?". |
 | [`scrape.py`](../job_search_pipeline/scrape.py) | Stage 2 async JD enricher supporting Ashby, Lever, Greenhouse, BambooHR, Workday CXS, and HTML fallback. |
 | [`evaluate.py`](../job_search_pipeline/evaluate.py) | Stage 3 deterministic evaluator, JD logistics/onsite blocker, context-aware requirement parser, and scorer. |
@@ -83,6 +85,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`commands/calibrate.py`](../job_search_pipeline/commands/calibrate.py) | `--calibrate` and `--auto-calibrate`: replays the Stage 3 rules and keyword score over cached AI reviews, reports discrepancies, and optionally runs a 3-stage agent workflow (Mine → Propose → Replay & Verify) to tune `config.json`. |
 | [`commands/init_config.py`](../job_search_pipeline/commands/init_config.py) | `--init-config`: drafts the career-specific settings from `candidate_profile.md` with the AI reviewer's CLI and validates them into `config.draft.json`. |
 | [`commands/marks.py`](../job_search_pipeline/commands/marks.py) | `job-search dismiss` / `job-search applied` (and `--undo`): blocklist roles by URL and role keys, record applied companies, and save the choice in the digest's match store. |
+| [`commands/watch.py`](../job_search_pipeline/commands/watch.py) | `job-search watch`: add, list and remove watched companies, finding the job board behind a link or careers page. |
 | [`commands/sources.py`](../job_search_pipeline/commands/sources.py) | `job-search sources`: prints the per-source report from `core/source_history.py`. |
 
 ---
