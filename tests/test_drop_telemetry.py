@@ -15,6 +15,7 @@ import job_search_pipeline.evaluate as ev
 import job_search_pipeline.outputs.html_digest as digest
 import job_search_pipeline.pipeline as pl
 import job_search_pipeline.sources.filter as ff
+from job_search_pipeline.outputs.markdown import generate_markdown
 
 FILLER = " We build accessible SaaS products with React and TypeScript for thousands of customers." * 12
 NOW = datetime.now(UTC).isoformat()
@@ -139,7 +140,7 @@ FUNNEL = [{"rule": "max_min_yoe", "label": ev.DROP_RULES["max_min_yoe"], "stage"
 
 class FunnelOutputTests(unittest.TestCase):
     def test_markdown_has_a_collapsible_funnel(self):
-        md = ev.generate_markdown({"top_matches": [], "dropped_by_rule": FUNNEL,
+        md = generate_markdown({"top_matches": [], "dropped_by_rule": FUNNEL,
                                    "prefilter_drops": [dict(FUNNEL[0], stage="Stage 1 · GitHub feed", rule="title",
                                                             label="Title rules", count=10, examples=[])]})
         self.assertIn("<details><summary>Dropped by Deterministic Rules (14)</summary>", md)
@@ -153,12 +154,12 @@ class FunnelOutputTests(unittest.TestCase):
     def test_title_near_misses_reach_the_summary_and_the_digest(self):
         near = [{"company": "Acme", "title": "Fullstack Engineer - Embedded Payments", "score": 100,
                  "url": "https://example.com/2", "detail": 'matches titles.exclude_role_patterns "\\bembedded\\b"'}]
-        md = ev.generate_markdown({"top_matches": [], "title_near_misses": near})
+        md = generate_markdown({"top_matches": [], "title_near_misses": near})
         self.assertIn(f"Dropped by a Title Rule Despite a Keyword Score of {ev.STRONG_FLOOR}%+ (1)", md)
         self.assertIn("| Acme | Fullstack Engineer - Embedded Payments | 100% |", md)
         data = digest.page_data({"title_near_misses": near}, {}, "now", 80)
         self.assertEqual(data["title_near_misses"][0]["detail"], near[0]["detail"])
-        self.assertNotIn("Dropped by a Title Rule", ev.generate_markdown({"top_matches": []}))
+        self.assertNotIn("Dropped by a Title Rule", generate_markdown({"top_matches": []}))
 
 
 class ExplainTests(unittest.TestCase):

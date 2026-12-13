@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 from job_search_pipeline.core.blocklist import record_delivered, select_new_matches
 from job_search_pipeline.core.config import CFG, atomic_write_text
-from job_search_pipeline.evaluate import skip_reason
+from job_search_pipeline.outputs.markdown import skip_reason
 
 log = logging.getLogger("job_search_pipeline.outputs.obsidian")
 
