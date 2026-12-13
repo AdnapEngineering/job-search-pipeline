@@ -30,6 +30,14 @@ def format_job(job: dict) -> str:
 SINK = "txt"
 
 
+def _written_lines(path) -> set[str]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return set(f.read().splitlines())
+    except FileNotFoundError:
+        return set()
+
+
 def export_jobs_to_text(jobs, path=TEXT_EXPORT_PATH, min_score=75, active_sinks=()):
     """Append new qualified jobs (score >= min_score, not blocklisted) to `path`; returns the exported URLs.
 
@@ -41,12 +49,16 @@ def export_jobs_to_text(jobs, path=TEXT_EXPORT_PATH, min_score=75, active_sinks=
         print(f"No new matches to export to {path}.")
         return []
 
+    # A run stopped between writing and recording leaves roles here that were never blocklisted: record, don't repeat
+    written = _written_lines(path)
+    to_write = [j for j in new_jobs if f"    Link: {j['url']}" not in written]
     header = (f"===== Job Search Run {datetime.now():%Y-%m-%d %H:%M} — "
-              f"{len(new_jobs)} new match(es) (min score {min_score}%) =====")
+              f"{len(to_write)} new match(es) (min score {min_score}%) =====")
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(header + "\n\n" + "\n\n".join(format_job(j) for j in new_jobs) + "\n\n")
+    if to_write:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(header + "\n\n" + "\n\n".join(format_job(j) for j in to_write) + "\n\n")
 
     record_delivered(new_jobs, SINK, active_sinks)
-    print(f"Exported {len(new_jobs)} new match(es) to {path}.")
+    print(f"Exported {len(to_write)} new match(es) to {path}.")
     return [j["url"] for j in new_jobs]

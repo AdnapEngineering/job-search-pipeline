@@ -113,6 +113,9 @@ Delete `data/blocklist.json` and `data/blocklist_roles.json`. Every open match i
 **How do I let one synced or dismissed role show up again?**
 Synced and exported roles go into the blocklists by URL and by `company|title` (so reposts stay out too), and deleting the Notion page or Obsidian note doesn't change that. Run `uv run job-search dismiss --undo 'URL'` (it also works for synced roles); `applied --undo` also forgets the company.
 
+**A run stops with "Could not read ... It was left as it is".**
+One of the saved lists in `data/` (the blocklists, applied companies, or roles waiting on an output) is damaged, for example after a full disk. The run stops because carrying on would send every old role again. Restore the file from a backup or fix its JSON; deleting it starts that list over.
+
 **Why does a run take 15+ minutes?**
 Almost all of it is the jobspy board searches (one per search term per entry in `sources.searches`, with a pause between queries to boards that block bursts, such as Glassdoor). The ATS feed takes under a minute and the JD scrape seconds. Trim `search_terms` or `searches` to speed it up.
 

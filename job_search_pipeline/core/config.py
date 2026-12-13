@@ -20,6 +20,7 @@ from typing import Any
 
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR
+from job_search_pipeline.core.errors import DamagedStateFile
 
 DEFAULT_CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
 EXAMPLE_CONFIG_PATH = os.path.join(ROOT_DIR, "config.example.json")
@@ -36,6 +37,19 @@ def load_json(path: str, default: Any = None) -> Any:
     except (OSError, ValueError) as e:
         print(f"Could not read {path}: {e}", file=sys.stderr)
         return default
+
+
+def load_state(path: str, default: Any) -> Any:
+    """Like load_json, for files that are read, added to and written back: one that exists but can't be read raises
+    DamagedStateFile instead of passing for empty, since the next write would then replace it with only the new entries."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError) as e:
+        raise DamagedStateFile(f"Could not read {path} ({e}). It was left as it is: restore it from a backup or fix "
+                               "the JSON, or delete it to start that list over, then run again.") from e
 
 
 def atomic_write_text(path: str, content: str) -> None:

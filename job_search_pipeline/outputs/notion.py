@@ -24,6 +24,7 @@ from job_search_pipeline.core.config import (
     atomic_write_json,
     get_path,
     load_json,
+    load_state,
 )
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.urls import normalize_url
@@ -152,7 +153,7 @@ _PENDING_FIELDS = ("url", "company", "title", "jd_key", "dup_keys", "board_url",
 def load_pending() -> dict:
     """{canonical URL: {"since": ISO time, "job": {...}}} for pages Notion may have created without
     confirming it (see _remember_pending)."""
-    raw = load_json(PENDING_PATH, default={})
+    raw = load_state(PENDING_PATH, {})
     return raw if isinstance(raw, dict) else {}
 
 
@@ -216,17 +217,16 @@ def database_schema() -> dict:
 
 def harvest_applied_companies(database_id, headers):
     """Record the companies of rows ticked in the database's optional "Applied" checkbox, so a later role at
-    one of them is tagged even after its row is deleted. Returns how many companies were new; a database
-    without that checkbox (Notion answers 400) or a request error records nothing."""
+    one of them is tagged even after its row is deleted. Returns how many companies were new. A database without
+    that checkbox (Notion answers 400) records nothing; an error part way keeps the pages read so far."""
     names, cursor = [], None
     try:
         for _ in range(APPLIED_QUERY_PAGES):
             body = {"filter": {"property": APPLIED_PROPERTY, "checkbox": {"equals": True}}, "page_size": 100,
                     **({"start_cursor": cursor} if cursor else {})}
-            res = _session.post(f"{NOTION_API}/databases/{database_id}/query", headers=headers, json=body,
-                                timeout=REQUEST_TIMEOUT)
+            res = _post(f"databases/{database_id}/query", body, headers)
             if res.status_code != 200:
-                return 0
+                break
             data = res.json()
             for page in data.get("results") or []:
                 title = ((page.get("properties") or {}).get("Company & Stage") or {}).get("title") or []
@@ -236,9 +236,9 @@ def harvest_applied_companies(database_id, headers):
             cursor = data.get("next_cursor")
             if not data.get("has_more") or not cursor:
                 break
-    except (requests.RequestException, ValueError):
-        return 0
-    return record_applied_companies(names)
+    except (requests.RequestException, ValueError) as e:
+        print(f"Could not read every Applied row from Notion: {e}", file=sys.stderr)
+    return record_applied_companies(names) if names else 0
 
 
 SINK = "notion"
@@ -261,12 +261,13 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
         return []
     headers = _notion_headers()
 
+    # Even with nothing to sync: a row ticked today may be deleted before the next run that has something
+    if harvest_applied_companies(database_id, headers):
+        print("Recorded the companies of newly ticked Applied rows.")
     candidates = select_new_matches(evaluated_jobs, min_score, sink=SINK)
     print(f"Found {len(candidates)} jobs eligible for Notion sync (Score >= {min_score}%, not blocked).")
     if not candidates:
         return []
-    if harvest_applied_companies(database_id, headers):
-        print("Recorded the companies of newly ticked Applied rows.")
     applied = load_applied_companies()
     for i, job in enumerate(candidates):
         if name := applied_company(job, applied):

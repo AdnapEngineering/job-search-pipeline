@@ -10,7 +10,7 @@
 import os
 import re
 
-from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_state
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.urls import normalize_url, normalize_url_list
 
@@ -55,7 +55,7 @@ def role_key(company: str | None, title: str | None) -> str:
 
 
 def load_blocklist() -> set[str]:
-    raw = load_json(BLOCKLIST_PATH, default=[])
+    raw = load_state(BLOCKLIST_PATH, [])
     return {normalize_url(u) for u in raw if u}
 
 
@@ -64,7 +64,7 @@ def append_to_blocklist(new_urls: list[str]) -> None:
     if not new_urls:
         return
     with state_lock():
-        clean = normalize_url_list(load_json(BLOCKLIST_PATH, default=[]) + list(new_urls))
+        clean = normalize_url_list(load_state(BLOCKLIST_PATH, []) + list(new_urls))
         atomic_write_json(BLOCKLIST_PATH, clean, indent=4)
     print(f"Updated blocklist with {len(new_urls)} new URLs. Total: {len(clean)}")
 
@@ -73,7 +73,7 @@ def remove_from_blocklist(urls) -> int:
     """Take URLs out of the blocklist (compared canonically); returns how many entries were removed."""
     drop = {normalize_url(u) for u in urls if u}
     with state_lock():
-        stored = load_json(BLOCKLIST_PATH, default=[])
+        stored = load_state(BLOCKLIST_PATH, [])
         kept = [u for u in stored if normalize_url(u) not in drop]
         if len(kept) != len(stored):
             atomic_write_json(BLOCKLIST_PATH, kept, indent=4)
@@ -84,7 +84,7 @@ def remove_from_role_blocklist(keys) -> int:
     """Take role keys out of the role blocklist (stored keys compared in canonical form); returns how many."""
     drop = {k for k in keys if k}
     with state_lock():
-        stored = load_json(ROLE_BLOCKLIST_PATH, default=[])
+        stored = load_state(ROLE_BLOCKLIST_PATH, [])
         kept = [k for k in stored if k not in drop and _canonical_role_key(k) not in drop]
         if len(kept) != len(stored):
             atomic_write_json(ROLE_BLOCKLIST_PATH, kept, indent=4)
@@ -98,7 +98,7 @@ def _canonical_role_key(k: str) -> str:
 
 def load_role_blocklist() -> set[str]:
     """Stored role keys, re-canonicalized so alias/suffix rule changes apply to old entries."""
-    return {_canonical_role_key(k) for k in load_json(ROLE_BLOCKLIST_PATH, default=[])}
+    return {_canonical_role_key(k) for k in load_state(ROLE_BLOCKLIST_PATH, [])}
 
 
 def append_to_role_blocklist(keys) -> None:
@@ -209,10 +209,16 @@ def record_exported(jobs: list[dict]) -> None:
         _blocklist(*_blocklist_entries(jobs))
 
 
+def check_state_files() -> None:
+    """Raise DamagedStateFile now if a list that keeps handled roles away can't be read, before a run spends time."""
+    for path in (BLOCKLIST_PATH, ROLE_BLOCKLIST_PATH, DELIVERED_PATH, APPLIED_COMPANIES_PATH):
+        load_state(path, None)
+
+
 def load_delivered() -> dict:
     """{canonical URL: {"sinks": outputs that wrote it, "urls": [...], "keys": [...]}} for roles still waiting
     on another output."""
-    raw = load_json(DELIVERED_PATH, default={})
+    raw = load_state(DELIVERED_PATH, {})
     return raw if isinstance(raw, dict) else {}
 
 
@@ -267,7 +273,7 @@ _APOSTROPHE_RE = re.compile(r"['’]")
 def load_applied_companies() -> dict[str, str]:
     """{company key: name} for companies already applied to: companies.applied_companies plus those
     recorded from the Notion database's Applied checkbox (see record_applied_companies)."""
-    stored = load_json(APPLIED_COMPANIES_PATH, default={})
+    stored = load_state(APPLIED_COMPANIES_PATH, {})
     applied = dict(stored) if isinstance(stored, dict) else {}
     for name in CFG["companies"].get("applied_companies") or []:
         if key := company_key(name):
@@ -279,7 +285,7 @@ def record_applied_companies(names) -> int:
     """Add companies to the stored applied list, which outlives the database rows they were read from.
     Returns how many were new."""
     with state_lock():
-        stored = load_json(APPLIED_COMPANIES_PATH, default={})
+        stored = load_state(APPLIED_COMPANIES_PATH, {})
         stored = dict(stored) if isinstance(stored, dict) else {}
         new = {k: n for n in names if (k := company_key(n)) and k not in stored}
         if new:
@@ -291,7 +297,7 @@ def forget_applied_companies(names) -> int:
     """Remove companies from the stored applied list (not from companies.applied_companies in config.json)."""
     drop = {company_key(n) for n in names} - {""}
     with state_lock():
-        stored = load_json(APPLIED_COMPANIES_PATH, default={})
+        stored = load_state(APPLIED_COMPANIES_PATH, {})
         stored = dict(stored) if isinstance(stored, dict) else {}
         kept = {k: v for k, v in stored.items() if k not in drop}
         if len(kept) != len(stored):

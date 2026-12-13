@@ -10,6 +10,7 @@ import requests
 
 from job_search_pipeline.core import source_history
 from job_search_pipeline.core.blocklist import (
+    check_state_files,
     is_blocked,
     load_blocklist,
     load_role_blocklist,
@@ -511,6 +512,7 @@ def print_match_summary(eval_results, min_score):
 
 
 def run(args):
+    check_state_files()
     # 1. Fetch and filter (a separate process; writes FILTERED_JOBS)
     if step("Fetch & Filter", not args.skip_fetch, banner=False):
         run_stage_script(args, "Fetch & Filter", [sys.executable, "-m", "job_search_pipeline.sources.filter"])

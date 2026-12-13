@@ -4,6 +4,7 @@ import io
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
@@ -77,6 +78,15 @@ class TextExportTests(unittest.TestCase):
         text_export.export_jobs_to_text([match(2)], path=self.path, min_score=80)  # Notion is off now
         self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/1", "https://example.com/jobs/2"})
         self.assertEqual(blocklist.load_delivered(), {})
+
+    def test_a_run_stopped_before_recording_does_not_write_the_role_twice(self):
+        with patch.object(text_export, "record_delivered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80)
+        urls = text_export.export_jobs_to_text([match(1), match(2)], path=self.path, min_score=80)
+        self.assertEqual(urls, ["https://example.com/jobs/1", "https://example.com/jobs/2"])
+        text = self.read()
+        self.assertEqual((text.count("/jobs/1"), text.count("/jobs/2")), (1, 1))
+        self.assertIn("https://example.com/jobs/1", blocklist.load_blocklist())
 
     def test_nothing_new_writes_nothing(self):
         self.assertEqual(text_export.export_jobs_to_text([match(1, score=50)], path=self.path, min_score=80), [])
