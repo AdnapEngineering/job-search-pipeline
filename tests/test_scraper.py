@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlparse
@@ -465,6 +466,35 @@ class FaultIsolationTests(unittest.TestCase):
         out, _ = self.run_stage([{"url": self.GOOD}, {"url": bad}], page)
         self.assertIn("design team", out[self.GOOD]["description_full"])
         self.assertFalse(bs._has_complete_jd(out[bad]))  # so the next run tries it again
+
+    def test_an_unusable_posting_gets_through_the_later_stages_too(self):
+        from job_search_pipeline import direct_links, evaluate
+        bad = {"url": "https://[bad/x", "title": "Senior Frontend Engineer", "company": "Acme", "location": "Remote",
+               "remote": True, "first_seen": datetime.now(UTC).isoformat()}
+        out, _ = self.run_stage([bad], {})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "enriched.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(list(out.values()), f)
+            self.assertEqual(len(evaluate.evaluate_jobs(path)["manual_reviews"]), 1)
+        self.assertEqual(direct_links.known_boards(out.values()), {})
+
+    def test_a_failed_board_request_is_tried_again_for_the_jobs_waiting_on_it(self):
+        api = "https://api.ashbyhq.com/posting-api/job-board/acme"
+        payload = {"jobs": [{"id": f"job-{n}", "descriptionHtml": LONG_JD} for n in range(5)]}
+        replies = [_RoutedResponse(error=TimeoutError()), _RoutedResponse(payload=payload)]
+
+        class Flaky(_RoutedSession):
+            def get(self, url, **kwargs):
+                return replies.pop(0) if url == api else super().get(url, **kwargs)
+
+        async def fetch_all():
+            session = Flaky({})
+            return await asyncio.gather(*(bs.fetch_jd(session, {"url": f"https://jobs.ashbyhq.com/acme/job-{n}"})
+                                          for n in range(5)))
+        found = [d for d in asyncio.run(fetch_all()) if d.status == OK]
+        self.assertEqual(len(found), 4)  # only the job that made the failed request goes without
+        self.assertEqual(replies, [])
 
     def test_a_numeric_ashby_id_is_matched(self):
         api = "https://api.ashbyhq.com/posting-api/job-board/acme"

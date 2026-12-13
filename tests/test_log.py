@@ -5,6 +5,7 @@ import logging
 import unittest
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
+import requests
 
 from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.log import setup_logging
@@ -32,7 +33,8 @@ class LogTests(unittest.TestCase):
         self.assertEqual(err.getvalue().count("WARNING: held back"), 1)
 
     def test_only_unexpected_errors_keep_their_traceback(self):
-        for error, kept in ((ConnectionError("reset"), False), (KeyError("title"), True)):
+        for error, kept in ((ConnectionError("reset"), False), (requests.HTTPError("503"), False),
+                            (PermissionError("data/x.json"), True), (KeyError("title"), True)):
             with self.subTest(error=error), self.assertLogs(self.logger, "WARNING") as logged:
                 try:
                     raise error

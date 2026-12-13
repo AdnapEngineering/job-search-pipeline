@@ -298,6 +298,15 @@ class BoardIsolationTests(unittest.TestCase):
         self.assertEqual([j["title"] for j in jobs], ["Senior Frontend Engineer"])
         self.assertEqual(stats, {"kept": 1, "error": "HTTP Error 429"})
 
+    def test_every_failed_wwr_feed_is_reported(self):
+        def down(url):
+            raise OSError(f"{url} is down")
+        with self.assertLogs(jb.log, "WARNING") as logged:
+            jobs, stats = self.fetch_one("wwr", jb.fetch_wwr, get_text=down, WWR_FEEDS=["feed-a", "feed-b"])
+        self.assertEqual((jobs, stats), ([], {"kept": 0, "error": "feed-a is down; feed-b is down"}))
+        self.assertEqual(len(logged.output), 2)
+        self.assertNotIn("part way", logged.output[0])
+
     def test_one_bad_wwr_feed_does_not_cost_the_others(self):
         good = f"<rss><channel>{wwr_item('Acme: Senior Frontend Engineer')}</channel></rss>"
         feeds = {"https://w/bad.rss": "<rss><cut off", "https://w/good.rss": good}

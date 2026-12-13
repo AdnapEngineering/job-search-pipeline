@@ -3,6 +3,8 @@
 Stage 1's feed download and Stage 2 fetch many pages at once with aiohttp and use only the headers from here.
 """
 import logging
+import socket
+import ssl
 from typing import Any
 
 import aiohttp
@@ -17,6 +19,10 @@ HTML_HEADERS = {
 }
 JSON_HEADERS = {'User-Agent': USER_AGENT, 'Accept': 'application/json'}
 _FEED_HEADERS = {'User-Agent': USER_AGENT, 'Accept': 'application/rss+xml, application/xml'}
+
+
+_NETWORK_ERRORS = (requests.RequestException, aiohttp.ClientError, ConnectionError, TimeoutError, socket.gaierror,
+                   ssl.SSLError)
 
 
 def _get(url: str, headers: dict[str, str], timeout: float) -> requests.Response:
@@ -36,6 +42,6 @@ def get_text(url: str, timeout: float = 30) -> str:
 
 
 def log_failure(log: logging.Logger, what: str, error: BaseException) -> None:
-    """Warn that `what` failed. A network error is a line; anything else may be a bug, so it keeps its traceback."""
-    network = isinstance(error, (OSError, aiohttp.ClientError))
+    """Warn that `what` failed. A network error is a line; anything else (a full disk, a bug) keeps its traceback."""
+    network = isinstance(error, _NETWORK_ERRORS)
     log.warning("%s: %s: %s", what, type(error).__name__, error, exc_info=None if network else error)

@@ -22,7 +22,7 @@ import urllib.parse
 from job_search_pipeline.core.blocklist import company_key, load_blocklist
 from job_search_pipeline.core.config import CFG, get_path, load_json
 from job_search_pipeline.core.http import get_json, log_failure
-from job_search_pipeline.core.urls import normalize_url
+from job_search_pipeline.core.urls import normalize_url, parse_url
 from job_search_pipeline.sources.filter import is_abroad
 
 log = logging.getLogger("job_search_pipeline.direct_links")
@@ -49,7 +49,7 @@ def needs_resolving(url):
 
 def board_from_url(url):
     """(ats, slug) for a Greenhouse, Lever or Ashby posting URL, else None."""
-    parsed = urllib.parse.urlparse(url or '')
+    parsed = parse_url(url)
     host, parts = parsed.netloc.lower(), [p for p in parsed.path.split('/') if p]
     if 'greenhouse.io' in host:
         board = urllib.parse.parse_qs(parsed.query).get('for', [None])[0]

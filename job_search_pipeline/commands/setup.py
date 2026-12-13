@@ -5,6 +5,7 @@ derived field (search terms, title patterns, local-metro patterns) in step, so t
 escaped regexes by hand.
 """
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -421,7 +422,8 @@ def _extend(parser, args, path):
               "existing one.")
         return 1
     from job_search_pipeline.core.locks import state_lock
-    with state_lock():  # the sync saves its Callout id to the same file
+    # The sync saves its Callout id to the same file. A dry run writes nothing, not even the lock file
+    with contextlib.nullcontext() if args.dry_run else state_lock():
         try:
             with open(path, encoding="utf-8") as f:
                 config = json.load(f)

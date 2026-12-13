@@ -29,7 +29,7 @@ from job_search_pipeline.core.config import (
 from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.places import US_CITIES, US_STATES
-from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
+from job_search_pipeline.core.urls import is_aggregator_url, is_web_url, normalize_url
 
 log = logging.getLogger("job_search_pipeline.sources.filter")
 
@@ -491,7 +491,8 @@ def fetch_watched(stats):
 
 
 def merge_with_existing(fresh_jobs, ats_index, blocked_urls):
-    """Previously saved jobs plus unseen fresh ones, minus blocked, stale, excluded and duplicate-aggregator rows."""
+    """Previously saved jobs plus unseen fresh ones, minus blocked, stale, excluded and duplicate-aggregator rows
+    and any whose URL is malformed."""
     existing_jobs = load_json(FILTERED_JOBS_PATH, default=[])
     link_ats_postings(existing_jobs, ats_index)
     seen_urls = {normalize_url(j.get("url", "")) for j in existing_jobs} - {""}
@@ -505,7 +506,8 @@ def merge_with_existing(fresh_jobs, ats_index, blocked_urls):
     print(f"New jobs after deduplication: {len(new_jobs)}")
 
     merged = [j for j in existing_jobs + new_jobs
-              if normalize_url(j.get("url", "")) not in blocked_urls
+              if is_web_url(j.get("url"))
+              and normalize_url(j.get("url", "")) not in blocked_urls
               and is_recent(j.get("first_seen"))
               and is_valid_company(j.get("company"))]
     before = len(merged)

@@ -31,6 +31,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
+from job_search_pipeline.direct_links import annotate_employer_locations
 from job_search_pipeline.outputs.html_digest import (
     HTML_DIGEST_ENABLED,
     HTML_DIGEST_PATH,
@@ -111,6 +112,8 @@ async def run_tiered_review():
     matches = eval_results.get("top_matches") or []
     profile = profile_text()
     phash = profile_hash(profile, DEFAULT_MODEL, PROVIDER)
+    # evaluated_jobs.json is saved before the pipeline looks these up
+    annotate_employer_locations(matches, MIN_REVIEW_SCORE)
     # The same plan as the pipeline's own review pass, so both reuse, drop and repeat the same cached reviews
     plan = plan_reviews(matches, ENRICHED_PATH, MIN_REVIEW_SCORE, phash, TRIAGE_TIER)
     cache, results, jd_by_url, salary_by_url = plan.cache, plan.results, plan.jd_by_url, plan.salary_by_url

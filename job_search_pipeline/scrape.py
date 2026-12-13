@@ -162,16 +162,28 @@ async def _get_json(session, url, headers=None, timeout=None):
 
 
 # Board-wide API replies, per session: an ATS that only answers for a whole board is asked once a run, and jobs
-# that need the same board at the same time wait for the one request
+# that need the same board at the same time wait for the one request. Failures are not kept.
 _board_requests: WeakKeyDictionary[Any, dict[str, asyncio.Task]] = WeakKeyDictionary()
 
 
 async def _get_board_json(session, url):
-    """_get_json for a reply shared by every job on a board."""
+    """_get_json for a reply shared by every job on a board. A job whose shared request failed asks once more, so
+    one timeout doesn't cost every job on the board its description."""
     requests = _board_requests.setdefault(session, {})
-    if url not in requests:
-        requests[url] = asyncio.ensure_future(_get_json(session, url))
-    return await requests[url]
+    for _ in range(2):
+        task = requests.get(url)
+        started = task is None
+        if started:
+            task = requests[url] = asyncio.ensure_future(_get_json(session, url))
+        data = None
+        try:
+            data = await task
+        finally:
+            if data is None and requests.get(url) is task:
+                del requests[url]
+        if data is not None or started:
+            return data
+    return None
 
 
 def _path_parts(path):

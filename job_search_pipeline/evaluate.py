@@ -10,7 +10,6 @@ import os
 import re
 import sys
 from typing import NamedTuple
-from urllib.parse import urlparse
 
 from job_search_pipeline.core.blocklist import role_key
 from job_search_pipeline.core.config import (
@@ -22,7 +21,7 @@ from job_search_pipeline.core.config import (
 )
 from job_search_pipeline.core.descriptions import EXPIRED, OK, description_of
 from job_search_pipeline.core.places import US_STATES
-from job_search_pipeline.core.urls import is_aggregator_url
+from job_search_pipeline.core.urls import is_aggregator_url, parse_url
 from job_search_pipeline.sources.filter import (
     FOREIGN_CITY_RE,
     FOREIGN_PLACES,
@@ -1081,7 +1080,7 @@ def _evaluate(job, gate, breakdown):
 
     if fetched.status != OK or len(desc) < 100:
         # The URL path only: hosts such as job-boards.eu.greenhouse.io also list US roles
-        url_words = re.sub(r'[-_/.]+', ' ', urlparse(job.get('url') or '').path.lower())
+        url_words = re.sub(r'[-_/.]+', ' ', parse_url(job.get('url')).path.lower())
         gate("foreign_url", f"URL path names a foreign place: {url_words.strip()[:80]!r}"
              if names_foreign_place(url_words) else '')
         return {"category": "Manual Review", "score": 0, "reason": "Failed scrape / missing description"}

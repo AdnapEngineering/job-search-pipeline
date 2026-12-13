@@ -7,10 +7,11 @@ import json
 import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import _fixture_config
 
-from job_search_pipeline import review
+from job_search_pipeline import direct_links, review
 from job_search_pipeline.core.config import atomic_write_json, get_path
 
 JD = "Build reliable services for customers and partners. " + "Additional job description. " * 15
@@ -44,14 +45,26 @@ class TieredReviewWorkflowTests(unittest.TestCase):
             asyncio.run(eval(code, runner))
         return prompts
 
+    def serve_employer_board(self):
+        """Only the board API is faked: the employer posts the role for Israel."""
+        def get(url, timeout=30):
+            if "greenhouse" not in url:
+                raise OSError("404")
+            return {"jobs": [{"title": "Engineer", "absolute_url": "https://boards.greenhouse.io/example/jobs/1",
+                              "location": {"name": "Israel"}}]}
+        self.enterContext(patch.object(direct_links, "get_json", get))
+        direct_links._run_resolver.cache_clear()
+        self.addCleanup(direct_links._run_resolver.cache_clear)
+
     def test_it_grades_with_the_employers_location_and_reuses_the_review(self):
-        job = {"url": "https://example.com/jobs/1", "company": "Example", "title": "Engineer", "score": 90,
-               "location": "Illinois, USA", "employer_location": "Israel", "reason": "Skills"}
+        job = {"url": "https://www.glassdoor.com/job-listing/1", "company": "Example", "title": "Engineer",
+               "score": 90, "location": "Illinois, USA", "reason": "Skills"}
         with open(review.PROFILE_PATH, "w", encoding="utf-8") as f:
             f.write("test profile")
         atomic_write_json(get_path("enriched_jobs"), [{**job, "description_full": JD, "description_ai": JD}])
         atomic_write_json(get_path("evaluated_jobs"), {"top_matches": [job]})
 
+        self.serve_employer_board()
         prompts = self.run_workflow()
         self.assertEqual(len(prompts), 2)  # triage, then the full rubric
         self.assertTrue(all("Israel (from the employer's own job posting" in p for p in prompts))

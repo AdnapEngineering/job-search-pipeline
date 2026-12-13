@@ -1,5 +1,9 @@
 """Canonical URLs: the same posting must normalize to one key across sources, runs and the blocklist."""
+import contextlib
+import io
 import unittest
+from datetime import UTC, datetime
+from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
@@ -50,6 +54,20 @@ class AggregatorTests(unittest.TestCase):
         self.assertTrue(is_aggregator_url("https://www.linkedin.com/jobs/view/1"))
         self.assertFalse(is_aggregator_url("https://jobs.lever.co/acme/1"))
         self.assertFalse(is_aggregator_url(None))
+
+
+class MalformedUrlTests(unittest.TestCase):
+    def test_a_url_urlparse_refuses_is_empty_and_dropped_in_stage_1(self):
+        from job_search_pipeline.core.urls import is_web_url, parse_url
+        from job_search_pipeline.sources import filter as ff
+        self.assertEqual(parse_url("https://[bad/x").netloc, "")
+        self.assertEqual([is_web_url(u) for u in ("https://[bad/x", "", None, "https://a.test/1")],
+                         [False, False, False, True])
+        now = datetime.now(UTC).isoformat()
+        rows = [{"url": u, "company": "Acme", "title": f"Engineer {n}", "first_seen": now}
+                for n, u in enumerate(("https://[bad/x", "https://a.test/1"))]
+        with patch.object(ff, "load_json", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual([j["url"] for j in ff.merge_with_existing(rows, {}, set())], ["https://a.test/1"])
 
 
 if __name__ == "__main__":

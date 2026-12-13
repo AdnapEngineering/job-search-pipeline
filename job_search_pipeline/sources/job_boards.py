@@ -75,11 +75,11 @@ _WWR_US_REGION_RE = re.compile(r'\b(usa|us|united states|north america|americas)
 
 
 class PartialFetch(Exception):
-    """A board failed part way; `jobs` holds what was read before (or around) the failure."""
+    """Some of a board's requests failed with `errors`; `jobs` holds what the others gave."""
 
-    def __init__(self, jobs, error):
-        super().__init__(str(error))
-        self.jobs, self.error = jobs, error
+    def __init__(self, jobs, errors):
+        super().__init__("; ".join(str(e) for e in errors))
+        self.jobs, self.errors = jobs, errors
 
 
 def _parse_date(value):
@@ -262,7 +262,7 @@ def fetch_himalayas(terms=None):
                         jobs.append(job)
                 oldest = min((int(i.get('pubDate') or 0) for i in items), default=0)
             except Exception as e:
-                raise PartialFetch(jobs, e) from e
+                raise PartialFetch(jobs, [e]) from e
             if len(items) < 20 or not _is_recent(datetime.fromtimestamp(oldest, UTC)):
                 break
     return jobs
@@ -307,7 +307,7 @@ def _wwr_job(item):
 
 def fetch_wwr():
     """Every feed's eligible postings. The other feeds are still read when one fails; PartialFetch then says so."""
-    jobs, seen, error = [], set(), None
+    jobs, seen, errors = [], set(), []
     for feed in WWR_FEEDS:
         try:
             for item in ET.fromstring(get_text(feed)).iter('item'):
@@ -316,9 +316,9 @@ def fetch_wwr():
                     seen.add(job['url'])
                     jobs.append(job)
         except Exception as e:
-            error = e
-    if error:
-        raise PartialFetch(jobs, error) from error
+            errors.append(e)
+    if errors:
+        raise PartialFetch(jobs, errors)
     return jobs
 
 
@@ -450,7 +450,9 @@ def fetch_board_jobs(stats=None):
             if stats is not None:
                 stats[key] = {"kept": len(jobs)}
         except PartialFetch as e:
-            log_failure(log, f"{name}: fetch failed part way, {len(e.jobs)} postings kept", e.error)
+            kept = f" part way, {len(e.jobs)} postings kept" if e.jobs else ""
+            for error in e.errors:
+                log_failure(log, f"{name}: fetch failed{kept}", error)
             all_jobs.extend(e.jobs)
             if stats is not None:
                 stats[key] = {"kept": len(e.jobs), "error": str(e)[:120]}
