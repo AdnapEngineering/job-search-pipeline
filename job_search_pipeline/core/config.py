@@ -11,6 +11,7 @@ It is laid over the built-in defaults in `core/defaults.py`, so it only needs th
 import contextlib
 import copy
 import json
+import logging
 import os
 import re
 import sys
@@ -21,6 +22,8 @@ from typing import Any
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR
 from job_search_pipeline.core.errors import DamagedStateFile
+
+log = logging.getLogger("job_search_pipeline.core.config")
 
 DEFAULT_CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
 EXAMPLE_CONFIG_PATH = os.path.join(ROOT_DIR, "config.example.json")
@@ -35,7 +38,7 @@ def load_json(path: str, default: Any = None) -> Any:
     except FileNotFoundError:
         return default
     except (OSError, ValueError) as e:
-        print(f"Could not read {path}: {e}", file=sys.stderr)
+        log.warning(f"Could not read {path}: {e}")
         return default
 
 

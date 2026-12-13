@@ -75,7 +75,7 @@ class HackerNewsTests(unittest.TestCase):
                 ]}
             self.assertEqual(url, jb.HN_ITEM_URL.format("99"))  # the hiring thread, not the first hit
             return {"children": comments}
-        with patch.object(jb, "_get_json", fake_get_json):
+        with patch.object(jb, "get_json", fake_get_json):
             return {j["company"]: j for j in jb.fetch_hn_whos_hiring()}
 
     def test_eligible_posts_are_parsed(self):
@@ -140,7 +140,7 @@ class HimalayasTests(unittest.TestCase):
             calls.append(url)
             page = int(url.rsplit("page=", 1)[1])
             return {"jobs": pages[page - 1] if page <= len(pages) else []}
-        with patch.object(jb, "_get_json", fake_get_json), patch.object(jb, "HIMALAYAS_PAUSE_SECONDS", 0):
+        with patch.object(jb, "get_json", fake_get_json), patch.object(jb, "HIMALAYAS_PAUSE_SECONDS", 0):
             return jb.fetch_himalayas(list(terms)), calls
 
     def test_eligible_hits_are_kept_with_salary(self):
@@ -187,7 +187,7 @@ def wwr_item(title, region="USA Only", days_ago=0, job_type="Full-Time", when=No
 class WeWorkRemotelyTests(unittest.TestCase):
     def fetch(self, items):
         rss = f"<rss><channel>{''.join(items)}</channel></rss>"
-        with patch.object(jb, "_get_text", lambda url, timeout=30: rss), \
+        with patch.object(jb, "get_text", lambda url, timeout=30: rss), \
                 patch.object(jb, "WWR_FEEDS", ["https://example.test/a.rss", "https://example.test/b.rss"]):
             return {j["company"]: j for j in jb.fetch_wwr()}
 
@@ -227,7 +227,7 @@ def _iso(days_ago=0):
 
 class RemoteOkTests(unittest.TestCase):
     def fetch(self, items):
-        with patch.object(jb, "_get_json", return_value=[{"legal": "API terms notice"}] + items):
+        with patch.object(jb, "get_json", return_value=[{"legal": "API terms notice"}] + items):
             return {j["company"]: j for j in jb.fetch_remoteok()}
 
     def item(self, company, **extra):
@@ -254,7 +254,7 @@ class RemoteOkTests(unittest.TestCase):
 
 class JobicyTests(unittest.TestCase):
     def fetch(self, items):
-        with patch.object(jb, "_get_json", return_value={"jobs": items}):
+        with patch.object(jb, "get_json", return_value={"jobs": items}):
             return {j["company"]: j for j in jb.fetch_jobicy()}
 
     def item(self, company, **extra):
@@ -294,14 +294,14 @@ class BoardIsolationTests(unittest.TestCase):
                 raise reply
             return reply
         jobs, stats = self.fetch_one("himalayas", lambda: jb.fetch_himalayas(["a", "b", "c"]),
-                                     _get_json=get, HIMALAYAS_PAUSE_SECONDS=0)
+                                     get_json=get, HIMALAYAS_PAUSE_SECONDS=0)
         self.assertEqual([j["title"] for j in jobs], ["Senior Frontend Engineer"])
         self.assertEqual(stats, {"kept": 1, "error": "HTTP Error 429"})
 
     def test_one_bad_wwr_feed_does_not_cost_the_others(self):
         good = f"<rss><channel>{wwr_item('Acme: Senior Frontend Engineer')}</channel></rss>"
         feeds = {"https://w/bad.rss": "<rss><cut off", "https://w/good.rss": good}
-        jobs, stats = self.fetch_one("wwr", jb.fetch_wwr, _get_text=feeds.get, WWR_FEEDS=list(feeds))
+        jobs, stats = self.fetch_one("wwr", jb.fetch_wwr, get_text=lambda url: feeds[url], WWR_FEEDS=list(feeds))
         self.assertEqual([j["company"] for j in jobs], ["Acme"])
         self.assertEqual(stats["kept"], 1)
         self.assertTrue(stats["error"])

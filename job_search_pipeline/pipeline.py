@@ -1,5 +1,6 @@
 """End-to-end orchestrator: fetch, scrape, evaluate, AI review, .txt export / Obsidian / Notion sync, summary and notification."""
 import argparse
+import logging
 import os
 import subprocess
 import sys
@@ -66,6 +67,8 @@ from job_search_pipeline.review import (
 )
 from job_search_pipeline.sources.filter import PREFILTER_RULES
 from job_search_pipeline.sources.watchlist import WATCHLIST_PATH
+
+log = logging.getLogger("job_search_pipeline.pipeline")
 
 FILTERED_JOBS = get_path("filtered_jobs")
 ENRICHED_JOBS = get_path("enriched_jobs")
@@ -183,7 +186,7 @@ def send_notification(title: str, message: str, priority: int = PRIORITY_DEFAULT
         else:
             print(f"[Notification] HTTP {res.status_code} from {notify_url}")
     except requests.RequestException as e:
-        print(f"[Notification] Failed to send notification: {e}", file=sys.stderr)
+        log.warning(f"[Notification] Failed to send notification: {e}")
 
 
 def print_banner(step_name):
@@ -198,7 +201,7 @@ def run_step(step_name, cmd):
     status = "completed" if res.returncode == 0 else "failed"
     print(f"  {step_name}: {status} in {time.monotonic() - started:.0f}s")
     if res.returncode != 0:
-        print(f"Error during step '{step_name}' (exit code {res.returncode})", file=sys.stderr)
+        log.error(f"Error during step '{step_name}' (exit code {res.returncode})")
         return False
     return True
 
@@ -462,7 +465,7 @@ def record_source_health(eval_results):
         eval_results["source_health"] = health
         print(health["line"])
         for w in health["warnings"]:
-            print(f"WARNING: {w}", file=sys.stderr)
+            log.warning(w)
     return health
 
 

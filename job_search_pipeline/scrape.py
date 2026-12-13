@@ -8,6 +8,7 @@ later stages can drop them.
 import asyncio
 import html as html_lib
 import json
+import logging
 import re
 import sys
 from typing import Any
@@ -33,6 +34,10 @@ from job_search_pipeline.core.descriptions import (
     expired,
     failed,
 )
+from job_search_pipeline.core.http import HTML_HEADERS, JSON_HEADERS, log_failure
+from job_search_pipeline.core.log import setup_logging
+
+log = logging.getLogger("job_search_pipeline.scrape")
 
 _SKILLS_CFG = CFG["skills_and_scoring"]
 _SCRAPER_CFG = CFG["scraper"]
@@ -44,16 +49,6 @@ DETECT_STACK_KEYWORDS = (
     or []
 )
 _STACK_TERM_RES = [(kw, term_regex(kw.lower())) for kw in DETECT_STACK_KEYWORDS]
-
-HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8',
-    'Accept-Language': 'en-US,en;q=0.9'
-}
-JSON_HEADERS = {
-    'User-Agent': HEADERS['User-Agent'],
-    'Accept': 'application/json'
-}
 
 _TIMEOUT_SHORT = aiohttp.ClientTimeout(total=10)
 _TIMEOUT_WORKDAY = aiohttp.ClientTimeout(total=8)
@@ -111,7 +106,8 @@ def clean_html(html_str):
         text = soup.get_text()
         text = _MULTI_NEWLINE_RE.sub('\n\n', text)
         return text.strip()
-    except Exception:
+    except Exception as e:
+        log_failure(log, "Could not parse a description", e)
         return ''
 
 
@@ -152,7 +148,7 @@ async def _get_json(session, url, headers=None, timeout=None):
     fails. Network errors, bad JSON and unexpected statuses are logged and counted, since the caller then
     falls back to HTML scraping; anything else (a bug) is raised."""
     try:
-        async with session.get(url, headers=headers or HEADERS, timeout=timeout or _TIMEOUT_SHORT) as r:
+        async with session.get(url, headers=headers or HTML_HEADERS, timeout=timeout or _TIMEOUT_SHORT) as r:
             if r.status == 200:
                 data = await r.json(content_type=None)
                 return data if isinstance(data, dict) else None
@@ -333,8 +329,8 @@ def _description_from_html(html):
         desc = clean_html(html)
         if len(desc) > 200:
             return Description(desc)
-    except Exception:  # noqa: S110 -- any parse failure falls through to the next description source
-        pass
+    except Exception as e:  # falls through to the next description source
+        log_failure(log, "Could not parse a career page", e)
     return None
 
 
@@ -353,7 +349,7 @@ def _redirected_to_board(path, final_path):
 async def _fetch_html(session, url, path):
     """Scrape the posting page itself, detecting expired postings by status code, redirect, or page text."""
     try:
-        async with session.get(url, headers=HEADERS, timeout=_TIMEOUT_FALLBACK) as r:
+        async with session.get(url, headers=HTML_HEADERS, timeout=_TIMEOUT_FALLBACK) as r:
             if r.status in (404, 410):
                 return expired(f"HTTP {r.status}")
             if r.status != 200:
@@ -363,7 +359,7 @@ async def _fetch_html(session, url, path):
             return _description_from_html(await r.text(errors='replace')) or _NO_DESCRIPTION
     except TimeoutError:
         return failed("timeout on direct scrape")
-    except Exception as e:
+    except (aiohttp.ClientError, OSError, ValueError) as e:  # anything else is a bug: _process_job_safely logs it
         return failed(f"{type(e).__name__}: {e}")
 
 
@@ -442,7 +438,7 @@ async def _process_job_safely(semaphore, session, job):
     try:
         return await process_job(semaphore, session, job)
     except Exception as e:
-        print(f"Could not process {job.get('url')}: {type(e).__name__}: {e}", file=sys.stderr)
+        log_failure(log, f"Could not process {job.get('url')}", e)
         save_description(job, failed(f"{type(e).__name__}: {e}"))
         return job
 
@@ -486,9 +482,8 @@ async def main():
     if _api_failures:
         reasons = ", ".join(f"{why} x{n}" for why, n in sorted(_api_failure_reasons.items()))
         detail = ", ".join(f"{host} x{n}" for host, n in sorted(_api_failures.items()))
-        print(f"WARNING: {sum(_api_failures.values())} ATS API call(s) failed ({reasons}) and fell back to HTML "
-              f"scraping: {detail}",
-              file=sys.stderr)
+        log.warning(f"{sum(_api_failures.values())} ATS API call(s) failed ({reasons}) and fell back to HTML "
+                    f"scraping: {detail}")
 
     merged_by_url = {**existing_by_url, **{j['url']: j for j in new_enriched if j.get('url')}}
     seen = set()
@@ -504,4 +499,5 @@ async def main():
 
 
 if __name__ == "__main__":
+    setup_logging()
     asyncio.run(main())

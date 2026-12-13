@@ -3,7 +3,7 @@
 `job-search setup` creates a starter config.json, `job-search --check` checks the setup, and `job-search dismiss` /
 `job-search applied` blocklist roles (commands/marks.py), `job-search watch` follows companies' own job boards, `job-search sources` reports on sources, and
 `job-search notion-setup` creates the Notion database. `job-search first-run` and `job-search rescore` are short
-names for the flag sets in SHORTCUTS. Both run before the
+names for the flag sets in SHORTCUTS. `setup` and `--check` run before the
 pipeline modules are imported: those compile the config's regexes and import every dependency at import time, so a
 typo in a pattern or a missing package would otherwise stop the very commands meant to diagnose it.
 """
@@ -12,6 +12,7 @@ import sys
 
 from job_search_pipeline.core.env import load_env_files
 from job_search_pipeline.core.errors import DamagedStateFile
+from job_search_pipeline.core.log import setup_logging
 
 # Short names for the flag combinations the docs suggest; flags after the name are passed through
 SHORTCUTS = {
@@ -21,6 +22,7 @@ SHORTCUTS = {
 
 
 def main():
+    setup_logging()
     try:
         _dispatch()
     except DamagedStateFile as e:

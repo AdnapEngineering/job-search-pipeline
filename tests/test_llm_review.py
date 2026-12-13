@@ -592,8 +592,9 @@ class TieredTriageFleetTests(unittest.TestCase):
         jds = {j["url"]: JD + f" Posting {j['url']} text. " * 10 for j in jobs}
         run.side_effect = [completed("", returncode=1), completed("", returncode=1),
                            completed(AGY_OUTPUT), completed(AGY_OUTPUT)]
-        kept, _skipped, _stats, _cache, _spend, out = run_review(
-            jobs, jds=jds, provider="agy", model="deep-pro-model", triage_model="retired-flash")
+        with self.assertLogs("job_search_pipeline.review", "WARNING") as logged:
+            kept, *_ = run_review(jobs, jds=jds, provider="agy", model="deep-pro-model", triage_model="retired-flash")
+        out = "\n".join(logged.output)
         self.assertEqual(len(kept), 2, "a failed triage still sends the job to the full review")
         self.assertIn("every Pass-1 triage call failed (2/2)", out)
         self.assertIn("'retired-flash'", out)

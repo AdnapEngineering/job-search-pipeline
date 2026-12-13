@@ -1,5 +1,6 @@
 """Stage 5: sync qualified matches to a Notion database and maintain the run-summary Callout block."""
 import json
+import logging
 import os
 import sys
 import time
@@ -27,8 +28,11 @@ from job_search_pipeline.core.config import (
     load_state,
 )
 from job_search_pipeline.core.locks import state_lock
+from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.evaluate import skip_reason
+
+log = logging.getLogger("job_search_pipeline.outputs.notion")
 
 _NOTION_CFG = CFG["notion"]
 
@@ -124,7 +128,7 @@ def _post(path, payload, headers):
         if res.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
             return res
         wait = _retry_after_seconds(res, attempt)
-        print(f"Notion rate limit (429); retrying in {wait:.0f}s ({attempt + 1}/{RATE_LIMIT_RETRIES}).", file=sys.stderr)
+        log.warning(f"Notion rate limit (429); retrying in {wait:.0f}s ({attempt + 1}/{RATE_LIMIT_RETRIES}).")
         time.sleep(wait)
     return res
 
@@ -237,7 +241,7 @@ def harvest_applied_companies(database_id, headers):
             if not data.get("has_more") or not cursor:
                 break
     except (requests.RequestException, ValueError) as e:
-        print(f"Could not read every Applied row from Notion: {e}", file=sys.stderr)
+        log.warning(f"Could not read every Applied row from Notion: {e}")
     return record_applied_companies(names) if names else 0
 
 
@@ -257,7 +261,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
     A job whose last attempt ended without an answer is first looked up by its Link. If the page is there, it
     is recorded and its URL returned as well; if the lookup fails, the job waits for the next run."""
     if not database_id:
-        print("Skipping Notion sync: no Notion database_id configured.", file=sys.stderr)
+        log.warning("Skipping Notion sync: no Notion database_id configured.")
         return []
     headers = _notion_headers()
 
@@ -288,8 +292,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
             found = _find_page_by_link(sent["url"], database_id, headers)
             time.sleep(SYNC_DELAY_SECONDS)
             if found is None:
-                print(f"{prefix} Could not check whether {company} is already in Notion; trying again next run.",
-                      file=sys.stderr)
+                log.warning(f"{prefix} Could not check whether {company} is already in Notion; trying again next run.")
                 continue
             if found:
                 confirmed.append(job)
@@ -302,25 +305,25 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
             res = _create_page(_build_notion_payload(job, database_id, optional), headers)
             if optional and _missing_optional_property(res):
                 optional = False
-                print(f"Notion database has no {', '.join(OPTIONAL_NOTION_PROPERTIES)} property; "
-                      "syncing without it.", file=sys.stderr)
+                log.warning(f"Notion database has no {', '.join(OPTIONAL_NOTION_PROPERTIES)} property; "
+                            "syncing without it.")
                 res = _create_page(_build_notion_payload(job, database_id, optional), headers)
             if res.status_code in (200, 201):
                 created.append(job)
                 record_delivered([job], SINK, active_sinks)
                 print(f"{prefix} Synced: {company} - {title} ({job.get('score', 0)}%)")
             elif res.status_code == 400:
-                print(f"{prefix} Bad payload for {company}: {res.text}", file=sys.stderr)
+                log.warning(f"{prefix} Bad payload for {company}: {res.text}")
             else:
                 if res.status_code >= 500:  # unlike a 4xx, the page may have been created before the error
                     _remember_pending(job)
-                print(f"{prefix} Failed to sync {company} ({res.status_code}): {res.text}", file=sys.stderr)
+                log.warning(f"{prefix} Failed to sync {company} ({res.status_code}): {res.text}")
         except requests.Timeout:
             _remember_pending(job)
-            print(f"{prefix} Timeout syncing {company}; skipping.", file=sys.stderr)
+            log.warning(f"{prefix} Timeout syncing {company}; skipping.")
         except requests.RequestException as e:  # dropped connection or a reply cut short
             _remember_pending(job)
-            print(f"{prefix} Request error on {company}: {e}", file=sys.stderr)
+            log.warning(f"{prefix} Request error on {company}: {e}")
 
         time.sleep(SYNC_DELAY_SECONDS)
 
@@ -347,7 +350,7 @@ def _save_run_history(history):
     try:
         atomic_write_json(RUN_HISTORY_PATH, history[-RUN_HISTORY_KEEP:], indent=4)
     except OSError as e:
-        print(f"Error saving run history: {e}", file=sys.stderr)
+        log.warning(f"Error saving run history: {e}")
 
 
 def _text(content: str, **annotations) -> dict:
@@ -468,14 +471,12 @@ def _update_summary_block(block_id, rich_text, headers) -> str:
             print(f"[Notion Log] Run summary updated in Notion (block {block_id}).")
             return "updated"
         if _summary_block_gone(res):
-            print(f"[Notion Log] Summary block {block_id} no longer exists ({res.status_code}). Re-creating it...",
-                  file=sys.stderr)
+            log.warning(f"[Notion Log] Summary block {block_id} no longer exists ({res.status_code}). Re-creating it...")
             return "gone"
-        print(f"[Notion Log] Could not update summary block {block_id} ({res.status_code}); "
-              "leaving it until the next run.", file=sys.stderr)
+        log.warning(f"[Notion Log] Could not update summary block {block_id} ({res.status_code}); "
+                    "leaving it until the next run.")
     except requests.RequestException as e:
-        print(f"[Notion Log] Failed to update block {block_id}: {e}; leaving it until the next run.",
-              file=sys.stderr)
+        log.warning(f"[Notion Log] Failed to update block {block_id}: {e}; leaving it until the next run.")
     return "failed"
 
 
@@ -485,7 +486,7 @@ def _database_parent_page(database_id, headers):
         if res.status_code == 200:
             return res.json().get("parent", {}).get("page_id")
     except requests.RequestException as e:
-        print(f"[Notion Log] Could not fetch parent page for database {database_id}: {e}", file=sys.stderr)
+        log.warning(f"[Notion Log] Could not fetch parent page for database {database_id}: {e}")
     return None
 
 
@@ -510,9 +511,9 @@ def _create_summary_block(parent_page_id, database_id, rich_text, headers):
             results = res.json().get("results", [])
             if results and results[0].get("id"):
                 return results[0]["id"]
-        print(f"[Notion Log] Failed to create summary block ({res.status_code}): {res.text}", file=sys.stderr)
+        log.warning(f"[Notion Log] Failed to create summary block ({res.status_code}): {res.text}")
     except requests.RequestException as e:
-        print(f"[Notion Log] Error creating summary block: {e}", file=sys.stderr)
+        log.warning(f"[Notion Log] Error creating summary block: {e}")
     return None
 
 
@@ -520,15 +521,14 @@ def _remember_summary_block(block_id):
     """Persist the new block id in config.json so later runs update it in place."""
     with state_lock():
         if os.path.exists(CONFIG_PATH) and load_json(CONFIG_PATH) is None:
-            print(f"[Notion Log] {CONFIG_PATH} is unreadable; not saving summary_block_id {block_id}.",
-                  file=sys.stderr)
+            log.warning(f"[Notion Log] {CONFIG_PATH} is unreadable; not saving summary_block_id {block_id}.")
             return
         cfg = load_json(CONFIG_PATH, default={})
         cfg.setdefault("notion", {})["summary_block_id"] = block_id
         try:
             atomic_write_json(CONFIG_PATH, cfg)
         except OSError as e:
-            print(f"[Notion Log] Could not save summary_block_id to {CONFIG_PATH}: {e}", file=sys.stderr)
+            log.warning(f"[Notion Log] Could not save summary_block_id to {CONFIG_PATH}: {e}")
 
 
 def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=None):
@@ -555,7 +555,7 @@ def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=N
 
     parent_page_id = notion_cfg.get("summary_page_id") or _database_parent_page(DEFAULT_DB_ID, headers)
     if not parent_page_id:
-        print("[Notion Log] Unable to determine parent page for run summary.", file=sys.stderr)
+        log.warning("[Notion Log] Unable to determine parent page for run summary.")
         return None
 
     new_block_id = _create_summary_block(parent_page_id, DEFAULT_DB_ID, rich_text, headers)
@@ -566,6 +566,7 @@ def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=N
 
 
 if __name__ == "__main__":
+    setup_logging()
     if len(sys.argv) < 2:
         print("Usage: python3 -m job_search_pipeline.outputs.notion <evaluated_jobs.json> [min_score]")
         sys.exit(1)

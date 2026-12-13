@@ -15,19 +15,11 @@ import textwrap
 
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR, load_env_files
+from job_search_pipeline.core.places import US_STATES as POSTING_STATES
 
-US_STATES = {
-    "AL": "alabama", "AK": "alaska", "AZ": "arizona", "AR": "arkansas", "CA": "california", "CO": "colorado",
-    "CT": "connecticut", "DE": "delaware", "DC": "district of columbia", "FL": "florida", "GA": "georgia",
-    "HI": "hawaii", "ID": "idaho", "IL": "illinois", "IN": "indiana", "IA": "iowa", "KS": "kansas",
-    "KY": "kentucky", "LA": "louisiana", "ME": "maine", "MD": "maryland", "MA": "massachusetts", "MI": "michigan",
-    "MN": "minnesota", "MS": "mississippi", "MO": "missouri", "MT": "montana", "NE": "nebraska", "NV": "nevada",
-    "NH": "new hampshire", "NJ": "new jersey", "NM": "new mexico", "NY": "new york", "NC": "north carolina",
-    "ND": "north dakota", "OH": "ohio", "OK": "oklahoma", "OR": "oregon", "PA": "pennsylvania",
-    "RI": "rhode island", "SC": "south carolina", "SD": "south dakota", "TN": "tennessee", "TX": "texas",
-    "UT": "utah", "VT": "vermont", "VA": "virginia", "WA": "washington", "WV": "west virginia",
-    "WI": "wisconsin", "WY": "wyoming", "PR": "puerto rico",
-}
+# Upper-case here, as people type them. Puerto Rico is a place to search from, though the rules that read postings
+# leave it out: "PR" in a title is as likely public relations
+US_STATES = {**{code.upper(): name for code, name in POSTING_STATES.items()}, "PR": "puerto rico"}
 # Postal codes, so "Round Rock, TX" typed into the comma-separated nearby list does not add "TX" as a local city
 US_STATE_CODES = set(US_STATES)
 US_STATE_NAMES = {*US_STATES.values(), "usa", "us", "united states"}

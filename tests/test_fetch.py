@@ -131,7 +131,7 @@ class DemoOutputTests(unittest.TestCase):
             return {"children": [{"id": 1, "created_at": old, "text": "Acme | Engineer | Remote<p>React"}]}
 
         output = io.StringIO()
-        with patch.object(jb, "_get_json", fake_get_json), patch.object(jb, "HN_THREAD_MAX_AGE_DAYS", 40), \
+        with patch.object(jb, "get_json", fake_get_json), patch.object(jb, "HN_THREAD_MAX_AGE_DAYS", 40), \
                 patch.object(jb, "enabled_boards", return_value=[("hn", "HN Who's Hiring", jb.fetch_hn_whos_hiring)]), \
                 contextlib.redirect_stdout(output):
             jb.fetch_board_jobs()

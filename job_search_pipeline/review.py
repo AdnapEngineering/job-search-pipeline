@@ -11,6 +11,7 @@ import difflib
 import hashlib
 import html as html_lib
 import json
+import logging
 import math
 import os
 import re
@@ -34,7 +35,10 @@ from job_search_pipeline.core.config import (
 )
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.descriptions import OK, description_of
+from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.urls import normalize_url
+
+log = logging.getLogger("job_search_pipeline.review")
 
 _LLM_CFG = CFG["llm_review"]
 _COMP_CFG = CFG["compensation"]
@@ -506,7 +510,7 @@ def _provider_config(provider):
     """Resolve the configured provider's CLI executable, printing a warning when it is missing."""
     executable = _cli_path(provider)
     if not executable:
-        print(f"[AI review] {CLI_NAMES[provider]} CLI not found; skipping AI review.", file=sys.stderr)
+        log.warning(f"[AI review] {CLI_NAMES[provider]} CLI not found; skipping AI review.")
     return executable
 
 
@@ -689,15 +693,14 @@ def _triage_one(executable, triage_model, profile, job, jd, salary=None, provide
             on_usage(usage)
         early_skip, ok = _parse_triage(response_text, salary)
         if not ok:
-            print(f"[AI review] unparseable triage reply for {job.get('company')}", file=sys.stderr)
+            log.warning(f"[AI review] unparseable triage reply for {job.get('company')}")
         return early_skip, ok
     except subprocess.TimeoutExpired:
-        print(f"[AI review] triage timeout for {job.get('company')}", file=sys.stderr)
+        log.warning(f"[AI review] triage timeout for {job.get('company')}")
     except RuntimeError as error:
-        print(f"[AI review] {provider} triage {error} for {job.get('company')}", file=sys.stderr)
+        log.warning(f"[AI review] {provider} triage {error} for {job.get('company')}")
     except (OSError, ValueError) as error:
-        print(f"[AI review] {provider} triage CLI error for {job.get('company')}: {type(error).__name__}",
-              file=sys.stderr)
+        log.warning(f"[AI review] {provider} triage CLI error for {job.get('company')}: {type(error).__name__}")
     return None, False
 
 
@@ -716,16 +719,16 @@ def _review_one(executable, model, profile, job, jd, salary=None, provider="agy"
             on_usage(usage)
         parsed = _parse_verdict(response_text, jd, salary)
         if not parsed:
-            print(f"[AI review] unparseable reply for {job.get('company')}", file=sys.stderr)
+            log.warning(f"[AI review] unparseable reply for {job.get('company')}")
         return parsed
     except subprocess.TimeoutExpired:
-        print(f"[AI review] timeout for {job.get('company')}", file=sys.stderr)
+        log.warning(f"[AI review] timeout for {job.get('company')}")
     except RuntimeError as error:
-        print(f"[AI review] {provider} {error} for {job.get('company')}; "
-              "check CLI login and model configuration.", file=sys.stderr)
+        log.warning(f"[AI review] {provider} {error} for {job.get('company')}; "
+                    "check CLI login and model configuration.")
     except (OSError, ValueError) as error:
-        print(f"[AI review] {provider} CLI error for {job.get('company')}: {type(error).__name__}; "
-              "check CLI installation, login, and model configuration.", file=sys.stderr)
+        log.warning(f"[AI review] {provider} CLI error for {job.get('company')}: {type(error).__name__}; "
+                    "check CLI installation, login, and model configuration.")
     return None
 
 
@@ -1119,9 +1122,9 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
                 # Passed, or the triage reply was unreadable: either way the job gets the full review
                 survivors.append(job)
         if tried >= TRIAGE_ALL_FAILED_MIN and failed == tried:
-            print(f"[AI review] WARNING: every Pass-1 triage call failed ({failed}/{tried}), so each job got a "
-                  f"full review instead. Check that llm_review.triage_model {triage_model!r} still works with "
-                  f"the {CLI_NAMES.get(PROVIDER, PROVIDER)} CLI, or set it to \"\" to turn triage off.")
+            log.warning(f"[AI review] every Pass-1 triage call failed ({failed}/{tried}), so each job got a "
+                        f"full review instead. Check that llm_review.triage_model {triage_model!r} still works with "
+                        f"the {CLI_NAMES.get(PROVIDER, PROVIDER)} CLI, or set it to \"\" to turn triage off.")
 
     def collect(job, out):
         if out is DEFERRED:
@@ -1223,7 +1226,7 @@ def review_matches(matches, enriched_path, min_score=55, stats=None, triage_mode
             detail = ("not found; skipping AI review. Copy candidate_profile.example.md to that path and fill it in"
                       if missing_profile else
                       "is still the unedited example; skipping AI review. Fill it in with your own background")
-            print(f"[AI review] {PROFILE_PATH} {detail} to enable it.", file=sys.stderr)
+            log.warning(f"[AI review] {PROFILE_PATH} {detail} to enable it.")
         if stats is not None:
             stats["skipped"] = skip_message(PROVIDER)
         return matches, []
@@ -1294,7 +1297,7 @@ def review_matches(matches, enriched_path, min_score=55, stats=None, triage_mode
     try:
         archive_postings(cache, enriched_path)
     except OSError as error:  # the archive only feeds --calibrate; never fail a run over it
-        print(f"[AI review] could not update the posting archive: {error}", file=sys.stderr)
+        log.warning(f"[AI review] could not update the posting archive: {error}")
 
     kept, skipped, failed, hidden = _apply_results(matches, results, deferred, min_score)
     summary = spend_summary(failed)
@@ -1328,6 +1331,7 @@ def reason_for_notion(job):
 
 
 if __name__ == "__main__":
+    setup_logging()
     with open(sys.argv[1], encoding="utf-8") as f:
         data = json.load(f)
     kept, skipped = review_matches(data["top_matches"], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 55)

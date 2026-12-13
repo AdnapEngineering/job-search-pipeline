@@ -3,9 +3,9 @@ import argparse
 import sys
 from datetime import UTC, datetime
 
+from job_search_pipeline.core.http import get_text
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.sources.filter import filter_reason
-from job_search_pipeline.sources.job_boards import _get_text
 from job_search_pipeline.sources.watchlist import (
     ATS_NAMES,
     board_jobs,
@@ -40,7 +40,7 @@ def resolve_board(url):
     boards = find_boards(url)
     if not boards:
         try:
-            boards = find_boards(_get_text(url))
+            boards = find_boards(get_text(url))
         except (OSError, ValueError) as e:
             raise ValueError(f"could not open the page ({e})") from e
     if not boards:
