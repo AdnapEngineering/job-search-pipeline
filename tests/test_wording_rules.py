@@ -35,6 +35,7 @@ class WordingTests(unittest.TestCase):
                 "3 to 8 years of experience": False,
                 "eight to twelve years of experience": True,
                 "8+ years of experience": True,
+                "you will join a team of five\n- 8+ years of software engineering experience": True,
             })
 
     def test_the_companys_own_history_is_not_an_ask(self):
@@ -43,6 +44,12 @@ class WordingTests(unittest.TestCase):
                 "for over 20 years, our experience has shaped the industry": False,
                 "our 15 years of experience serving clinics": False,
                 "you have over 10 years of experience": True,
+                "we have served clinics for more than 10 years and our experience shows": False,
+                "acme has helped clinics for over 20 years with its experience in billing": False,
+                "you have written software for more than 10 years and have experience leading teams": True,
+                "for more than 10 years you have built software, with experience leading teams": True,
+                "worked in software for over 10 years, with experience leading teams": True,
+                "you have shipped software over the past 10 years, with experience leading teams": True,
             })
 
     def test_one_language_from_a_list_is_not_a_required_skill(self):
@@ -54,6 +61,11 @@ class WordingTests(unittest.TestCase):
             self.check(required, {
                 "fluent in at least one programming language, such as ruby, java, and typescript.": False,
                 "strong ruby and typescript": True,
+                "proficient in one backend language like ruby or typescript": False,
+                "own any feature you'd like. must know ruby and typescript.": True,
+                "own any feature you'd like, must know ruby and typescript.": True,
+                "know one framework such as rails, must know ruby and typescript": True,
+                "ruby and typescript, plus any cloud such as aws": True,
                 "experience with one large system. you write ruby and typescript": True,
             })
 
@@ -65,6 +77,9 @@ class WordingTests(unittest.TestCase):
             "This is an in-office only position": True,
             "We offer lunch. The role is in-office only.": True,
             "We prefer a hybrid arrangement in Austin": True,
+            "Full-time W2 role with benefits (fully onsite in Dallas)": True,
+            "Senior Engineer, Fitness (Hybrid role)": True,
+            "Relocation benefits (must relocate to Austin)": True,
         })
 
     def test_a_language_that_is_a_plus_is_not_required(self):
@@ -74,6 +89,16 @@ class WordingTests(unittest.TestCase):
                 "nice to have:\n- fluent in german": False,
                 "- fluent in german\n- react experience is a plus": True,
                 "spanish fluency required": True,
+                "fluent spanish required, salesforce experience preferred": True,
+                "fluent spanish required and salesforce experience preferred": True,
+                "- bachelor's degree preferred\n- fluent in german": True,
+                "bachelor's degree preferred\nfluent in german": True,
+                "nice to have:\n- react\nrequired skills:\n- fluent in german": True,
+                "preferred qualifications\nfluent in german": False,
+                "fluency in spanish, french, or german is a plus": False,
+                "fluent in german, a plus": False,
+                "ideally, fluent in german": False,
+                "spanish fluency preferred but not required": False,
             })
 
 
