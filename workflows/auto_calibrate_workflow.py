@@ -26,12 +26,12 @@ from job_search_pipeline.commands.calibrate import (
     DEFAULT_CALIBRATED_OUTPUT,
     HOLDOUT_FRACTION,
     ConfigChanged,
-    _metrics_line,
     analyze,
     apply_proposed_changes,
     calibration_telemetry,
     labeled_reviews,
     metrics_for_analysis,
+    metrics_line,
     replay_with_config,
     save_calibrated,
     split_holdout,
@@ -170,9 +170,9 @@ async def run_auto_calibrate():
 
     for r in rationale:
         log(f"• {r}")
-    log(f"Replay (all {len(labeled)}): {_metrics_line(baseline_metrics, proposed_metrics)}")
+    log(f"Replay (all {len(labeled)}): {metrics_line(baseline_metrics, proposed_metrics)}")
     if held:
-        log(f"Replay (holdout {len(held)}): {_metrics_line(baseline_check, proposed_check)}")
+        log(f"Replay (holdout {len(held)}): {metrics_line(baseline_check, proposed_check)}")
     accepted, reasons = verify_proposal(baseline_metrics, proposed_metrics, baseline_check, proposed_check)
 
     test_res = subprocess.run(

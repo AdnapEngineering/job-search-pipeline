@@ -40,7 +40,7 @@ class _Base(unittest.TestCase):
         self.quiet = contextlib.ExitStack()
         self.quiet.enter_context(contextlib.redirect_stdout(io.StringIO()))
         self.err = self.quiet.enter_context(contextlib.redirect_stderr(io.StringIO()))
-        self.quiet.enter_context(patch.object(sync, "_notion_headers", return_value={}))
+        self.quiet.enter_context(patch.object(sync, "notion_headers", return_value={}))
         self.sleep = self.quiet.enter_context(patch.object(sync.time, "sleep"))
         self.addCleanup(self.quiet.close)
         atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, {})
@@ -51,7 +51,7 @@ class _Base(unittest.TestCase):
 
 class NotionSyncTests(_Base):
     def test_rate_limited_post_is_retried_after_the_advertised_wait(self):
-        with patch.object(sync._session, "post", side_effect=[_Res(429, {"Retry-After": "2"}), _Res(200)]) as post:
+        with patch.object(sync.session, "post", side_effect=[_Res(429, {"Retry-After": "2"}), _Res(200)]) as post:
             urls = sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
         self.assertEqual(urls, ["https://example.com/jobs/1"])
         self.assertEqual(post.call_count, 2)
@@ -59,7 +59,7 @@ class NotionSyncTests(_Base):
         self.assertIn("429", self.err.getvalue())
 
     def test_persistent_rate_limit_gives_up_without_blocklisting(self):
-        with patch.object(sync._session, "post", return_value=_Res(429)) as post:
+        with patch.object(sync.session, "post", return_value=_Res(429)) as post:
             urls = sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
         self.assertEqual(urls, [])
         self.assertEqual(post.call_count, sync.RATE_LIMIT_RETRIES + 1)
@@ -68,7 +68,7 @@ class NotionSyncTests(_Base):
         self.assertTrue(all(w <= sync.RATE_LIMIT_MAX_WAIT for w in waits))
 
     def test_server_errors_are_not_retried(self):
-        with patch.object(sync._session, "post", return_value=_Res(500)) as post:
+        with patch.object(sync.session, "post", return_value=_Res(500)) as post:
             sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
         self.assertEqual(post.call_count, 1)  # a 5xx may have created the page; repeating could duplicate it
 
@@ -81,7 +81,7 @@ class NotionSyncTests(_Base):
                 raise KeyboardInterrupt  # the run dies while creating the third page
             return _Res(200)
 
-        with patch.object(sync._session, "post", side_effect=post), self.assertRaises(KeyboardInterrupt):
+        with patch.object(sync.session, "post", side_effect=post), self.assertRaises(KeyboardInterrupt):
             sync.sync_jobs_to_notion([match(1), match(2), match(3)], database_id="db", min_score=80)
         self.assertEqual(seen[1], {"https://example.com/jobs/1"})
         self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/1", "https://example.com/jobs/2"})
@@ -89,7 +89,7 @@ class NotionSyncTests(_Base):
 
     def test_failed_ai_review_is_never_synced_or_exported(self):
         held = match(1, score=95, review_failed=True)
-        with patch.object(sync._session, "post", return_value=_Res(200)) as post:
+        with patch.object(sync.session, "post", return_value=_Res(200)) as post:
             urls = sync.sync_jobs_to_notion([held, match(2)], database_id="db", min_score=80)
         self.assertEqual(urls, ["https://example.com/jobs/2"])
         self.assertEqual(post.call_count, 1)
@@ -116,7 +116,7 @@ class OptionalPropertyTests(_Base):
             return _Res(400, text=self.MISSING) if "Originally Posted" in json["properties"] else _Res(200)
 
         jobs = [match(1, posted="2026-12-01"), match(2, posted="2026-12-02")]
-        with patch.object(sync._session, "post", side_effect=post):
+        with patch.object(sync.session, "post", side_effect=post):
             urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80)
         self.assertEqual(urls, ["https://example.com/jobs/1", "https://example.com/jobs/2"])
         self.assertEqual(len(sent), 3)  # one refused try, then the column is left out for the rest of the run
@@ -124,7 +124,7 @@ class OptionalPropertyTests(_Base):
         self.assertIn("Originally Posted", self.err.getvalue())
 
     def test_other_bad_payloads_are_not_retried(self):
-        with patch.object(sync._session, "post", return_value=_Res(400, text='{"message":"Link is not a url"}')) as post:
+        with patch.object(sync.session, "post", return_value=_Res(400, text='{"message":"Link is not a url"}')) as post:
             urls = sync.sync_jobs_to_notion([match(1, posted="2026-12-01")], database_id="db", min_score=80)
         self.assertEqual((urls, post.call_count), ([], 1))
 
@@ -174,7 +174,7 @@ class SummaryBlockTests(_Base):
                 raise patch_reply
             return patch_reply
 
-        with patch.object(sync._session, "patch", side_effect=patched) as call:
+        with patch.object(sync.session, "patch", side_effect=patched) as call:
             block = sync.log_run_summary_to_notion(self.RESULTS, [], min_score=80, history=[])
         return block, [c.args[0] for c in call.call_args_list]
 
@@ -206,7 +206,7 @@ class SyncErrorTests(_Base):
         replies = [sync.requests.Timeout("slow"), sync.requests.ConnectionError("reset"), _Res(503, text="busy"),
                    _Res(200)]
         jobs = [match(n) for n in range(1, 5)]
-        with patch.object(sync._session, "post", side_effect=replies):
+        with patch.object(sync.session, "post", side_effect=replies):
             urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80)
         self.assertEqual(urls, ["https://example.com/jobs/4"])
         self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/4"})  # the rest retry next run
@@ -215,7 +215,7 @@ class SyncErrorTests(_Base):
             self.assertIn(text, err)
 
     def test_no_database_id_skips_the_sync(self):
-        with patch.object(sync._session, "post") as post:
+        with patch.object(sync.session, "post") as post:
             self.assertEqual(sync.sync_jobs_to_notion([match(1)], database_id="", min_score=80), [])
         post.assert_not_called()
 
@@ -227,7 +227,7 @@ class PendingPageTests(_Base):
 
     def sync(self, jobs, replies, **kwargs):
         """Run one sync against `replies` (in order); returns (synced URLs, [(endpoint, body), ...])."""
-        with patch.object(sync._session, "post", side_effect=list(replies)) as post:
+        with patch.object(sync.session, "post", side_effect=list(replies)) as post:
             urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80, **kwargs)
         return urls, [(c.args[0].removeprefix(sync.NOTION_API), c.kwargs["json"]) for c in post.call_args_list]
 
@@ -248,7 +248,7 @@ class PendingPageTests(_Base):
                  (sync.requests.ReadTimeout("slow"), None)]
         for reply, expected in cases:
             with self.subTest(reply=reply, expected=expected):
-                with patch.object(sync._session, "post", side_effect=[reply]) as post:
+                with patch.object(sync.session, "post", side_effect=[reply]) as post:
                     self.assertIs(sync._find_page_by_link("https://x.test/1?a=b", "db", {}), expected)
                 self.assertTrue(post.call_args.args[0].endswith("/databases/db/query"))
                 self.assertEqual(post.call_args.kwargs["json"]["filter"],
@@ -256,7 +256,7 @@ class PendingPageTests(_Base):
 
     def test_a_rate_limited_lookup_waits_and_tries_again(self):
         replies = [_Res(429, {"Retry-After": "2"}), _Res(200, payload={"results": []})]
-        with patch.object(sync._session, "post", side_effect=replies):
+        with patch.object(sync.session, "post", side_effect=replies):
             self.assertIs(sync._find_page_by_link(self.URL, "db", {}), False)
         self.sleep.assert_called_once_with(2.0)
 
@@ -359,7 +359,7 @@ class PendingPageTests(_Base):
     def test_a_refused_page_is_not_pending(self):
         # Notion answered, so no page exists: the next run creates it without a lookup
         for status in (400, 401, 404, 409, 429):
-            with self.subTest(status=status), patch.object(sync._session, "post", return_value=_Res(status)):
+            with self.subTest(status=status), patch.object(sync.session, "post", return_value=_Res(status)):
                 sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
                 self.assertEqual(sync.load_pending(), {})
 
@@ -377,7 +377,7 @@ class HarvestErrorTests(unittest.TestCase):
 
         for reply in (sync.requests.ConnectionError("down"), _Garbled(200)):
             with self.subTest(reply=type(reply).__name__), \
-                    patch.object(sync._session, "post", side_effect=[reply]), \
+                    patch.object(sync.session, "post", side_effect=[reply]), \
                     patch.object(sync, "record_applied_companies") as record:
                 self.assertEqual(sync.harvest_applied_companies("db", {}), 0)
                 record.assert_not_called()
@@ -460,7 +460,7 @@ class AppliedCompanyTests(_Base):
             return replies.pop(0)
 
         jobs = [role("Upstart Network, Inc.", "Senior Software Engineer", 92, 1), role("Acme", "Frontend Engineer", 90, 2)]
-        with patch.object(sync._session, "post", side_effect=post):
+        with patch.object(sync.session, "post", side_effect=post):
             urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80)
         self.assertEqual(len(urls), 2)
         query_url, query = payloads[0]
@@ -474,7 +474,7 @@ class AppliedCompanyTests(_Base):
         self.assertEqual(set(load_json(blocklist.APPLIED_COMPANIES_PATH)), {"upstart", "quo"})
 
     def test_ticks_are_read_even_with_nothing_to_sync(self):
-        with patch.object(sync._session, "post", side_effect=[_Query(200, ["Acme"])]):
+        with patch.object(sync.session, "post", side_effect=[_Query(200, ["Acme"])]):
             self.assertEqual(sync.sync_jobs_to_notion([], database_id="db", min_score=80), [])
         self.assertEqual(set(load_json(blocklist.APPLIED_COMPANIES_PATH)), {"acme"})
 
@@ -483,11 +483,11 @@ class AppliedCompanyTests(_Base):
             with self.subTest(failure=failure):
                 atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, {})
                 pages = [_Query(200, ["Acme"], has_more=True, next_cursor="c2"), failure]
-                with patch.object(sync._session, "post", side_effect=pages):
+                with patch.object(sync.session, "post", side_effect=pages):
                     self.assertEqual(sync.harvest_applied_companies("db", {}), 1)
 
     def test_a_database_without_the_checkbox_still_syncs(self):
-        with patch.object(sync._session, "post", side_effect=[_Res(400), _Res(200)]) as post:
+        with patch.object(sync.session, "post", side_effect=[_Res(400), _Res(200)]) as post:
             urls = sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
         self.assertEqual(urls, ["https://example.com/jobs/1"])
         self.assertEqual(post.call_count, 2)
@@ -558,7 +558,7 @@ class PerCompanyCapTests(_Base):
         self.assertEqual(self.select(0), self.BATCH)
 
     def test_held_back_roles_are_blocklisted_with_the_synced_one(self):
-        with patch.object(sync._session, "post", return_value=_Res(200)) as post, \
+        with patch.object(sync.session, "post", return_value=_Res(200)) as post, \
                 patch.object(blocklist, "MAX_ROLES_PER_RUN", 1):
             urls = sync.sync_jobs_to_notion(self.BATCH, database_id="db", min_score=80)
         self.assertEqual(urls, ["https://example.com/jobs/2", "https://example.com/jobs/3"])
@@ -570,7 +570,7 @@ class PerCompanyCapTests(_Base):
         self.assertEqual(blocklist.select_new_matches(self.BATCH, 80, verbose=False), [])  # none trickle in later
 
     def test_failed_sync_leaves_the_held_back_roles_open(self):
-        with patch.object(sync._session, "post", return_value=_Res(500)), \
+        with patch.object(sync.session, "post", return_value=_Res(500)), \
                 patch.object(blocklist, "MAX_ROLES_PER_RUN", 1):
             sync.sync_jobs_to_notion(self.BATCH, database_id="db", min_score=80)
         self.assertEqual(blocklist.load_blocklist(), set())
@@ -730,7 +730,7 @@ class OutputLedgerRunTests(_Base):
                 patch.object(run_pipeline, "DEFAULT_DB_ID", "db"), \
                 patch.object(run_pipeline, "sync_jobs_to_notion", notion), \
                 patch.object(run_pipeline, "resolve_direct_links", return_value=0), \
-                patch.object(sync._session, "post", side_effect=post) as posts:
+                patch.object(sync.session, "post", side_effect=post) as posts:
             run_pipeline.run(args)
         return sum(c.args[0].endswith("/pages") for c in posts.call_args_list)
 

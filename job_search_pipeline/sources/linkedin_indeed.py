@@ -33,8 +33,8 @@ from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
 from job_search_pipeline.evaluate import (
     JD_HYBRID_ONSITE_RE,
     JD_US_REMOTE_RE,
-    _excluded_skill_mentions,
     distinct_skills,
+    excluded_skill_mentions,
     hard_onsite_passage,
 )
 from job_search_pipeline.sources.filter import (
@@ -188,7 +188,7 @@ def score_job(title, desc):
 
     # Required (not "a plus" or "X or React") excluded skills, aliases counted once: "Ruby on Rails is a plus"
     # alone must not drop a posting as two excluded skills
-    heavy = distinct_skills(skill for skill, optional in _excluded_skill_mentions(desc_lower) if not optional)
+    heavy = distinct_skills(skill for skill, optional in excluded_skill_mentions(desc_lower) if not optional)
     if len(heavy) >= 2:
         return 0, []
 

@@ -65,7 +65,7 @@ def _create_database(sync, page_id):
             "title": [{"type": "text", "text": {"content": DATABASE_TITLE}}],
             "properties": sync.database_schema()}
     try:
-        res = sync._session.post(f"{sync.NOTION_API}/databases", headers=sync._notion_headers(), json=body,
+        res = sync.session.post(f"{sync.NOTION_API}/databases", headers=sync.notion_headers(), json=body,
                                  timeout=sync.REQUEST_TIMEOUT)
     except sync.requests.ReadTimeout:
         return None, ("Notion did not answer in time. The database may still have been created: look at the page "
@@ -171,7 +171,7 @@ def _check(sync):
         return _error("Error: no database to check: NOTION_DATABASE_ID and notion.database_id are both empty. "
                       "Create one with `uv run job-search notion-setup --parent PAGE`.")
     try:
-        res = sync._session.get(f"{sync.NOTION_API}/databases/{database_id}", headers=sync._notion_headers(),
+        res = sync.session.get(f"{sync.NOTION_API}/databases/{database_id}", headers=sync.notion_headers(),
                                 timeout=sync.REQUEST_TIMEOUT)
     except sync.requests.RequestException as e:
         return _error(f"Error: could not reach the Notion API: {e}")

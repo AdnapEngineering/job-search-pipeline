@@ -804,7 +804,7 @@ def _waived_skills(desc, skills):
             if (after := _SKILL_WAIVED_AFTER_RE.search(desc[m.end():m.end() + 60])) and _NOT_RE.search(after.group(0))}
 
 
-def _excluded_skill_mentions(desc):
+def excluded_skill_mentions(desc):
     """Yield (skill, optional) for each hard-exclude skill mention. A mention is optional when it is a
     soft ask, waived, or offered as an alternative to an accepted skill ("Skill A or Skill B")."""
     waived = _waived_skills(desc, HARD_EXCLUDE_SKILLS)
@@ -1059,7 +1059,7 @@ def score_breakdown(job):
     title, desc, full_desc, stack, _ = _job_texts(job)
     parts = []
     score, _, _ = _keyword_score(title, desc, full_desc, stack, bool(STRONG_TARGET_RE.search(title)),
-                                 [skill for skill, _ in _excluded_skill_mentions(desc)], parts)
+                                 [skill for skill, _ in excluded_skill_mentions(desc)], parts)
     return min(100, score), parts
 
 
@@ -1095,7 +1095,7 @@ def _evaluate(job, gate, breakdown):
          else '')
 
     # 3. Hard rejects in requirements text
-    excluded = list(_excluded_skill_mentions(desc))
+    excluded = list(excluded_skill_mentions(desc))
     required = distinct_skills([skill for skill, optional in excluded if not optional])
     gate("hard_exclude_skills", f"asks for {', '.join(required)}" if required else '')
     for rule, detail in _requirements_gates(title, desc, full_desc, stack, strong_title):

@@ -98,8 +98,8 @@ class CalibrateTests(unittest.TestCase):
             out_path = os.path.join(tmp, "config.calibrated.json")
             lines = []
             with (patch.object(cal, "labeled_reviews", return_value=(labeled or self.labeled, 0)),
-                  patch.object(cal, "_cli_path", return_value="/bin/fake-cli"),
-                  patch.object(cal, "_cli_response", return_value=reply) as cli):
+                  patch.object(cal, "cli_path", return_value="/bin/fake-cli"),
+                  patch.object(cal, "cli_response", return_value=reply) as cli):
                 rc = cal.auto_calibrate(output=out_path, out=lines.append, **kwargs)
             saved = None
             if os.path.exists(out_path):

@@ -18,8 +18,8 @@ from job_search_pipeline.review import (
     DEFAULT_MODEL,
     PROFILE_PATH,
     PROVIDER,
-    _cli_path,
-    _cli_response,
+    cli_path,
+    cli_response,
     extract_json,
     priced_usd,
 )
@@ -153,7 +153,7 @@ def _regex_ok(pattern):
         return False
 
 
-def _clean(value, shape):
+def clean_value(value, shape):
     """(cleaned value or None, list of problems) for one field against its expected shape."""
     problems = []
     if shape in (STR_LIST, REGEX_LIST):
@@ -214,7 +214,7 @@ def build_draft(reply, template):
         value = (reply.get(section) or {}).get(key) if isinstance(reply.get(section), dict) else None
         if value is None:
             continue
-        cleaned, issues = _clean(value, shape)
+        cleaned, issues = clean_value(value, shape)
         problems += [f"{section}.{key}: {p}" for p in issues]
         if cleaned is not None:
             draft.setdefault(section, {})[key] = cleaned
@@ -256,7 +256,7 @@ def init_config(sample_urls=(), output=None, force=False, out=print):
     except OSError:
         out(f"{PROFILE_PATH} not found. Copy candidate_profile.example.md to it and describe your background first.")
         return 1
-    executable = _cli_path(PROVIDER)
+    executable = cli_path(PROVIDER)
     if not executable:
         out(f"The {CLI_NAMES[PROVIDER]} CLI for llm_review.provider {PROVIDER!r} was not found. Install it or set "
             "llm_review.provider; `uv run job-search --check` shows what is missing.")
@@ -267,7 +267,7 @@ def init_config(sample_urls=(), output=None, force=False, out=print):
         + (f" ({DEFAULT_MODEL})" if DEFAULT_MODEL else "") + "...")
     prompt = PROMPT.format(profile=profile, samples=_samples_block(list(sample_urls), out))
     try:
-        reply_text, usage = _cli_response(executable, PROVIDER, DEFAULT_MODEL, prompt, timeout=TIMEOUT_SECONDS)
+        reply_text, usage = cli_response(executable, PROVIDER, DEFAULT_MODEL, prompt, timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         out(f"The {CLI_NAMES[PROVIDER]} CLI did not answer within {TIMEOUT_SECONDS}s.")
         return 1

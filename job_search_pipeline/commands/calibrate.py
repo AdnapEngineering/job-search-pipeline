@@ -29,7 +29,7 @@ from job_search_pipeline.commands.init_config import (
     REGEX_LIST,
     ROLE_GROUPS,
     STR_LIST,
-    _clean,
+    clean_value,
 )
 from job_search_pipeline.commands.setup import save_config
 from job_search_pipeline.core.config import (
@@ -54,11 +54,11 @@ from job_search_pipeline.review import (
     PROFILE_PATH,
     PROVIDER,
     VERDICTS,
-    _cli_path,
-    _cli_response,
-    _rescored,
+    cli_path,
+    cli_response,
     extract_json,
     priced_usd,
+    rescored,
 )
 
 REVIEW_MIN_SCORE = int(CFG["skills_and_scoring"]["min_review_score"])
@@ -145,7 +145,7 @@ def labeled_reviews(cache=None, jobs=None):
         result = entry.get("result") if isinstance(entry, dict) else None
         if not isinstance(result, dict) or result.get("triaged_out"):
             continue  # a Pass-1 triage skip is the cheap model's call on blockers only, not a graded label
-        result = _rescored(result)
+        result = rescored(result)
         job = by_url.get(normalize_url(url))
         if result.get("verdict") not in VERDICTS:
             continue
@@ -347,7 +347,7 @@ def verify_proposal(base_all, prop_all, base_check, prop_check):
     return not reasons, reasons
 
 
-def _metrics_line(base, prop):
+def metrics_line(base, prop):
     return (f"APPLY drops {base['apply_drops']} -> {prop['apply_drops']} · "
             f"STRETCH drops {base['stretch_drops']} -> {prop['stretch_drops']} · "
             f"Uncaught SKIPs {base['uncaught_skips']} -> {prop['uncaught_skips']} · "
@@ -366,7 +366,7 @@ def apply_proposed_changes(base_cfg, reply):
         val = sec_obj[key]
         if val is None:
             continue
-        cleaned, issues = _clean(val, shape)
+        cleaned, issues = clean_value(val, shape)
         problems.extend(f"{section}.{key}: {p}" for p in issues)
         if cleaned is not None:
             updated.setdefault(section, {})[key] = cleaned
@@ -448,7 +448,7 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
             "No rule changes needed.")
         return 0
 
-    executable = _cli_path(PROVIDER)
+    executable = cli_path(PROVIDER)
     if not executable:
         out(f"\n[Auto-Calibrate] The {CLI_NAMES[PROVIDER]} CLI for provider {PROVIDER!r} was not found.")
         return 1
@@ -469,7 +469,7 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
     out(f"\n[Auto-Calibrate · Stage 2] Proposing rule updates with {PROVIDER}"
         + (f" ({DEFAULT_MODEL})" if DEFAULT_MODEL else "") + "...")
     try:
-        reply_text, usage = _cli_response(executable, PROVIDER, DEFAULT_MODEL, prompt, timeout=AUTO_CALIBRATE_TIMEOUT)
+        reply_text, usage = cli_response(executable, PROVIDER, DEFAULT_MODEL, prompt, timeout=AUTO_CALIBRATE_TIMEOUT)
     except subprocess.TimeoutExpired:
         out(f"[Auto-Calibrate] CLI timed out after {AUTO_CALIBRATE_TIMEOUT}s.")
         return 1
@@ -498,9 +498,9 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
 
     for r in rationale:
         out(f"  • {r}")
-    out(f"  Replay results (all {len(labeled)}): {_metrics_line(baseline_all, proposed_all)}")
+    out(f"  Replay results (all {len(labeled)}): {metrics_line(baseline_all, proposed_all)}")
     if held:
-        out(f"  Replay results (holdout {len(held)}): {_metrics_line(baseline_check, proposed_check)}")
+        out(f"  Replay results (holdout {len(held)}): {metrics_line(baseline_check, proposed_check)}")
 
     if usage:
         usd = usage.get("usd") if usage.get("usd") is not None else priced_usd(usage)

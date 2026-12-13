@@ -37,25 +37,22 @@ from job_search_pipeline.outputs.html_digest import (
     write_digest,
 )
 from job_search_pipeline.review import (
-    CACHE_PATH,
     DEFAULT_MODEL,
     PROMPT,
     PROVIDER,
     TRIAGE_PROMPT,
-    _apply_results,
-    _load_review_inputs,
-    _parse_triage,
-    _parse_verdict,
-    _profile_hash,
-    _profile_text,
-    _reuse_reposts,
-    _salary_text,
-    _save_cache,
-    _split_cached,
-    _url_key,
+    apply_results,
     archive_postings,
+    build_prompt,
     cache_entry,
+    parse_triage,
+    parse_verdict,
+    plan_reviews,
+    profile_hash,
+    profile_text,
     reason_for_notion,
+    save_cache,
+    url_key,
 )
 
 WORKFLOW_ARGS = globals().get("args") or {}
@@ -112,25 +109,17 @@ async def run_tiered_review():
     phase("1. Load Candidate Profile & Deduplicate Cache")
     eval_results = load_json(EVALUATED_PATH, default={}) or {}
     matches = eval_results.get("top_matches") or []
-    profile = _profile_text()
-    phash = _profile_hash(profile, DEFAULT_MODEL, PROVIDER)
-    cache = load_json(CACHE_PATH, default={})
-    if not isinstance(cache, dict):
-        cache = {}
+    profile = profile_text()
+    phash = profile_hash(profile, DEFAULT_MODEL, PROVIDER)
+    # The same plan as the pipeline's own review pass, so both reuse, drop and repeat the same cached reviews
+    plan = plan_reviews(matches, ENRICHED_PATH, MIN_REVIEW_SCORE, phash, TRIAGE_TIER)
+    cache, results, jd_by_url, salary_by_url = plan.cache, plan.results, plan.jd_by_url, plan.salary_by_url
 
-    due = sorted((j for j in matches if j.get("score", 0) >= MIN_REVIEW_SCORE),
-                 key=lambda j: j.get("score", 0), reverse=True)
-    results, misses = _split_cached(due, cache, phash, TRIAGE_TIER)
-    cache_hits = len(results)
-    jd_by_url, salary_by_url = _load_review_inputs(misses, ENRICHED_PATH)
-    todo = _reuse_reposts(misses, jd_by_url, cache, phash, results, TRIAGE_TIER)
-    repost_hits = len(misses) - len(todo)
-
-    todo_valid = [j for j in todo if len(jd_by_url.get(_url_key(j)) or "") >= 200]
-    deferred = {_url_key(j) for j in todo_valid[MAX_JOBS:]}
+    todo_valid = [j for j in plan.todo if len(jd_by_url.get(url_key(j)) or "") >= 200]
+    deferred = {url_key(j) for j in todo_valid[MAX_JOBS:]}
     batch = todo_valid[:MAX_JOBS]
 
-    log(f"Matches due: {len(due)} | Cache hits: {cache_hits} | Repost hits: {repost_hits} | "
+    log(f"Matches due: {len(plan.due)} | Cache hits: {plan.cache_hits} | Repost hits: {plan.repost_hits} | "
         f"To review now: {len(batch)} (deferred: {len(deferred)})")
 
     fresh = {}
@@ -140,14 +129,8 @@ async def run_tiered_review():
         triage_replies = await parallel(
             batch,
             lambda job: agent(
-                TRIAGE_PROMPT.format(
-                    profile=profile,
-                    company=job.get("company") or "Unknown",
-                    title=job.get("title") or "",
-                    location=job.get("location") or "",
-                    salary=_salary_text(salary_by_url.get(_url_key(job))),
-                    jd=jd_by_url.get(_url_key(job)) or "",
-                ),
+                build_prompt(TRIAGE_PROMPT, profile, job, jd_by_url.get(url_key(job)) or "",
+                             salary_by_url.get(url_key(job))),
                 schema=TRIAGE_SCHEMA,
                 role=f"Triage · {job.get('company', 'Unknown')} — {job.get('title', 'Role')[:35]}",
                 model=TRIAGE_TIER,
@@ -157,8 +140,8 @@ async def run_tiered_review():
         survivors = []
         triaged_out_count = 0
         for job, reply_obj in zip(batch, triage_replies, strict=True):
-            key = _url_key(job)
-            early_skip, _ = _parse_triage(json.dumps(reply_obj), salary_by_url.get(key))
+            key = url_key(job)
+            early_skip, _ = parse_triage(json.dumps(reply_obj), salary_by_url.get(key))
             if early_skip is not None:
                 fresh[key] = early_skip
                 triaged_out_count += 1
@@ -172,14 +155,8 @@ async def run_tiered_review():
             deep_replies = await parallel(
                 survivors,
                 lambda job: agent(
-                    PROMPT.format(
-                        profile=profile,
-                        company=job.get("company") or "Unknown",
-                        title=job.get("title") or "",
-                        location=job.get("location") or "",
-                        salary=_salary_text(salary_by_url.get(_url_key(job))),
-                        jd=jd_by_url.get(_url_key(job)) or "",
-                    ),
+                    build_prompt(PROMPT, profile, job, jd_by_url.get(url_key(job)) or "",
+                                 salary_by_url.get(url_key(job))),
                     schema=DEEP_RUBRIC_SCHEMA,
                     role=f"Deep Review · {job.get('company', 'Unknown')} — {job.get('title', 'Role')[:35]}",
                     model=DEEP_TIER,
@@ -187,23 +164,23 @@ async def run_tiered_review():
             )
 
             for job, reply_obj in zip(survivors, deep_replies, strict=True):
-                key = _url_key(job)
+                key = url_key(job)
                 jd = jd_by_url.get(key) or ""
-                parsed = _parse_verdict(json.dumps(reply_obj), jd, salary_by_url.get(key))
+                parsed = parse_verdict(json.dumps(reply_obj), jd, salary_by_url.get(key))
                 if parsed:
                     fresh[key] = parsed
 
     phase("4. Persist Cache & Update Evaluated Matches")
     for job in batch:
-        key = _url_key(job)
+        key = url_key(job)
         if key in fresh:
             cache[key] = cache_entry(phash, fresh[key], job, jd_by_url.get(key) or "", TRIAGE_TIER)
 
     results.update(fresh)
-    _save_cache(cache, phash, changed=bool(fresh or repost_hits), triage_model=TRIAGE_TIER)
+    save_cache(cache, phash, changed=bool(fresh or plan.cache_dirty), triage_model=TRIAGE_TIER)
     archive_postings(cache, ENRICHED_PATH)
 
-    kept, skipped, _failed, _hidden = _apply_results(matches, results, deferred, MIN_REVIEW_SCORE)
+    kept, skipped, _failed, _hidden = apply_results(matches, results, deferred, MIN_REVIEW_SCORE)
     for job in kept:
         if job.get("verdict") or job.get("review_failed"):
             job["keyword_reason"] = job.get("reason", "")
@@ -224,8 +201,8 @@ async def run_tiered_review():
     )
     print(json.dumps({
         "reviewed": len(fresh),
-        "cache_hits": cache_hits,
-        "repost_hits": repost_hits,
+        "cache_hits": plan.cache_hits,
+        "repost_hits": plan.repost_hits,
         "apply_count": len(apply_matches),
         "stretch_count": len(stretch_matches),
         "skip_count": len(skipped),

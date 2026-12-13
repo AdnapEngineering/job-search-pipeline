@@ -59,7 +59,7 @@ class WordingTests(unittest.TestCase):
         with patch.object(ev, "HARD_EXCLUDE_SKILLS", [skill]), patch.dict(ev._TERM_RES, {skill: term_regex(skill)}), \
                 patch.object(ev, "_ACCEPTED_LANG_RE", term_regex("typescript")):
             def required(text):
-                return [s for s, optional in ev._excluded_skill_mentions(text) if not optional]
+                return [s for s, optional in ev.excluded_skill_mentions(text) if not optional]
             self.check(required, {
                 "fluent in at least one programming language, such as ruby, java, and typescript.": False,
                 "strong ruby and typescript": True,

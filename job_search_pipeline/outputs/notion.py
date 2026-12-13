@@ -60,8 +60,8 @@ RATE_LIMIT_MAX_WAIT = 30  # seconds; caps a Retry-After header
 PENDING_PATH = os.path.join(os.path.dirname(BLOCKLIST_PATH), "notion_pending.json")
 PENDING_MAX_DAYS = 7  # then the page is created without a lookup, so a stuck entry can't hide a job forever
 
-_session = requests.Session()
-_session.mount("https://", requests.adapters.HTTPAdapter(
+session = requests.Session()
+session.mount("https://", requests.adapters.HTTPAdapter(
     pool_connections=4,
     pool_maxsize=8,
     max_retries=requests.adapters.Retry(total=3, backoff_factor=0.5, status_forcelist=[429, 500, 502, 503])
@@ -77,7 +77,7 @@ def get_notion_token() -> str:
     return token if token.startswith("Bearer ") else f"Bearer {token}"
 
 
-def _notion_headers() -> dict:
+def notion_headers() -> dict:
     return {
         "Authorization": get_notion_token(),
         "Notion-Version": NOTION_VERSION,
@@ -124,7 +124,7 @@ def _post(path, payload, headers):
     """POST to the API, waiting out HTTP 429. The session's own retries skip POST (not idempotent), but a
     rate-limited request was never processed, so repeating it cannot create a duplicate page."""
     for attempt in range(RATE_LIMIT_RETRIES + 1):
-        res = _session.post(f"{NOTION_API}/{path}", headers=headers, json=payload, timeout=REQUEST_TIMEOUT)
+        res = session.post(f"{NOTION_API}/{path}", headers=headers, json=payload, timeout=REQUEST_TIMEOUT)
         if res.status_code != 429 or attempt == RATE_LIMIT_RETRIES:
             return res
         wait = _retry_after_seconds(res, attempt)
@@ -263,7 +263,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
     if not database_id:
         log.warning("Skipping Notion sync: no Notion database_id configured.")
         return []
-    headers = _notion_headers()
+    headers = notion_headers()
 
     # Even with nothing to sync: a row ticked today may be deleted before the next run that has something
     if harvest_applied_companies(database_id, headers):
@@ -465,7 +465,7 @@ def _update_summary_block(block_id, rich_text, headers) -> str:
     """'updated', 'gone' (the block was deleted, so a new one is needed) or 'failed' (a transient error:
     creating a new block then would leave the old one on the page as a stale duplicate)."""
     try:
-        res = _session.patch(f"{NOTION_API}/blocks/{block_id}", headers=headers,
+        res = session.patch(f"{NOTION_API}/blocks/{block_id}", headers=headers,
                              json={"callout": {"rich_text": rich_text}}, timeout=REQUEST_TIMEOUT)
         if res.status_code in (200, 201):
             print(f"[Notion Log] Run summary updated in Notion (block {block_id}).")
@@ -482,7 +482,7 @@ def _update_summary_block(block_id, rich_text, headers) -> str:
 
 def _database_parent_page(database_id, headers):
     try:
-        res = _session.get(f"{NOTION_API}/databases/{database_id}", headers=headers, timeout=REQUEST_TIMEOUT)
+        res = session.get(f"{NOTION_API}/databases/{database_id}", headers=headers, timeout=REQUEST_TIMEOUT)
         if res.status_code == 200:
             return res.json().get("parent", {}).get("page_id")
     except requests.RequestException as e:
@@ -505,7 +505,7 @@ def _create_summary_block(parent_page_id, database_id, rich_text, headers):
         "after": database_id,
     }
     try:
-        res = _session.patch(f"{NOTION_API}/blocks/{parent_page_id}/children", headers=headers,
+        res = session.patch(f"{NOTION_API}/blocks/{parent_page_id}/children", headers=headers,
                              json=payload, timeout=REQUEST_TIMEOUT)
         if res.status_code in (200, 201):
             results = res.json().get("results", [])
@@ -536,7 +536,7 @@ def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=N
     `history` is the previous runs from record_run; when None, this run is recorded here."""
     if not DEFAULT_DB_ID:
         return None
-    headers = _notion_headers()
+    headers = notion_headers()
 
     # Read config.json fresh rather than CFG: _remember_summary_block rewrites it between runs
     cfg = load_json(CONFIG_PATH, default={}) or {}

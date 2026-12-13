@@ -168,7 +168,7 @@ def check_ai_review(report, cfg, has_profile):
     auto = (llm.get("provider") or "auto").strip().lower() == "auto"
     provider = llm_review.resolve_provider(llm)
     try:
-        executable = llm_review._cli_path(provider)
+        executable = llm_review.cli_path(provider)
     except ValueError as e:
         report.add(FAIL, "AI review", str(e))
         return False
