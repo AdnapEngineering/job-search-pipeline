@@ -16,6 +16,7 @@ from job_search_pipeline.core.blocklist import (
     load_role_blocklist,
 )
 from job_search_pipeline.core.config import CFG, get_path, load_json
+from job_search_pipeline.core.descriptions import description_of
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.evaluate import (
     DROP_RULES,
@@ -73,12 +74,9 @@ def company_from_url(url):
 
 
 async def _scrape(job):
-    from job_search_pipeline.scrape import detect_stack, extract_requirements, fetch_jd
+    from job_search_pipeline.scrape import fetch_jd, save_description
     async with aiohttp.ClientSession() as session:
-        desc = await fetch_jd(session, job)
-    job["description_full"] = desc
-    job["description_ai"] = extract_requirements(desc)
-    job["stack_detected"] = detect_stack(desc)
+        save_description(job, await fetch_jd(session, job))
 
 
 def build_job(url, title=None, company=None, location=None, rescrape=False):
@@ -128,13 +126,14 @@ def explain(url, title=None, company=None, location=None, rescrape=False, out=pr
         out(f"Could not fetch {url}: {type(e).__name__}: {e}")
         return 1
 
-    jd = job.get("description_full") or job.get("description_ai") or ""
+    fetched = description_of(job)
+    jd = fetched.text
     out(f"Explaining {url}")
     out(f"  Company:  {job.get('company') or '?'}")
     out(f"  Title:    {job.get('title') or '? (pass --title to set it)'}")
     out(f"  Location: {job.get('location') or 'not specified'}" + (" · remote flag set" if job.get("remote") is True else ""))
     out(f"  Source:   {origin}")
-    out(f"  JD:       {len(jd):,} characters" + (f" ({jd[:60]!r}...)" if len(jd) < 200 else ""))
+    out(f"  JD:       {len(jd):,} characters" + (f" ({fetched.detail})" if fetched.detail else f" ({jd[:60]!r}...)" if len(jd) < 200 else ""))
 
     out("\nStage 1 · pre-filters (feed rules; LinkedIn/Indeed rows use a similar title/location gate)")
     for mark, label, detail in stage1_trace(job):

@@ -25,6 +25,14 @@ from job_search_pipeline.core.config import (
     load_json,
     term_regex,
 )
+from job_search_pipeline.core.descriptions import (
+    EXPIRED,
+    OK,
+    Description,
+    description_of,
+    expired,
+    failed,
+)
 
 _SKILLS_CFG = CFG["skills_and_scoring"]
 _SCRAPER_CFG = CFG["scraper"]
@@ -51,7 +59,7 @@ _TIMEOUT_SHORT = aiohttp.ClientTimeout(total=10)
 _TIMEOUT_WORKDAY = aiohttp.ClientTimeout(total=8)
 _TIMEOUT_FALLBACK = aiohttp.ClientTimeout(total=15)
 _MIN_API_DESC_LEN = 50
-_NO_DESCRIPTION = "No description extracted"
+_NO_DESCRIPTION = failed("no description found")
 
 _MULTI_NEWLINE_RE = re.compile(r'\n\s*\n+')
 _APOS = r'[\x27\u2019]'  # career pages often use a curly apostrophe ("What you’ll bring")
@@ -311,20 +319,20 @@ async def _fetch_workday(session, url, parsed, company):
 
 
 def _description_from_html(html):
-    """JD text from a career page, a closed-posting marker, or None when nothing useful was found."""
+    """The Description on a career page, expired when the page says it closed, or None when nothing useful was found."""
     try:
         soup = BeautifulSoup(html, 'html.parser')
         page_text = soup.get_text(' ', strip=True)[:3000]
         if _CLOSED_POSTING_RE.search(page_text):
-            return "Posting expired (closed-posting page)"
+            return expired("closed-posting page")
         job_desc_div = soup.find('div', class_=_JOB_DESC_CLASS_RE)
         if job_desc_div:
             desc = clean_html(str(job_desc_div))
             if len(desc) > 100:
-                return desc
+                return Description(desc)
         desc = clean_html(html)
         if len(desc) > 200:
-            return desc
+            return Description(desc)
     except Exception:  # noqa: S110 -- any parse failure falls through to the next description source
         pass
     return None
@@ -347,16 +355,16 @@ async def _fetch_html(session, url, path):
     try:
         async with session.get(url, headers=HEADERS, timeout=_TIMEOUT_FALLBACK) as r:
             if r.status in (404, 410):
-                return f"Posting expired (HTTP {r.status})"
+                return expired(f"HTTP {r.status}")
             if r.status != 200:
                 return _NO_DESCRIPTION
             if _redirected_to_board(path, r.url.path if r.history else None):
-                return "Posting expired (redirected to job board)"
+                return expired("redirected to job board")
             return _description_from_html(await r.text(errors='replace')) or _NO_DESCRIPTION
     except TimeoutError:
-        return "Error: timeout on direct scrape"
+        return failed("timeout on direct scrape")
     except Exception as e:
-        return f"Error: {e}"
+        return failed(f"{type(e).__name__}: {e}")
 
 
 # Structured ATS JSON APIs, tried in order before falling back to HTML scraping
@@ -364,7 +372,7 @@ _ATS_FETCHERS = (_fetch_ashby, _fetch_lever, _fetch_greenhouse, _fetch_bamboohr,
 
 
 async def fetch_jd(session, job):
-    """Full job description text, or a 'Posting expired ...' / 'Error: ...' / 'No description extracted' marker."""
+    """The posting's Description: its full text, or why there is none."""
     url = job.get('url', '')
     if not url:
         return _NO_DESCRIPTION
@@ -373,7 +381,7 @@ async def fetch_jd(session, job):
     for fetcher in _ATS_FETCHERS:
         desc = await fetcher(session, url, parsed, company)
         if desc:
-            return desc
+            return Description(desc)
     return await _fetch_html(session, url, parsed.path)
 
 
@@ -396,9 +404,23 @@ def _has_complete_jd(job):
     """True when the job already holds a usable, open, full description and needs no re-scrape."""
     needs_full_jd = _needs_full_jd(job)  # always run: it backfills description_full for pre-scraped sources
     desc = job.get('description_ai') or ''
+    if description_of(job).status != OK:
+        return False
     prescraped = (job.get('ats') or '').lower() in _PRESCRAPED_ATS
-    return (not needs_full_jd and len(desc) > 100 and not desc.startswith('Error')
+    return (not needs_full_jd and len(desc) > 100
             and (prescraped or not _CLOSED_POSTING_RE.search(desc[:3000])))
+
+
+def save_description(job, desc):
+    """Put a fetched Description, the requirements cut from it and the stack it names on `job`."""
+    job['description_full'] = desc.text
+    job['description_ai'] = extract_requirements(desc.text)
+    job['stack_detected'] = detect_stack(desc.text)
+    job['jd_status'] = desc.status
+    if desc.detail:
+        job['jd_detail'] = desc.detail
+    else:
+        job.pop('jd_detail', None)
 
 
 async def process_job(semaphore, session, job):
@@ -410,9 +432,7 @@ async def process_job(semaphore, session, job):
     async with semaphore:
         desc = await fetch_jd(session, job)
 
-    job['description_ai'] = extract_requirements(desc)
-    job['description_full'] = desc
-    job['stack_detected'] = detect_stack(desc)
+    save_description(job, desc)
     return job
 
 
@@ -423,8 +443,7 @@ async def _process_job_safely(semaphore, session, job):
         return await process_job(semaphore, session, job)
     except Exception as e:
         print(f"Could not process {job.get('url')}: {type(e).__name__}: {e}", file=sys.stderr)
-        job['description_ai'] = job['description_full'] = f"Error: {type(e).__name__}: {e}"
-        job['stack_detected'] = []
+        save_description(job, failed(f"{type(e).__name__}: {e}"))
         return job
 
 
@@ -434,7 +453,7 @@ def _load_enriched(output_file):
     for j in load_json(output_file, default=[]):
         if not j.get('url'):
             continue
-        if _has_complete_jd(j) or (j.get('description_ai') or '').startswith('Posting expired'):
+        if _has_complete_jd(j) or description_of(j).status == EXPIRED:
             keep[j['url']] = j
     return keep
 
@@ -461,7 +480,7 @@ async def main():
 
     success_count = sum(
         1 for j in new_enriched
-        if len(j.get('description_ai', '')) > 100 and not j.get('description_ai', '').startswith('Posting expired')
+        if description_of(j).status == OK and len(j.get('description_ai', '')) > 100
     )
     print(f"Descriptions extracted: {success_count:,}/{len(jobs_to_scrape):,}")
     if _api_failures:

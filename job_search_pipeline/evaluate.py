@@ -20,6 +20,7 @@ from job_search_pipeline.core.config import (
     get_path,
     term_regex,
 )
+from job_search_pipeline.core.descriptions import EXPIRED, OK, description_of
 from job_search_pipeline.core.places import US_STATES
 from job_search_pipeline.core.urls import is_aggregator_url
 from job_search_pipeline.sources.filter import (
@@ -410,7 +411,6 @@ _PRIMARY_ROLE_GROUPS = [
     if g.get("pattern")
 ]
 
-_FAILED_SCRAPE_PATTERN = re.compile(r'^(no description extracted|error\b)', re.IGNORECASE)
 GENERIC_TITLE_BODY_SIGNALS = int(_TITLES_CFG["generic_body_signal_min"])
 _GENERIC_ROLE_PATTERN = compile_alternation(_TITLES_CFG["generic_role_patterns"])
 _GENERIC_REQUIRED_SKILLS = [s.lower() for s in (_TITLES_CFG.get("generic_role_required_skills") or [])]
@@ -1067,7 +1067,8 @@ def _evaluate(job, gate, breakdown):
     title, desc, full_desc, stack, loc = _job_texts(job)
 
     # 1. Dead postings and blind company listings
-    gate("expired", 'description starts "Posting expired"' if desc.startswith('posting expired') else '')
+    fetched = description_of(job)
+    gate("expired", (fetched.detail or 'posting closed') if fetched.status == EXPIRED else '')
     gate("missing_company", f"company is {job.get('company')!r}"
          if str(job.get('company') or '').strip().lower() in _MISSING_COMPANY_VALUES else '')
 
@@ -1078,7 +1079,7 @@ def _evaluate(job, gate, breakdown):
     gate("title", title_reject_reason(title))
     gate("location", _location_reject_reason(job, title, loc))
 
-    if not desc or len(desc) < 100 or _FAILED_SCRAPE_PATTERN.search(desc):
+    if fetched.status != OK or len(desc) < 100:
         # The URL path only: hosts such as job-boards.eu.greenhouse.io also list US roles
         url_words = re.sub(r'[-_/.]+', ' ', urlparse(job.get('url') or '').path.lower())
         gate("foreign_url", f"URL path names a foreign place: {url_words.strip()[:80]!r}"

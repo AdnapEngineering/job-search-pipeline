@@ -15,6 +15,15 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 import aiohttp
 
 import job_search_pipeline.scrape as bs
+from job_search_pipeline.core.descriptions import (
+    EXPIRED,
+    FAILED,
+    OK,
+    Description,
+    description_of,
+    expired,
+    failed,
+)
 
 
 class RequirementsWindowTests(unittest.TestCase):
@@ -164,19 +173,19 @@ class HtmlTests(unittest.TestCase):
         page = ("<html><body><div class='sidebar'>" + "Other openings. " * 30 + "</div>"
                 "<div class='job-description'>" + LONG_JD + "</div></body></html>")
         desc = bs._description_from_html(page)
-        self.assertIn("design team", desc)
+        self.assertIn("design team", desc.text)
         self.assertNotIn("Other openings", desc)
 
     def test_closed_posting_page_is_marked_expired(self):
         page = "<html><body><h1>This job is no longer accepting applications</h1>" + LONG_JD + "</body></html>"
-        self.assertEqual(bs._description_from_html(page), "Posting expired (closed-posting page)")
+        self.assertEqual(bs._description_from_html(page), expired("closed-posting page"))
 
     def test_not_currently_accepting_applications_is_a_closed_posting(self):
         for banner in ("We are not currently accepting applications for this role",
                        "This posting is no longer accepting new applications"):
             with self.subTest(banner=banner):
                 page = f"<html><body><h1>{banner}</h1>" + LONG_JD + "</body></html>"
-                self.assertEqual(bs._description_from_html(page), "Posting expired (closed-posting page)")
+                self.assertEqual(bs._description_from_html(page), expired("closed-posting page"))
 
     def test_a_page_with_no_real_text_gives_nothing(self):
         self.assertIsNone(bs._description_from_html("<html><body><p>Loading...</p></body></html>"))
@@ -242,7 +251,7 @@ class FetchJdTests(unittest.TestCase):
         session = _RoutedSession(routes)
         with contextlib.redirect_stderr(io.StringIO()):
             desc = asyncio.run(bs.fetch_jd(session, {"url": url, "company": company}))
-        return desc, session.requested
+        return desc if desc.status != OK else desc.text, session.requested
 
     def test_greenhouse_posting_uses_the_board_api(self):
         api = "https://boards-api.greenhouse.io/v1/boards/acme/jobs/123"
@@ -284,12 +293,12 @@ class FetchJdTests(unittest.TestCase):
 
     def test_expired_postings(self):
         url = "https://careers.acme.com/jobs/42"
-        self.assertEqual(self.fetch(url, {})[0], "Posting expired (HTTP 404)")
+        self.assertEqual(self.fetch(url, {})[0], expired("HTTP 404"))
         moved = {url: _RoutedResponse(text="<p>" + LONG_JD + "</p>", final_path="/jobs")}
-        self.assertEqual(self.fetch(url, moved)[0], "Posting expired (redirected to job board)")
+        self.assertEqual(self.fetch(url, moved)[0], expired("redirected to job board"))
 
     def test_missing_url(self):
-        self.assertEqual(asyncio.run(bs.fetch_jd(_RoutedSession({}), {})), "No description extracted")
+        self.assertEqual(asyncio.run(bs.fetch_jd(_RoutedSession({}), {})), failed("no description found"))
 
     def test_null_fields_in_ats_api_responses_do_not_crash(self):
         cases = [
@@ -373,22 +382,22 @@ class HtmlFallbackTests(unittest.TestCase):
     def test_gone_postings_are_marked_expired(self):
         for status in (404, 410):
             with self.subTest(status=status):
-                self.assertEqual(self.fetch(_RoutedResponse(status)), f"Posting expired (HTTP {status})")
+                self.assertEqual(self.fetch(_RoutedResponse(status)), expired(f"HTTP {status}"))
 
     def test_other_statuses_give_no_description_rather_than_a_page_of_junk(self):
         for status in (403, 500, 503):
             with self.subTest(status=status):
                 self.assertEqual(self.fetch(_RoutedResponse(status, text="<p>Access denied</p>" * 50)),
-                                 "No description extracted")
+                                 failed("no description found"))
 
     def test_redirect_up_to_the_board_is_expired_but_to_another_posting_is_not(self):
         self.assertEqual(self.fetch(_RoutedResponse(text=LONG_JD, final_path="/jobs")),
-                         "Posting expired (redirected to job board)")
-        self.assertIn("design team", self.fetch(_RoutedResponse(text=LONG_JD, final_path="/jobs/senior-frontend-456")))
+                         expired("redirected to job board"))
+        self.assertIn("design team", self.fetch(_RoutedResponse(text=LONG_JD, final_path="/jobs/senior-frontend-456")).text)
 
     def test_network_failures_become_error_markers(self):
-        self.assertEqual(self.fetch(_RoutedResponse(error=TimeoutError())), "Error: timeout on direct scrape")
-        self.assertTrue(self.fetch(_RoutedResponse(error=aiohttp.ClientConnectionError("reset"))).startswith("Error: "))
+        self.assertEqual(self.fetch(_RoutedResponse(error=TimeoutError())), failed("timeout on direct scrape"))
+        self.assertTrue(self.fetch(_RoutedResponse(error=aiohttp.ClientConnectionError("reset"))).detail.endswith("reset"))
 
 
 class ProcessJobTests(unittest.TestCase):
@@ -416,6 +425,19 @@ class ProcessJobTests(unittest.TestCase):
         self.assertEqual(requested, [])
         self.assertEqual(out["description_full"], "x" * 200)
         self.assertIn("stack_detected", out)
+
+
+class DescriptionStatusTests(unittest.TestCase):
+    def test_older_rows_markers_are_read_as_a_status(self):
+        for marker, status in (("Posting expired (HTTP 404)", EXPIRED), ("Error: timeout", FAILED),
+                               ("No description extracted", FAILED), ("", FAILED)):
+            with self.subTest(marker=marker):
+                got = description_of({"description_ai": marker, "description_full": marker})
+                self.assertEqual((got.text, got.status), ("", status))
+
+    def test_a_posting_that_opens_like_a_marker_is_still_a_posting(self):
+        text = "Error: we love finding them. " * 10
+        self.assertEqual(description_of({"description_full": text, "jd_status": OK}), Description(text))
 
 
 class FaultIsolationTests(unittest.TestCase):
@@ -467,6 +489,8 @@ class LoadEnrichedTests(unittest.TestCase):
             {"url": "https://a.test/complete", "description_ai": "x" * 200, "description_full": "x" * 200},
             {"url": "https://a.test/expired", "description_ai": "Posting expired (HTTP 404)"},
             {"url": "https://a.test/error", "description_ai": "Error: timeout on direct scrape"},
+            {"url": "https://a.test/closed", "description_ai": "", "jd_status": EXPIRED, "jd_detail": "HTTP 404"},
+            {"url": "https://a.test/failed", "description_ai": "", "jd_status": FAILED, "jd_detail": "timeout"},
             {"url": "https://a.test/empty", "description_ai": "No description extracted"},
             {"description_ai": "x" * 200, "description_full": "x" * 200},  # no URL: can't be matched up
         ]
@@ -474,7 +498,8 @@ class LoadEnrichedTests(unittest.TestCase):
             path = os.path.join(tmp, "enriched.json")
             atomic_write_json(path, jobs)
             kept = bs._load_enriched(path)
-            self.assertEqual(set(kept), {"https://a.test/complete", "https://a.test/expired"})
+            self.assertEqual(set(kept), {"https://a.test/complete", "https://a.test/expired",
+                                         "https://a.test/closed"})
             self.assertEqual(bs._load_enriched(os.path.join(tmp, "missing.json")), {})
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ from job_search_pipeline.core.config import (
     load_json,
 )
 from job_search_pipeline.core.defaults import DEFAULTS
+from job_search_pipeline.core.descriptions import OK, description_of
 from job_search_pipeline.core.urls import normalize_url
 
 _LLM_CFG = CFG["llm_review"]
@@ -1161,7 +1162,7 @@ def archive_postings(cache, enriched_path, archive_path=None, limit=None):
     for job in load_json(enriched_path, default=[]) or []:
         key = _url_key(job) if isinstance(job, dict) else ""
         if key and key in cache and key not in archive and job.get("description_full") \
-                and not (job.get("description_ai") or "").startswith("Posting expired"):
+                and description_of(job).status == OK:
             archive[key] = {k: v for k, v in job.items() if k != "score"}
     archive = {k: v for k, v in archive.items() if k in cache and isinstance(v, dict)}
     if len(archive) > limit:

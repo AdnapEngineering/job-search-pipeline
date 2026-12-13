@@ -40,6 +40,7 @@ from job_search_pipeline.core.config import (
     get_path,
     load_json,
 )
+from job_search_pipeline.core.descriptions import description_of
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.evaluate import (
@@ -148,7 +149,7 @@ def labeled_reviews(cache=None, jobs=None):
         job = by_url.get(normalize_url(url))
         if result.get("verdict") not in VERDICTS:
             continue
-        if job and (job.get("description_full") or job.get("description_ai")):
+        if job and description_of(job).text:
             labeled.append((job, result))
         else:
             missing += 1

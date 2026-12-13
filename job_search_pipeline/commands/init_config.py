@@ -12,6 +12,7 @@ import sys
 
 from job_search_pipeline.commands.check import PLACEHOLDER_KEYS
 from job_search_pipeline.core.config import EXAMPLE_CONFIG_PATH, ROOT_DIR, load_json
+from job_search_pipeline.core.descriptions import description_of
 from job_search_pipeline.review import (
     CLI_NAMES,
     DEFAULT_MODEL,
@@ -129,7 +130,7 @@ def _samples_block(urls, out=print):
         except Exception as e:  # a bad sample must not cost the whole draft
             out(f"  Skipping sample {url}: {type(e).__name__}: {e}")
             continue
-        jd = (job.get("description_full") or job.get("description_ai") or "").strip()
+        jd = description_of(job).text.strip()
         if len(jd) < 200:
             out(f"  Skipping sample {url}: no description could be fetched")
             continue
