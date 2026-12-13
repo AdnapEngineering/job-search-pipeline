@@ -180,6 +180,11 @@ _JD_OPTIONS_RE = re.compile(
     r'|\bremote,\s*hybrid\b', re.IGNORECASE
 )
 _JD_NEGATED_BEFORE_RE = re.compile(r"\b(?:not|no|never|isn't|without)\s+(?:an?\s+|the\s+)?$", re.IGNORECASE)
+# "Lunch, snacks & coffee (in-office only)": who gets a perk, not where the job is
+_JD_PERK_BEFORE_RE = re.compile(
+    r'\b(?:lunch(?:es)?|snacks?|coffee|meals?|commuter|parking|gym|fitness|perks?|benefits?|stipend)\b[^.\n()]{0,40}\(\s*$', re.IGNORECASE)
+# "This role is remote, but preference is for a hybrid arrangement"
+_JD_REMOTE_PREFERENCE_RE = re.compile(r'\bis (?:fully )?remote\b[^.\n]{0,20}\bprefer\w*\b[^.\n]{0,30}$', re.IGNORECASE)
 _JD_OPTIONAL_RE = re.compile(r'\boptional\b', re.IGNORECASE)
 _INDEED_WORK_LOCATION_RE = re.compile(r'\bwork location:\s*((?:in person|hybrid remote in|on the road)[^\n]{0,50})', re.IGNORECASE)
 _JD_LOCATION_LINE_RE = re.compile(r'\blocations?\s*:\s*([^\n|]{2,60})', re.IGNORECASE)
@@ -196,7 +201,9 @@ def _onsite_passage(text, patterns):
         for m in pattern.finditer(text):
             window = text[max(0, m.start() - 80):m.end() + 80]
             if (_JD_OPTIONS_RE.search(window) or _JD_OPTIONAL_RE.search(window)
-                    or _JD_NEGATED_BEFORE_RE.search(text[max(0, m.start() - 15):m.start()])):
+                    or _JD_NEGATED_BEFORE_RE.search(text[max(0, m.start() - 15):m.start()])
+                    or _JD_PERK_BEFORE_RE.search(text[max(0, m.start() - 80):m.start()])
+                    or _JD_REMOTE_PREFERENCE_RE.search(text[max(0, m.start() - 80):m.start()])):
                 continue
             return text[max(0, m.start() - 40):m.end() + 40].replace('\n', ' ').strip()
     return ''
@@ -383,11 +390,14 @@ _GENERIC_BODY_SIGNAL_RES = [
 
 _REJECT_CLEARANCE = bool(_EXP_CFG["reject_clearance"])
 _AVOID_KEYWORDS_PATTERN = re.compile(
-    r'\b(public trust|security clearance|clearance required|active clearance|ts/sci|polygraph'
+    r'\b(public trust|security clearance|clearance required|active clearance|ts/sci|polygraph(?! protection)'
     r'|(?:top )?secret clearance|(?:dod|government|federal) clearance'
     r'|(?:obtain|maintain|hold)(?: and maintain)? (?:an? )?(?:active )?(?:u\.?s\.? )?(?:government |security |secret )?clearance)\b'
 )
 _CLEARANCE_NEGATION_RE = re.compile(r"\b(?:no|not|without|doesn't|does not)\b[^.\n]{0,25}$")
+# "Security clearance type: none/not required": a form field saying there is no requirement
+_CLEARANCE_NONE_AFTER_RE = re.compile(
+    r"^(?:\s+(?:type|status|level|requirements?|required|to start))*[\s*_:–-]*(?:none(?!theless)|not (?:required|applicable)|n/a\b|no\s*(?:\n|$))")
 # Matched clearance wording to let through, e.g. ["public trust"] (a background check, not a clearance)
 _CLEARANCE_IGNORE_TERMS = {t.lower() for t in (_EXP_CFG.get("clearance_ignore_terms") or [])}
 # clearance_obtainable_ok: let through a clearance the candidate would obtain later ("willingness to pursue
@@ -415,6 +425,7 @@ def _clearance_hit(text):
     for m in _AVOID_KEYWORDS_PATTERN.finditer(text):
         if (m.group(0) not in _CLEARANCE_IGNORE_TERMS
                 and not _CLEARANCE_NEGATION_RE.search(text[max(0, m.start() - 40):m.start()])
+                and not _CLEARANCE_NONE_AFTER_RE.search(text[m.end():m.end() + 80])
                 and not _in_soft_section(text, m.start())  # "Ways to stand out: active clearance"
                 and not (_CLEARANCE_OBTAINABLE_OK and _clearance_obtainable(text, m))):
             return m.group(0)
@@ -440,7 +451,8 @@ for rule in (_SKILLS_CFG.get("specialty_reject_rules") or []):
 _SENIOR_ROLE_YOE_RE = re.compile(r'\b(\d{1,2})\s*\+?\s*(?:years|yrs)\b[^.\n]{0,25}\b(?:senior|lead|staff)[- ]level\b')
 MAX_SENIOR_ROLE_YEARS = int(_EXP_CFG["max_senior_role_years"])
 
-_ALT_LANG_RE = re.compile(r'\b(or|and/or)\b|/')
+# "Java or Go", "Java/Go", "one programming language, such as Ruby, Java and Go"
+_ALT_LANG_RE = re.compile(r'\b(or|and/or)\b|/|\b(?:one|any)\b[^.\n]{0,50}\b(?:such as|like|e\.g\.)')
 _ACCEPTED_ALT_SKILLS = _SKILLS_CFG.get("accepted_alternative_skills") or CORE_STRENGTHS
 _ACCEPTED_LANG_RE = compile_alternation([re.escape(s) for s in _ACCEPTED_ALT_SKILLS])
 _SOFT_ASK_RE = re.compile(
@@ -474,6 +486,14 @@ def _match_window(text, m):
 def _is_soft_ask(text, m):
     """True when the match sits near 'nice to have'-style wording or inside a preferred section."""
     return bool(_SOFT_ASK_RE.search(_match_window(text, m))) or _in_soft_section(text, m.start())
+
+
+def _soft_sentence(text, m):
+    """True when the match's own sentence or bullet is a soft ask ("Spanish fluency is a plus"), or it sits in a
+    preferred section. Narrower than _is_soft_ask, which also reads the neighbouring bullets."""
+    start = max(text.rfind(c, 0, m.start()) for c in '.\n') + 1
+    end = min((i for c in '.\n' if (i := text.find(c, m.end())) >= 0), default=len(text))
+    return bool(_SOFT_ASK_RE.search(text[start:end])) or _in_soft_section(text, m.start())
 
 
 def _has_hard_ask(pattern, text):
@@ -517,24 +537,27 @@ _DEGREE_EQUIV_RE = re.compile(r'degree[^\n]{0,45}\b(?:or|equivalent)\b')
 
 
 # "5-8+ years": the number a pattern captured may be the top of a range; the minimum is the bottom
-_RANGE_LOW_BEFORE_RE = re.compile(r'(\d{1,2})\s*\+?\s*(?:-|–|—|to)\s*$')
+_RANGE_LOW_BEFORE_RE = re.compile(r'\b' + _NUM + r'\s*\+?\s*(?:-|–|—|to)\s*$')
 # "5+ years for senior, 8+ years for staff" / "5+ years (lead consultant)": a figure for another level
 _OTHER_LEVEL_AFTER_RE = re.compile(
     r'^\s*(?:of (?:[\w-]+ ){0,3}experience\s*)?(?:for|\(|as|at)\s*(?:an? |the )?'
     r'(?:staff|principal|lead|distinguished|architect|manager|director)\b'
 )
+# "for over 20 years", "in our 15 years": the company's own history
+_COMPANY_YEARS_BEFORE_RE = re.compile(r'\b(?:for (?:over|more than|nearly|almost)|our|(?:the|these) (?:past|last))\s+$')
 # "(ideally 8+ years)", "preferably 10 years": a wish, not a minimum
 _SOFT_YEARS_BEFORE_RE = re.compile(r'\b(?:ideally|preferably|preferred|bonus|a plus|nice to have)\b[\s:,(]*(?:with\s+)?$')
 
 
 def _match_years(m, text=None):
     """Minimum years a YoE match asks for. Given the text, a range ("5-8+ years") counts as its bottom."""
-    n = m.group(1)
-    years = int(n) if n.isdigit() else _WORD_NUMBERS[n]
+    def number(n):
+        return int(n) if n.isdigit() else _WORD_NUMBERS[n]
+    years = number(m.group(1))
     if text is not None:
-        low = _RANGE_LOW_BEFORE_RE.search(text[max(0, m.start(1) - 8):m.start(1)])
+        low = _RANGE_LOW_BEFORE_RE.search(text[max(0, m.start(1) - 14):m.start(1)])
         if low:
-            years = min(years, int(low.group(1)))
+            years = min(years, number(low.group(1)))
     return years
 
 
@@ -549,6 +572,8 @@ def _yoe_matches(text):
         if _DEGREE_EQUIV_RE.search(text[max(0, m.start() - 60):m.start()]):
             continue
         if _OTHER_LEVEL_AFTER_RE.search(text[m.end():m.end() + 50]):
+            continue
+        if _COMPANY_YEARS_BEFORE_RE.search(text[max(0, start - 20):start]):
             continue
         if _SOFT_YEARS_BEFORE_RE.search(text[max(0, start - 30):start]) or _in_soft_section(text, start):
             continue
@@ -721,7 +746,8 @@ def _senior_years_hit(full_desc):
 def _language_hit(full_desc, title):
     if not _REJECT_FOREIGN_LANG:
         return ''
-    m = _LANGUAGE_REQ_RE.search(full_desc) or _LANGUAGE_REQ_RE.search(title)
+    m = (next((m for m in _LANGUAGE_REQ_RE.finditer(full_desc) if not _soft_sentence(full_desc, m)), None)
+         or _LANGUAGE_REQ_RE.search(title))
     return f'"{m.group(0)}"' if m else ''
 
 
