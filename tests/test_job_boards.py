@@ -279,6 +279,33 @@ class JobicyTests(unittest.TestCase):
 
 
 class BoardIsolationTests(unittest.TestCase):
+    def fetch_one(self, key, fn, **patches):
+        stats = {}
+        with patch.object(jb, "enabled_boards", return_value=[(key, key, fn)]), \
+                patch.multiple(jb, **patches), patch("sys.stdout"), patch("sys.stderr"):
+            return jb.fetch_board_jobs(stats), stats[key]
+
+    def test_a_failed_himalayas_page_keeps_the_jobs_already_read(self):
+        replies = iter([{"jobs": [hima("Senior Frontend Engineer")]}, OSError("HTTP Error 429")])
+
+        def get(url, timeout=30):
+            reply = next(replies)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+        jobs, stats = self.fetch_one("himalayas", lambda: jb.fetch_himalayas(["a", "b", "c"]),
+                                     _get_json=get, HIMALAYAS_PAUSE_SECONDS=0)
+        self.assertEqual([j["title"] for j in jobs], ["Senior Frontend Engineer"])
+        self.assertEqual(stats, {"kept": 1, "error": "HTTP Error 429"})
+
+    def test_one_bad_wwr_feed_does_not_cost_the_others(self):
+        good = f"<rss><channel>{wwr_item('Acme: Senior Frontend Engineer')}</channel></rss>"
+        feeds = {"https://w/bad.rss": "<rss><cut off", "https://w/good.rss": good}
+        jobs, stats = self.fetch_one("wwr", jb.fetch_wwr, _get_text=feeds.get, WWR_FEEDS=list(feeds))
+        self.assertEqual([j["company"] for j in jobs], ["Acme"])
+        self.assertEqual(stats["kept"], 1)
+        self.assertTrue(stats["error"])
+
     def test_one_failing_board_is_recorded_and_the_others_still_count(self):
         def boom():
             raise OSError("HTTP Error 503")

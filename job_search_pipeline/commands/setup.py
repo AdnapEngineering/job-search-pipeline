@@ -428,26 +428,28 @@ def _extend(parser, args, path):
         print(f"No config at {path} yet. Run `uv run job-search setup` first; the --add-* flags extend an "
               "existing one.")
         return 1
-    try:
-        with open(path, encoding="utf-8") as f:
-            config = json.load(f)
-    except (OSError, ValueError) as e:
-        print(f"Could not read {path}: {e}", file=sys.stderr)
-        return 1
-    try:
-        updated, notes = extend_config(config, _split(args.add_titles or ""), _split(args.add_skills or ""),
-                                       _split(args.add_nearby or ""))
-    except ValueError as e:
-        parser.error(str(e))
-    for note in notes:
-        print(note)
-    if args.dry_run:
-        print(json.dumps(updated, indent=2, ensure_ascii=False))
-        return 0
-    if updated == config:
-        print("Nothing to change.")
-        return 0
-    backup = save_config(path, updated)
+    from job_search_pipeline.core.locks import state_lock
+    with state_lock():  # the sync saves its Callout id to the same file
+        try:
+            with open(path, encoding="utf-8") as f:
+                config = json.load(f)
+        except (OSError, ValueError) as e:
+            print(f"Could not read {path}: {e}", file=sys.stderr)
+            return 1
+        try:
+            updated, notes = extend_config(config, _split(args.add_titles or ""), _split(args.add_skills or ""),
+                                           _split(args.add_nearby or ""))
+        except ValueError as e:
+            parser.error(str(e))
+        for note in notes:
+            print(note)
+        if args.dry_run:
+            print(json.dumps(updated, indent=2, ensure_ascii=False))
+            return 0
+        if updated == config:
+            print("Nothing to change.")
+            return 0
+        backup = save_config(path, updated)
     print(f"\nSaved {path} (previous version in {os.path.basename(backup)}).")
     print("Title and city changes need a full search to take effect; skill changes can be re-scored in seconds "
           "with `uv run job-search rescore`.")

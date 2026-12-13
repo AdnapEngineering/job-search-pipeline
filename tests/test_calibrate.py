@@ -183,6 +183,37 @@ HOLDOUT_SET = (
 )
 
 
+class SaveCalibratedTests(unittest.TestCase):
+    """--apply writes to the config as it is when the agent finishes, not as it was when it started."""
+    BEFORE = {"titles": {"target_patterns": ["a"]}, "notion": {"database_id": "old"}}
+    CANDIDATE = {"titles": {"target_patterns": ["a", "b"]}, "notion": {"database_id": "old"}}
+
+    def save(self, on_disk):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(on_disk, f)
+            with patch.object(cal, "CONFIG_PATH", path):
+                try:
+                    backup = cal.save_calibrated(self.CANDIDATE, self.BEFORE, ["titles.target_patterns"], path)
+                finally:
+                    with open(path, encoding="utf-8") as f:
+                        self.saved = json.load(f)
+            with open(backup, encoding="utf-8") as f:
+                return json.load(f)
+
+    def test_edits_made_meanwhile_are_kept_and_the_old_file_backed_up(self):
+        edited = {**self.BEFORE, "notion": {"database_id": "new"}}
+        self.assertEqual(self.save(edited), edited)
+        self.assertEqual(self.saved, {"titles": {"target_patterns": ["a", "b"]}, "notion": {"database_id": "new"}})
+
+    def test_edited_rules_stop_the_save(self):
+        edited = {**self.BEFORE, "titles": {"target_patterns": ["c"]}}
+        with self.assertRaises(cal.ConfigChanged):
+            self.save(edited)
+        self.assertEqual(self.saved, edited)
+
+
 class HoldoutTests(unittest.TestCase):
     def test_split_is_per_verdict_and_stable(self):
         train, held = cal.split_holdout(HOLDOUT_SET)

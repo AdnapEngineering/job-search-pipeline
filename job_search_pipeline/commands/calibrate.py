@@ -31,6 +31,7 @@ from job_search_pipeline.commands.init_config import (
     STR_LIST,
     _clean,
 )
+from job_search_pipeline.commands.setup import save_config
 from job_search_pipeline.core.config import (
     CFG,
     CONFIG_PATH,
@@ -39,6 +40,7 @@ from job_search_pipeline.core.config import (
     get_path,
     load_json,
 )
+from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.evaluate import (
     DROP_RULES,
@@ -378,6 +380,30 @@ def apply_proposed_changes(base_cfg, reply):
     return updated, changed_keys, rationale, problems
 
 
+class ConfigChanged(RuntimeError):
+    """config.json was edited while a calibration ran, so what was verified is not what would be saved."""
+
+
+def save_calibrated(candidate_cfg, verified_from, changed_keys, path):
+    """Write the verified config to `path` and return the backup's path (None when nothing was replaced).
+
+    The agent takes minutes, so for config.json itself only `changed_keys` are laid over the file as it is now,
+    keeping edits made meanwhile. An edit to the rules the replay ran on raises ConfigChanged instead."""
+    if os.path.abspath(path) != os.path.abspath(CONFIG_PATH):
+        atomic_write_json(path, candidate_cfg, indent=2)
+        return None
+    with state_lock():
+        current = load_json(path, default=None if os.path.exists(path) else {})
+        if not isinstance(current, dict):
+            raise ConfigChanged(f"{path} can't be read any more")
+        if any(current.get(s) != verified_from.get(s) for s in {section for section, _ in CALIBRATE_FIELDS}):
+            raise ConfigChanged(f"the rules in {path} were edited while this ran")
+        for name in changed_keys:
+            section, key = name.split(".", 1)
+            current.setdefault(section, {})[key] = candidate_cfg[section][key]
+        return save_config(path, current)
+
+
 def replay_with_config(candidate_cfg, labeled):
     """Replay Stage 3 evaluation over `labeled` using `candidate_cfg` in-memory, restoring CFG afterwards."""
     import job_search_pipeline.core.config as cfg_mod
@@ -487,8 +513,13 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
     out("  ✓ Verified: no new APPLY/STRETCH drops, and a gain on the " + ("holdout." if held else "same reviews."))
 
     target_path = os.path.abspath(CONFIG_PATH if apply_in_place else (output or DEFAULT_CALIBRATED_OUTPUT))
-    atomic_write_json(target_path, candidate_cfg, indent=2)
-    out(f"\nWrote calibrated config to {target_path}")
+    try:
+        backup = save_calibrated(candidate_cfg, raw_cfg, changed_keys, target_path)
+    except ConfigChanged as e:
+        out(f"  ✗ Not saved: {e}. Run --auto-calibrate again.")
+        return 1
+    out(f"\nWrote calibrated config to {target_path}"
+        + (f" (previous version in {os.path.basename(backup)})" if backup else ""))
     if target_path != os.path.abspath(CONFIG_PATH):
         out(f"Review the diff with `diff -u {os.path.relpath(CONFIG_PATH)} {os.path.relpath(target_path)}` "
             "or pass `--auto-calibrate --apply` to update config.json in place.")

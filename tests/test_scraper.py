@@ -2,8 +2,13 @@
 import asyncio
 import contextlib
 import io
+import json
+import os
+import sys
+import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.parse import urlparse
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
@@ -413,11 +418,50 @@ class ProcessJobTests(unittest.TestCase):
         self.assertIn("stack_detected", out)
 
 
+class FaultIsolationTests(unittest.TestCase):
+    GOOD = "https://careers.acme.com/jobs/1"
+
+    def run_stage(self, jobs, routes):
+        """main() over `jobs`, with only the HTTP session faked; returns (enriched jobs by URL, requested URLs)."""
+        session = _RoutedSession(routes)
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = os.path.join(tmp, "in.json"), os.path.join(tmp, "out.json")
+            with open(src, "w", encoding="utf-8") as f:
+                json.dump(jobs, f)
+            with patch.object(sys, "argv", ["scrape", src, dst]), \
+                    patch.object(bs.aiohttp, "TCPConnector"), \
+                    patch.object(bs.aiohttp, "ClientSession") as client, \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                client.return_value.__aenter__.return_value = session
+                asyncio.run(bs.main())
+            with open(dst, encoding="utf-8") as f:
+                return {j["url"]: j for j in json.load(f)}, session.requested
+
+    def test_one_unusable_posting_does_not_cost_the_others(self):
+        bad = "https://[bad/x"
+        page = {self.GOOD: _RoutedResponse(text="<p>" + LONG_JD + "</p>")}
+        out, _ = self.run_stage([{"url": self.GOOD}, {"url": bad}], page)
+        self.assertIn("design team", out[self.GOOD]["description_full"])
+        self.assertFalse(bs._has_complete_jd(out[bad]))  # so the next run tries it again
+
+    def test_a_numeric_ashby_id_is_matched(self):
+        api = "https://api.ashbyhq.com/posting-api/job-board/acme"
+        url = "https://jobs.ashbyhq.com/acme/123"
+        out, _ = self.run_stage([{"url": url}], {
+            api: _RoutedResponse(payload={"jobs": [{"id": 123, "descriptionHtml": LONG_JD}]})})
+        self.assertIn("design team", out[url]["description_full"])
+
+    def test_an_ashby_board_is_downloaded_once_for_all_its_jobs(self):
+        api = "https://api.ashbyhq.com/posting-api/job-board/acme"
+        payload = {"jobs": [{"id": f"job-{n}", "descriptionHtml": LONG_JD} for n in range(5)]}
+        jobs = [{"url": f"https://jobs.ashbyhq.com/acme/job-{n}"} for n in range(5)]
+        out, requested = self.run_stage(jobs, {api: _RoutedResponse(payload=payload)})
+        self.assertEqual(requested, [api])
+        self.assertTrue(all("design team" in j["description_full"] for j in out.values()))
+
+
 class LoadEnrichedTests(unittest.TestCase):
     def test_keeps_complete_and_known_expired_jobs_and_retries_the_rest(self):
-        import os
-        import tempfile
-
         from job_search_pipeline.core.config import atomic_write_json
         jobs = [
             {"url": "https://a.test/complete", "description_ai": "x" * 200, "description_full": "x" * 200},

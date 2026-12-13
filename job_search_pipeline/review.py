@@ -95,13 +95,20 @@ HOURS_PER_YEAR = 2080
 
 # A partial rubric_descriptions keeps the built-in text for the components it leaves out
 _RUBRIC = {**DEFAULTS["llm_review"]["rubric_descriptions"], **(_LLM_CFG["rubric_descriptions"] or {})}
-_HARD_REQS_DESC = _RUBRIC["hard_reqs"]
-_CORE_WORK_DESC = _RUBRIC["core_work"]
-_EVIDENCE_DESC = _RUBRIC["evidence"]
-_LEVEL_DESC = _RUBRIC["level"]
+
+
+def _literal(text):
+    """Config text as it must appear in the prompt templates below, which go through str.format()."""
+    return str(text).replace("{", "{{").replace("}", "}}")
+
+
+_HARD_REQS_DESC = _literal(_RUBRIC["hard_reqs"])
+_CORE_WORK_DESC = _literal(_RUBRIC["core_work"])
+_EVIDENCE_DESC = _literal(_RUBRIC["evidence"])
+_LEVEL_DESC = _literal(_RUBRIC["level"])
 _CALIBRATION_LIST = _LLM_CFG.get("calibration_examples") or []
 _CALIBRATION_BLOCK = (
-    "\nCalibration (final Match % in brackets):\n" + "\n".join(f"- {c}" for c in _CALIBRATION_LIST) + "\n"
+    "\nCalibration (final Match % in brackets):\n" + "\n".join(f"- {_literal(c)}" for c in _CALIBRATION_LIST) + "\n"
     if _CALIBRATION_LIST else ""
 )
 

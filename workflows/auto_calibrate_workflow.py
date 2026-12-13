@@ -25,6 +25,7 @@ if ROOT not in sys.path:
 from job_search_pipeline.commands.calibrate import (
     DEFAULT_CALIBRATED_OUTPUT,
     HOLDOUT_FRACTION,
+    ConfigChanged,
     _metrics_line,
     analyze,
     apply_proposed_changes,
@@ -32,13 +33,13 @@ from job_search_pipeline.commands.calibrate import (
     labeled_reviews,
     metrics_for_analysis,
     replay_with_config,
+    save_calibrated,
     split_holdout,
     verify_proposal,
 )
 from job_search_pipeline.core.config import (
     CFG,
     CONFIG_PATH,
-    atomic_write_json,
     load_json,
 )
 from job_search_pipeline.review import PROFILE_PATH
@@ -193,7 +194,11 @@ async def run_auto_calibrate():
         out_path = os.path.abspath(
             CONFIG_PATH if apply_in_place else (WORKFLOW_ARGS.get("output") or DEFAULT_CALIBRATED_OUTPUT)
         )
-        atomic_write_json(out_path, candidate_cfg, indent=2)
+        try:
+            save_calibrated(candidate_cfg, raw_cfg, changed_keys, out_path)
+        except ConfigChanged as e:
+            log(f"NOT SAVED: {e}. Run the workflow again.")
+            return
         log(f"Saved verified calibrated config ({', '.join(changed_keys)}) to {out_path}")
         print(json.dumps({
             "output_path": out_path,

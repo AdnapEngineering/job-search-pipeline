@@ -10,7 +10,9 @@ import html as html_lib
 import json
 import re
 import sys
+from typing import Any
 from urllib.parse import parse_qs, urlparse
+from weakref import WeakKeyDictionary
 
 import aiohttp
 from bs4 import BeautifulSoup
@@ -155,6 +157,19 @@ async def _get_json(session, url, headers=None, timeout=None):
     return None
 
 
+# Board-wide API replies, per session: an ATS that only answers for a whole board is asked once a run, and jobs
+# that need the same board at the same time wait for the one request
+_board_requests: WeakKeyDictionary[Any, dict[str, asyncio.Task]] = WeakKeyDictionary()
+
+
+async def _get_board_json(session, url):
+    """_get_json for a reply shared by every job on a board."""
+    requests = _board_requests.setdefault(session, {})
+    if url not in requests:
+        requests[url] = asyncio.ensure_future(_get_json(session, url))
+    return await requests[url]
+
+
 def _path_parts(path):
     return path.strip('/').split('/')
 
@@ -176,11 +191,11 @@ async def _fetch_ashby(session, url, parsed, company):
     if len(parts) < 2:
         return None
     org, job_id = parts[0], parts[1].lower()
-    data = await _get_json(session, f'https://api.ashbyhq.com/posting-api/job-board/{org}')
+    data = await _get_board_json(session, f'https://api.ashbyhq.com/posting-api/job-board/{org}')
     for item in (data or {}).get('jobs') or []:
         if not isinstance(item, dict):
             continue
-        if job_id in (item.get('id') or '').lower() or job_id in (item.get('jobUrl') or '').lower():
+        if job_id in str(item.get('id') or '').lower() or job_id in str(item.get('jobUrl') or '').lower():
             desc = clean_html(item.get('descriptionHtml') or item.get('descriptionPlain') or '')
             if desc:
                 return desc + workplace_note(item.get('workplaceType') or ('remote' if item.get('isRemote') is True else None))
@@ -401,6 +416,18 @@ async def process_job(semaphore, session, job):
     return job
 
 
+async def _process_job_safely(semaphore, session, job):
+    """process_job, except that a posting it can't handle is marked as an error (and so retried next run): one odd
+    URL or API reply must not cost the run every other description."""
+    try:
+        return await process_job(semaphore, session, job)
+    except Exception as e:
+        print(f"Could not process {job.get('url')}: {type(e).__name__}: {e}", file=sys.stderr)
+        job['description_ai'] = job['description_full'] = f"Error: {type(e).__name__}: {e}"
+        job['stack_detected'] = []
+        return job
+
+
 def _load_enriched(output_file):
     """Previously enriched jobs worth keeping (complete or known-expired), keyed by URL."""
     keep = {}
@@ -429,7 +456,7 @@ async def main():
     connector = aiohttp.TCPConnector(limit=50, limit_per_host=10, ttl_dns_cache=300)
 
     async with aiohttp.ClientSession(connector=connector) as session:
-        tasks = [process_job(semaphore, session, j) for j in jobs_to_scrape]
+        tasks = [_process_job_safely(semaphore, session, j) for j in jobs_to_scrape]
         new_enriched = await asyncio.gather(*tasks)
 
     success_count = sum(

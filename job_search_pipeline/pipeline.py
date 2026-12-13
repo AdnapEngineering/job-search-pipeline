@@ -140,7 +140,7 @@ def source_health(path=SOURCE_STATS_PATH):
                      if s.get("skipped_queries") else " (job-page cap reached)")
         parts.append(part)
         if s.get("error"):
-            warnings.append(f"{label} fetch failed: {s['error']}")
+            warnings.append(f"{label} fetch {'partly ' if s.get('kept') else ''}failed: {s['error']}")
         elif key in ("linkedin", "indeed", "glassdoor") and not cooling and s.get("raw", 0) == 0:
             warnings.append(f"{label} returned no rows at all (blocked, or jobspy needs an update?)")
     return {"line": "Sources (rows passed filters, before deduplication): " + " · ".join(parts), "warnings": warnings}

@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -890,6 +891,24 @@ class ReviewBugRegressionTests(unittest.TestCase):
         with patch.object(review, "MIN_SALARY", 130000.0):
             rescored_tightened = review._rescored(fresh_relaxed)
             self.assertEqual(rescored_tightened["blockers"], cached_under_floor["blockers"])
+
+
+class PromptTemplateTests(unittest.TestCase):
+    def test_braces_in_configured_prompt_text_do_not_break_the_prompt(self):
+        code = ("from job_search_pipeline import review\n"
+                "for template in (review.PROMPT, review.TRIAGE_PROMPT):\n"
+                "    text = template.format(profile='p', company='c', title='t', location='l', salary='s', jd='j')\n"
+                "    assert 'asks for {react}' in text\n"
+                "assert 'uses {curly} text' in review.PROMPT.format(profile='p', company='c', title='t', location='l', "
+                "salary='s', jd='j')\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.json"
+            config.write_text(json.dumps({"llm_review": {
+                "rubric_descriptions": {"hard_reqs": "asks for {react}"},
+                "calibration_examples": ["Acme, Role: uses {curly} text [90%]"]}}), encoding="utf-8")
+            result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False,
+                                    env=dict(os.environ, JOB_PIPELINE_CONFIG=str(config)))
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

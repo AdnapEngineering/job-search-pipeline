@@ -72,6 +72,14 @@ _LOCAL_DISPLAY_NAME = _LOC_CFG["local_display_name"]
 _WWR_US_REGION_RE = re.compile(r'\b(usa|us|united states|north america|americas)\b', re.IGNORECASE)
 
 
+class PartialFetch(Exception):
+    """A board failed part way; `jobs` holds what was read before (or around) the failure."""
+
+    def __init__(self, jobs, error):
+        super().__init__(str(error))
+        self.jobs = jobs
+
+
 def _get_json(url, timeout=30):
     req = urllib.request.Request(url, headers={'User-Agent': HEADERS['User-Agent'],
                                                'Accept': 'application/json'})
@@ -249,20 +257,24 @@ def _himalayas_job(item):
 
 
 def fetch_himalayas(terms=None):
-    """Search Himalayas once per search term, newest first, paging until postings fall out of the lookback."""
+    """Search Himalayas once per search term, newest first, paging until postings fall out of the lookback.
+    A failed request ends the search (the rest would go to the same struggling site) and raises PartialFetch."""
     jobs, seen = [], set()
     for term in terms or SEARCH_TERMS:
         for page in range(1, HIMALAYAS_MAX_PAGES + 1):
             query = urllib.parse.urlencode({"q": term, "country": "United States",
                                             "employment_type": "Full Time", "sort": "recent", "page": page})
-            items = _get_json(f"{HIMALAYAS_SEARCH_URL}?{query}").get('jobs') or []
-            time.sleep(HIMALAYAS_PAUSE_SECONDS)
-            for item in items:
-                job = _himalayas_job(item)
-                if job and job['url'] and job['url'] not in seen and _passes_filters(job):
-                    seen.add(job['url'])
-                    jobs.append(job)
-            oldest = min((int(i.get('pubDate') or 0) for i in items), default=0)
+            try:
+                items = _get_json(f"{HIMALAYAS_SEARCH_URL}?{query}").get('jobs') or []
+                time.sleep(HIMALAYAS_PAUSE_SECONDS)
+                for item in items:
+                    job = _himalayas_job(item)
+                    if job and job['url'] and job['url'] not in seen and _passes_filters(job):
+                        seen.add(job['url'])
+                        jobs.append(job)
+                oldest = min((int(i.get('pubDate') or 0) for i in items), default=0)
+            except Exception as e:
+                raise PartialFetch(jobs, e) from e
             if len(items) < 20 or not _is_recent(datetime.fromtimestamp(oldest, UTC)):
                 break
     return jobs
@@ -306,14 +318,19 @@ def _wwr_job(item):
 
 
 def fetch_wwr():
-    jobs, seen = [], set()
+    """Every feed's eligible postings. The other feeds are still read when one fails; PartialFetch then says so."""
+    jobs, seen, error = [], set(), None
     for feed in WWR_FEEDS:
-        root = ET.fromstring(_get_text(feed))
-        for item in root.iter('item'):
-            job = _wwr_job(item)
-            if job and job['url'] and job['url'] not in seen and _passes_filters(job):
-                seen.add(job['url'])
-                jobs.append(job)
+        try:
+            for item in ET.fromstring(_get_text(feed)).iter('item'):
+                job = _wwr_job(item)
+                if job and job['url'] and job['url'] not in seen and _passes_filters(job):
+                    seen.add(job['url'])
+                    jobs.append(job)
+        except Exception as e:
+            error = e
+    if error:
+        raise PartialFetch(jobs, error) from error
     return jobs
 
 
@@ -444,6 +461,11 @@ def fetch_board_jobs(stats=None):
             all_jobs.extend(jobs)
             if stats is not None:
                 stats[key] = {"kept": len(jobs)}
+        except PartialFetch as e:
+            print(f"  {name}: fetch failed part way, {len(e.jobs)} postings kept: {e}", file=sys.stderr)
+            all_jobs.extend(e.jobs)
+            if stats is not None:
+                stats[key] = {"kept": len(e.jobs), "error": str(e)[:120]}
         except Exception as e:
             print(f"  {name}: fetch failed: {e}", file=sys.stderr)
             if stats is not None:
