@@ -29,9 +29,12 @@ from job_search_pipeline.sources.filter import (
     STRONG_TARGET_RE,
     UNSPECIFIED_LOCATIONS,
     US_PATTERN,
+    is_abroad,
     is_local_metro,
     is_recent,
+    is_remote,
     names_foreign_place,
+    names_home_country,
     names_only_home_country,
     title_reject_reason,
 )
@@ -108,12 +111,14 @@ _JD_LOCAL_METRO_RE = re.compile(_JD_LOCAL_METRO_PATTERN, re.IGNORECASE) if _JD_L
 
 _US_TOKEN = _LOC_CFG["country_token_pattern"]
 JD_US_REMOTE_RE = re.compile(
-    r'(?i:remote(?:ly)?)[^.\n]{0,50}\b' + _US_TOKEN + r'\b'
-    r'|\b' + _US_TOKEN + r'\b[- ,(\]]{0,3}(?i:(?:based[- ])?remote)'
+    # (?!\w), not \b: there is no word boundary after the last dot of "U.S."
+    r'(?i:remote(?:ly)?)[^.\n]{0,50}\b' + _US_TOKEN + r'(?!\w)'
+    r'|\b' + _US_TOKEN + r'(?!\w)[- ,(\]]{0,3}(?i:(?:based[- ])?remote)'
     r'|(?i:anywhere in the (?:u\.?s\.?|united states))'
 )
 _JD_GENERIC_REMOTE_RE = re.compile(
-    r'\b(?:fully|100%|completely|entirely) remote\b|\bremote[- ]first\b|\bremote(?:ly)?\b', re.IGNORECASE
+    r'\b(?:fully|100%|completely|entirely) remote\b|\bremote[- ]first\b|\bremote(?:ly)?\b'
+    r'|\b(?:full[- ]?time|fully|100%) telework\b|\btelework (?:is )?(?:available|eligible|position|role)\b', re.IGNORECASE
 )
 # Foreign residency wording ("remote within Canada", "based in Australia"): places from location.foreign_places
 _FOREIGN_PLACES = '|'.join(FOREIGN_PLACES)
@@ -121,7 +126,13 @@ _JD_FOREIGN_REMOTE_RE = re.compile(
     r'\b(?:remote(?:ly)?|based)\s+(?:(?:with)?in|from)\s+(?:the\s+)?(?:' + _FOREIGN_PLACES + r')\b'
     r'|\banywhere (?:with)?in\s+(?:the\s+)?(?:' + _FOREIGN_PLACES + r')\b'
     r'|\b(?:located|based|reside|residing|living)\s+in\s+(?:[\w .]{0,30},\s*)?(?:the\s+)?(?:'
-    + _FOREIGN_PLACES + r')\b', re.IGNORECASE
+    + _FOREIGN_PLACES + r')\b'
+    # "available for candidates in Latin America", "based in one of our hub countries (UK, Spain)", unless the same
+    # sentence also names the home country
+    r'|(?:\b(?:available|open|limited|restricted) (?:only )?(?:for|to) (?:candidates|applicants) '
+    r'(?:(?:based|located|residing|living) )?in (?:the )?'
+    r'|\bbased in one of our [\w ]{0,30}countries \()(?:' + _FOREIGN_PLACES + r')\b(?![^.\n]{0,80}\b' + _US_TOKEN + r'(?!\w))',
+    re.IGNORECASE
 )
 JD_HYBRID_ONSITE_RE = re.compile(
     r'\bhybrid (?:work(?:place)? )?(?:schedule|role|position|model|setting|environment|flexibility|arrangement)'
@@ -151,13 +162,25 @@ def foreign_remote_match(text):
 _WORKPLACE_LINE_RE = re.compile(r'^Workplace: (Remote|Hybrid|On-site)\b', re.MULTILINE)
 
 
+# "#LI-Remote": the tag recruiters add so LinkedIn files the posting under the right workplace type
+_LI_WORKPLACE_RE = re.compile(r'#LI-(remote|hybrid|on-?site)\b', re.IGNORECASE)
+
+
+def _stated_workplace(text):
+    """'remote', 'hybrid' or 'onsite' when the employer set it as a field or tag, else '' (also when tags disagree)."""
+    line = _WORKPLACE_LINE_RE.search(text)
+    found = {line.group(1)} if line else set(_LI_WORKPLACE_RE.findall(text))
+    kinds = {f.lower().replace('-', '') for f in found}
+    return kinds.pop() if len(kinds) == 1 else ''
+
+
 def jd_location_ok(text):
     """For jobs with no feed location, or only the home country: accept only if the JD itself says eligible remote
     or local metro. A workplace type the employer set outranks remote or hybrid wording elsewhere in the text."""
     if _JD_LOCAL_METRO_RE and _JD_LOCAL_METRO_RE.search(text):
         return True
-    workplace = _WORKPLACE_LINE_RE.search(text)
-    if workplace and workplace.group(1) != 'Remote':
+    workplace = _stated_workplace(text)
+    if workplace and workplace != 'remote':
         return False
     if JD_US_REMOTE_RE.search(text):
         return True
@@ -246,7 +269,8 @@ _HOME_TIMEZONES = {t.lower() for t in (_LOC_CFG.get("home_timezones") or [])}
 _REMOTE_STATE_RE = re.compile(r'(?i:\bremote)\s*(?:(?i:in|within)\s+|[-–—:,]\s*)(' + _STATE_LIST + r')\s*(?:(?i:only)\b|[)\]]|$)')
 # "must reside in MA, IN, or TX", "candidates must be located in one of the following states: ..."
 _RESIDENCY_STATES_RE = re.compile(
-    r'(?i:\b(?:must|required to|need to|needs to|have to|only (?:hire|consider)s? candidates (?:who|that)))'
+    r'(?i:\b(?:must|required to|need to|needs to|have to|only (?:hire|consider)s? candidates (?:who|that)'
+    r'|(?<!not )(?:open|limited|restricted) to (?:\w+ ){0,2}(?:applicants|candidates) (?:who|that)))'
     r'[^.\n]{0,40}?(?i:\b(?:resid\w+|live|living|located|based)\s+(?:with)?in)\s+'
     r'(?i:(?:one of )?(?:the )?(?:following )?(?:states?|locations?)\s*(?:of\s+)?:?\s*)?(' + _STATE_LIST + r')'
 )
@@ -264,7 +288,7 @@ _TZ_LIST = _TZ_NAMES + r'(?:\s*(?:,|/|,?\s*(?:or|and))\s*' + _TZ_NAMES + r')*'
 # Eastern time", "must be based in EST", "restricted to the ET or CT time zones". Working-hours wording
 # ("candidates from the US only (EST time zone)", "work EST hours") is left alone: it sets hours, not residence.
 _RESIDENCY_TZ_RE = re.compile(
-    r'\b(?:(?:located|based|resid\w+|live|living)\s+(?:with)?in|restricted to|limited to)\s+(?:the\s+)?'
+    r'\b(?:(?:located|based|resid\w+|live|living)\s+(?:with)?in|(?:can|must|should|to) be (?:with)?in|restricted to|limited to)\s+(?:the\s+)?'
     r'(?:(' + _TZ_LIST + r')\s+(?:standard\s+)?time(?:\s*zones?)?\b'
     r'|(' + _TZ_ABBRS + r'(?:\s*(?:,|/|,?\s*(?:or|and))\s*' + _TZ_ABBRS + r')*)(?!\s+(?:hours|business))\b)', re.IGNORECASE
 )
@@ -458,10 +482,10 @@ _SENIOR_ROLE_YOE_RE = re.compile(r'\b(\d{1,2})\s*\+?\s*(?:years|yrs)\b[^.\n]{0,2
 MAX_SENIOR_ROLE_YEARS = int(_EXP_CFG["max_senior_role_years"])
 
 _ALT_LANG_RE = re.compile(r'\b(or|and/or)\b|/')
-# "one programming language, such as Ruby, Java and Go": the text up to a skill inside such a list. The list ends with
+# "one programming language, such as Ruby, Java and Go", "modern languages (e.g. Java, Ruby)": the text up to a skill inside such a list. The list ends with
 # its sentence or where a new ask starts ("any cloud such as AWS, must know Ruby").
 _EXAMPLE_LIST_BEFORE_RE = re.compile(
-    r'\b(?:one|any)\b[^.\n]{0,50}\b(?:such as|e\.g\.|(?:languages?|frameworks?|librar(?:y|ies)|tools?|stacks?),?\s+like)'
+    r'\b(?:one|any|other|languages?|frameworks?)\b[^.\n]{0,50}\b(?:such as|e\.g\.|(?:languages?|frameworks?|librar(?:y|ies)|tools?|stacks?),?\s+like)'
     r'(?P<listed>(?:(?!\b(?:must|need|required?|requires|you)\b)(?:[^.\n]|\.(?=\w))){0,80})$')
 _SENTENCE_REST_RE = re.compile(r'(?:[^.\n]|\.(?=\w))*')
 _ACCEPTED_ALT_SKILLS = _SKILLS_CFG.get("accepted_alternative_skills") or CORE_STRENGTHS
@@ -592,6 +616,8 @@ _OTHER_LEVEL_AFTER_RE = re.compile(
     r'^\s*(?:of (?:[\w-]+ ){0,3}experience\s*)?(?:for|\(|as|at)\s*(?:an? |the )?'
     r'(?:staff|principal|lead|distinguished|architect|manager|director)\b'
 )
+# "8 years of relevant experience in lieu of degree": the other way in, for someone without the degree
+_IN_LIEU_AFTER_RE = re.compile(r'^[^.;\n]{0,50}\bin (?:lieu|place) of\b')
 # "for over 20 years", "over the past 10 years": the company's own history, unless the sentence is about the candidate
 _LONG_SPAN_BEFORE_RE = re.compile(r'\b(?:(?P<for>for (?:over|more than|nearly|almost))|(?:the|these) (?:past|last))\s+$')
 _OUR_YEARS_BEFORE_RE = re.compile(r'\bour\s+$')
@@ -643,6 +669,8 @@ def _yoe_matches(text):
         if _DEGREE_EQUIV_RE.search(text[max(0, m.start() - 60):m.start()]):
             continue
         if _OTHER_LEVEL_AFTER_RE.search(text[m.end():m.end() + 50]):
+            continue
+        if _IN_LIEU_AFTER_RE.search(text[m.end():m.end() + 70]):
             continue
         if _company_years(text, start, m.end()):
             continue
@@ -722,12 +750,21 @@ def _seniority_hit(title):
     return f'title word "{m.group(0)}"' if m else ''
 
 
+_TITLE_BRACKET_RE = re.compile(r'[(\[]([^)\]]*)[)\]]')
+
+
 def _location_reject_reason(job, title, loc):
     """Non-allowed country in location/title, or a named location that is neither remote nor local metro."""
     foreign = FOREIGN_RE.search(loc) or FOREIGN_RE.search(title)
-    if foreign and not US_PATTERN.search(loc):
+    if foreign and not names_home_country(loc):
         return f'names "{foreign.group(0)}" (location.foreign_places) and not the home country'
-    remote_or_local = (job.get('remote') is True or 'remote' in loc or 'anywhere' in loc or is_local_metro(loc))
+    if is_abroad(loc):
+        return f'"{loc}" names a city in location.foreign_cities and not the home country'
+    # jobspy fills in "Remote, USA" from the search itself, so "(Mexico)" in the title says more
+    bracketed = _TITLE_BRACKET_RE.findall(title) if (job.get('ats') or '').lower() in _JOBSPY_ATS else []
+    if abroad := next((b for b in bracketed if names_foreign_place(b)), None):
+        return f'title says "({abroad})" (location.foreign_places)'
+    remote_or_local = (job.get('remote') is True or is_remote(loc) or is_local_metro(loc))
     if not (loc.strip() in UNSPECIFIED_LOCATIONS or names_only_home_country(loc) or remote_or_local):
         return f'"{loc}" is neither remote nor in location.local_metro_patterns'
     return ''
@@ -746,12 +783,36 @@ def _in_example_list(text, m):
     return bool(_ACCEPTED_LANG_RE.search(before.group('listed')) or _ACCEPTED_LANG_RE.search(rest))
 
 
+# "We don't require you to have experience in our stack": what the team uses, not what it asks for
+_STACK_WAIVED_RE = re.compile(
+    r"\b(?:don['\u2019]?t|do not) (?:require|expect) (?:you to have )?(?:any |prior |previous )?(?:experience|knowledge) "
+    r"(?:in|with|of) (?:our|this) (?:\w+ )?stack\b")
+_SKILL_WAIVED_AFTER_RE = re.compile(
+    r"^ (?:experience|knowledge)(?: with it)? (?:is|are|isn['\u2019]t) (?:not )?(?:strictly )?(?:required|necessary|needed)\b")
+_NOT_RE = re.compile(r"\bnot\b|n['\u2019]t\b")
+# "engineers switched from other languages like Swift and Kotlin", "desire to work with the following: Node, Kotlin"
+_BACKGROUND_OR_WISH_BEFORE_RE = re.compile(
+    r"\b(?:(?:switched|transitioned|moved|came|coming) (?:over )?from"
+    r"|(?:desire|willing(?:ness)?|excited|interest(?:ed)?) (?:to work|in working) with)\b[^.\n]{0,80}$")
+
+
+def _waived_skills(desc, skills):
+    """The skills a posting says experience isn't needed in ("previous Elixir experience is not required")."""
+    if _STACK_WAIVED_RE.search(desc):
+        return set(skills)
+    return {s for s in skills for m in _TERM_RES[s].finditer(desc)
+            if (after := _SKILL_WAIVED_AFTER_RE.search(desc[m.end():m.end() + 60])) and _NOT_RE.search(after.group(0))}
+
+
 def _excluded_skill_mentions(desc):
     """Yield (skill, optional) for each hard-exclude skill mention. A mention is optional when it is a
-    soft ask or offered as an alternative to an accepted skill ("Skill A or Skill B")."""
+    soft ask, waived, or offered as an alternative to an accepted skill ("Skill A or Skill B")."""
+    waived = _waived_skills(desc, HARD_EXCLUDE_SKILLS)
     for skill in HARD_EXCLUDE_SKILLS:
         for m in _TERM_RES[skill].finditer(desc):
-            yield skill, (_offered_as_alternative(_match_window(desc, m)) or _in_example_list(desc, m)
+            yield skill, (skill in waived
+                          or _BACKGROUND_OR_WISH_BEFORE_RE.search(desc[max(0, m.start() - 120):m.start()]) is not None
+                          or _offered_as_alternative(_match_window(desc, m)) or _in_example_list(desc, m)
                           or _is_soft_ask(desc, m))
 
 
