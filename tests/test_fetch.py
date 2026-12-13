@@ -523,7 +523,7 @@ class FeedCacheTests(unittest.TestCase):
             if test.fail_chunks:
                 return None
             job = {"url": url + "#job", "first_seen": "2026-11-28T00:00:00+00:00"}
-            return 1000, [job], [("acme|frontend engineer", url, "2026-11-01T00:00:00")], Counter(not_recent=999)
+            return 1000, [job], [("acme|frontend engineer", url, "2026-11-01T00:00:00", 2)], Counter(not_recent=999)
 
         stats = {}
         with patch.object(ff.aiohttp, "ClientSession", Session), patch.object(ff, "fetch_chunk", fake_chunk), \

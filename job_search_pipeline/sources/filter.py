@@ -231,8 +231,18 @@ def filter_reason(job):
     return None
 
 
+def _index_rank(job):
+    """How well an ATS posting's location suits a job-board row that passed the location rules: 2 when it passes them
+    too, 1 when it doesn't (the feed often gives only an office), 0 when it is abroad."""
+    loc = job.get('location') or ''
+    if is_valid_location(loc, job.get('remote') is True):
+        return 2
+    return 0 if names_foreign_place(loc.lower()) else 1
+
+
 def _ats_index_rows(jobs):
-    """(role key, URL, first_seen) for every ATS posting with a target title, at any age.
+    """(role key, URL, first_seen, location rank) for every ATS posting with a target title, at any age. One abroad is
+    left out: a US role re-pointed at its Bangalore twin would be applied to, and blocklisted, under the wrong link.
     Promoted aggregator reposts look new while the feed first saw the posting weeks ago,
     so the recency filter would otherwise drop the original ATS posting they should link to."""
     rows = []
@@ -242,18 +252,21 @@ def _ats_index_rows(jobs):
         if (url and j.get('first_seen') and _TARGET_PREFILTER_RE.search(title.lower())
                 and not is_aggregator_url(url) and is_valid_title(title) and is_valid_company(j.get('company'))):
             key = role_key(j.get('company'), j.get('title'))
-            if key:
-                rows.append((key, url, j['first_seen']))
+            if key and (rank := _index_rank(j)):
+                rows.append((key, url, j['first_seen'], rank))
     return rows
 
 
 def build_ats_index(rows):
-    """Role key -> {'url': newest posting's URL, 'posted': earliest first_seen date}."""
+    """Role key -> {'url': newest posting's URL, 'posted': earliest first_seen date}, from the postings whose location
+    ranks best (see _index_rank)."""
     index = {}
-    for key, url, first_seen in rows:
+    for key, url, first_seen, rank in rows:
         entry = index.get(key)
-        if entry is None:
-            index[key] = {'url': url, 'latest': first_seen, 'posted': first_seen[:10]}
+        if entry is None or rank > entry['rank']:
+            index[key] = {'url': url, 'latest': first_seen, 'posted': first_seen[:10], 'rank': rank}
+            continue
+        if rank < entry['rank']:
             continue
         if first_seen > entry['latest']:
             entry['url'], entry['latest'] = url, first_seen

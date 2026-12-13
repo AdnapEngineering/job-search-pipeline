@@ -12,6 +12,7 @@ import re
 
 from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
 from job_search_pipeline.core.locks import state_lock
+from job_search_pipeline.core.places import US_STATES
 from job_search_pipeline.core.urls import normalize_url, normalize_url_list
 
 BLOCKLIST_PATH = get_path("blocklist")
@@ -22,9 +23,22 @@ MAX_ROLES_PER_RUN = int(CFG["companies"]["max_roles_per_run"] or 0)
 
 _COMPANY_SUFFIX_RE = re.compile(r'(technologies|technology|corporation|software|corp|inc|llc|labs|group|hq|ai)$')
 _COMPANY_PAREN_RE = re.compile(r'^(.*?)\s*\(([^)]+)\)\s*$')
-_TITLE_NOISE_RE = re.compile(
-    r'\([^)]*\)|\[[^\]]*\]|\b(remote|hybrid|united states|usa|us|anywhere)\b|\bonly\b'
-)
+# "Beacons (YC W24)", "Acme (US)", "Globex (formerly Initech)": a note in brackets, not a shorter name for the company
+_COMPANY_NOTE_RE = re.compile(
+    r'(?:yc|y combinator)\b.*|(?:formerly|previously|fka|via|an?|part of|acquired by|nasdaq|nyse)\b.*|series [a-z]\b.*'
+    r'|remote|hybrid|us|usa|u\.s\.a?\.?|united states|stealth', re.IGNORECASE)
+_TITLE_NOISE_RE = re.compile(r'\b(remote|hybrid|united states|usa|us|anywhere)\b|\bonly\b')
+_TITLE_BRACKETS_RE = re.compile(r'\(([^)]*)\)|\[([^\]]*)\]')
+# Words that make a bracketed part of a title a note on place, arrangement or job type. Boards add and drop those
+# freely, while anything else in brackets ("Growth", "L3", "TypeScript") can be what tells two openings apart.
+_BRACKET_NOTE_WORD_RE = re.compile(
+    r"\b(?:" + "|".join(sorted((*US_STATES, *US_STATES.values()), key=len, reverse=True))
+    + r"|remote(?:ly)?|hybrid|on-?site|on site|in-?office|in office|eligible|friendly|first|fully|100%|based|preferred"
+    r"|united states|usa|us|america|anywhere|nationwide|multiple|various|locations?|opportunity|position|role|only|within|from|and|the"
+    r"|full-?\s?time|part-?\s?time|permanent|contract(?:or)?|contract-to-hire|temporary|employee|w2|c2c|1099"
+    r"|all genders|[mfwdxh](?:/[mfwdxh])+|eastern|central|mountain|pacific|est|cst|mst|pst|et|ct|mt|pt|time|zones?)(?!\w)")
+_CITY_STATE_RE = re.compile(r"[a-z .'-]+,\s*(?:" + "|".join((*US_STATES, *US_STATES.values())) + r")(?:,?\s*(?:usa?|united states))?")
+_REQUISITION_RE = re.compile(r'(?:req\w*|job|id|jr|r)?[\s#:.-]*\d{4,}')
 _SENIOR_ABBREV_RE = re.compile(r'\bsr\b\.?')
 _NON_ALNUM_RE = re.compile(r'[^a-z0-9]')
 _COMPANY_ALIASES = {
@@ -41,15 +55,26 @@ def canon_company(squashed: str) -> str:
     return _COMPANY_ALIASES.get(c, c)
 
 
+def _bracket_text(m: re.Match) -> str:
+    """What a bracketed part of a lower-cased title contributes to its key: nothing for a note on place, arrangement,
+    job type or requisition number, else its text."""
+    text = (m.group(1) or m.group(2) or '').strip()
+    if _CITY_STATE_RE.fullmatch(text) or _REQUISITION_RE.fullmatch(text):
+        return ' '
+    return f' {text} ' if re.search(r'\w', _BRACKET_NOTE_WORD_RE.sub(' ', text)) else ' '
+
+
 def role_key(company: str | None, title: str | None) -> str:
     """Normalized company|title key so reposts across job boards match the same role ('' if either is blank)."""
     company = company or ''
     paren = _COMPANY_PAREN_RE.match(company)
-    if paren:
+    if paren and paren.group(1) and _COMPANY_NOTE_RE.fullmatch(paren.group(2).strip()):
+        company = paren.group(1)
+    elif paren:
         company = min(paren.group(1), paren.group(2), key=len) if paren.group(1) else paren.group(2)
     c = canon_company(_NON_ALNUM_RE.sub('', company.lower().replace('&', 'and')))
     t = (title or '').lower().replace('&', 'and')
-    t = _SENIOR_ABBREV_RE.sub('senior', t)
+    t = _SENIOR_ABBREV_RE.sub('senior', _TITLE_BRACKETS_RE.sub(_bracket_text, t))
     t = _NON_ALNUM_RE.sub('', _TITLE_NOISE_RE.sub(' ', t))
     return f"{c}|{t}" if c and t else ""
 
