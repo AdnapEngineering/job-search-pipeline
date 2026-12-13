@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from urllib.parse import quote, unquote
 
-from job_search_pipeline.core.config import atomic_write_json, get_path, load_json
+from job_search_pipeline.core.config import atomic_write_json, get_path, load_state
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.scrape import (
     clean_html,
@@ -53,7 +53,7 @@ def find_boards(text):
 
 
 def load_watchlist():
-    raw = load_json(WATCHLIST_PATH, default=[])
+    raw = load_state(WATCHLIST_PATH, [])
     return [e for e in raw if isinstance(e, dict) and e.get("ats") in ATS_NAMES and e.get("slug")] \
         if isinstance(raw, list) else []
 

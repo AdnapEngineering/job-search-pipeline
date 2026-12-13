@@ -25,6 +25,7 @@ from job_search_pipeline.core.config import (
     get_path,
     load_json,
 )
+from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.urls import normalize_url
 
 _DIGEST_CFG = CFG["html_digest"]
@@ -66,6 +67,7 @@ def _record_keys(rec):
     return set(rec.get("keys") or []) | {role_key(rec.get("company"), rec.get("title"))} - {""}
 
 
+@state_lock()  # so a `job-search dismiss` during the run is not overwritten
 def update_store(eval_results, synced_urls=(), exported_urls=(), now=None):
     """Merge this run's open matches into the store and return it (keyed by canonical URL).
 

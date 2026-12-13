@@ -49,7 +49,7 @@ uv run job-search watch --remove 'Company'
 - Supported boards: Ashby, Greenhouse and Lever, through their public APIs. A careers page is searched for a link to, or an embed of, one of them; if none is found, open one of the company's postings and use its link.
 - Its roles go through the same filters, scoring, AI review and outputs as every other source, so it works with or without Notion.
 - A role counts as new when the watchlist first sees it, whatever its published date, so adding a company also brings in roles it already had open. They then age out after `sources.lookback_days` like any other.
-- A role that is also in the feed is listed once and credited to the feed, so the Watchlist row in `uv run job-search sources` shows what the watchlist added.
+- A role the feed also offered as new that run is listed once and credited to the feed. Any other is credited to the watchlist in `uv run job-search sources`, including one the feed has had for longer than `sources.lookback_days`.
 - The list lives in `data/watchlist.json`, with when each open role was first seen. With no companies on it, nothing is fetched.
 - Used in: [`sources/watchlist.py`](../job_search_pipeline/sources/watchlist.py)
 

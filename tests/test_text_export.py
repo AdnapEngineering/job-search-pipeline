@@ -4,6 +4,7 @@ import io
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
@@ -77,6 +78,41 @@ class TextExportTests(unittest.TestCase):
         text_export.export_jobs_to_text([match(2)], path=self.path, min_score=80)  # Notion is off now
         self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/1", "https://example.com/jobs/2"})
         self.assertEqual(blocklist.load_delivered(), {})
+
+    def test_a_run_stopped_before_recording_does_not_write_the_role_twice(self):
+        with patch.object(text_export, "record_delivered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80)
+        urls = text_export.export_jobs_to_text([match(1), match(2)], path=self.path, min_score=80)
+        self.assertEqual(urls, ["https://example.com/jobs/1", "https://example.com/jobs/2"])
+        text = self.read()
+        self.assertEqual((text.count("/jobs/1"), text.count("/jobs/2")), (1, 1))
+        self.assertIn("https://example.com/jobs/1", blocklist.load_blocklist())
+
+    def test_an_undismissed_role_is_written_again(self):
+        text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80)
+        atomic_write_json(blocklist.BLOCKLIST_PATH, [])
+        atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
+        text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80)
+        self.assertEqual(self.read().count("Link: https://example.com/jobs/1\n"), 2)
+
+    def test_a_stopped_run_is_remembered_past_runs_without_the_role_then_forgotten(self):
+        with patch.object(text_export, "record_delivered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80)
+        text_export.export_jobs_to_text([match(2)], path=self.path, min_score=80)
+        text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80)
+        self.assertEqual(self.read().count("Link: https://example.com/jobs/1\n"), 1)
+        self.assertFalse(os.path.exists(text_export.PENDING_PATH))
+
+    def test_an_export_file_in_another_encoding_is_still_appended_to(self):
+        with patch.object(text_export, "record_delivered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            text_export.export_jobs_to_text([match(1)], path=self.path, min_score=80)
+        text = self.read()
+        with open(self.path, "w", encoding="cp1252") as f:
+            f.write(text)
+        text_export.export_jobs_to_text([match(1), match(2)], path=self.path, min_score=80)
+        with open(self.path, "rb") as f:
+            data = f.read()
+        self.assertEqual((data.count(b"/jobs/1"), data.count(b"/jobs/2")), (1, 1))
 
     def test_nothing_new_writes_nothing(self):
         self.assertEqual(text_export.export_jobs_to_text([match(1, score=50)], path=self.path, min_score=80), [])

@@ -11,6 +11,7 @@ import re
 import sys
 
 from job_search_pipeline.core.env import load_env_files
+from job_search_pipeline.core.errors import DamagedStateFile
 
 # Short names for the flag combinations the docs suggest; flags after the name are passed through
 SHORTCUTS = {
@@ -20,6 +21,13 @@ SHORTCUTS = {
 
 
 def main():
+    try:
+        _dispatch()
+    except DamagedStateFile as e:
+        sys.exit(str(e))
+
+
+def _dispatch():
     argv = sys.argv[1:]
     if argv[:1] and argv[0] in SHORTCUTS:
         argv = SHORTCUTS[argv[0]] + argv[1:]

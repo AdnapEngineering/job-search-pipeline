@@ -473,6 +473,19 @@ class AppliedCompanyTests(_Base):
         # Remembered after the Notion row is deleted
         self.assertEqual(set(load_json(blocklist.APPLIED_COMPANIES_PATH)), {"upstart", "quo"})
 
+    def test_ticks_are_read_even_with_nothing_to_sync(self):
+        with patch.object(sync._session, "post", side_effect=[_Query(200, ["Acme"])]):
+            self.assertEqual(sync.sync_jobs_to_notion([], database_id="db", min_score=80), [])
+        self.assertEqual(set(load_json(blocklist.APPLIED_COMPANIES_PATH)), {"acme"})
+
+    def test_a_failed_page_keeps_the_ticks_already_read(self):
+        for failure in (_Res(502), sync.requests.ConnectionError("down")):
+            with self.subTest(failure=failure):
+                atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, {})
+                pages = [_Query(200, ["Acme"], has_more=True, next_cursor="c2"), failure]
+                with patch.object(sync._session, "post", side_effect=pages):
+                    self.assertEqual(sync.harvest_applied_companies("db", {}), 1)
+
     def test_a_database_without_the_checkbox_still_syncs(self):
         with patch.object(sync._session, "post", side_effect=[_Res(400), _Res(200)]) as post:
             urls = sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
