@@ -128,8 +128,8 @@ DEFAULTS = {
         "global_eligible_pattern": "\\b(worldwide|anywhere|global|north america|northern america|americas)\\b",
         # Places outside the candidate's own country, as lower-case regex fragments matched as whole words; these
         # assume a US-based candidate. foreign_places (countries, regions, provinces) rule out a feed location or
-        # title, JD residency wording ("remote within Canada") and a JD "Location:" line. foreign_cities only rule
-        # out a JD "Location:" line, since a city name alone can be a home-country town (Dublin, OH; Paris, TX).
+        # title, JD residency wording ("remote within Canada") and a JD "Location:" line. foreign_cities rule
+        # out a JD "Location:" line and a feed location that names no US state or large city (Dublin, OH; Paris, TX).
         "foreign_places": [
             "canada", "poland", "brazil", "costa rica", "france", "italy", "netherlands", "spain", "lithuania",
             "uk", "emea", "latam", "apac", "india", "germany", "ireland", "mexico", "australia", "montréal",
@@ -141,6 +141,7 @@ DEFAULTS = {
             "latvia", "hungary", "slovakia", "slovenia", "iceland", "luxembourg", "bulgaria", "ukraine", "serbia",
             "croatia", "greece", "vietnam", "nigeria", "israel", "japan", "south korea", "egypt", "pakistan",
             "south africa", "chile", "peru", "uruguay", "guatemala", "china", "korea", "turkey",
+            "european economic area", "eea", "taiwan", "hong kong", "malaysia", "indonesia", "thailand", "kenya", "ghana",
         ],
         "foreign_cities": [
             "bucharest", "hanoi", "sofia", "kyiv", "manila", "tel aviv", "noida", "bangalore", "bengaluru",

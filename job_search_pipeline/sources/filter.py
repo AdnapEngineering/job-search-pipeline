@@ -26,7 +26,7 @@ from job_search_pipeline.core.config import (
     get_path,
     load_json,
 )
-from job_search_pipeline.core.places import US_STATES
+from job_search_pipeline.core.places import US_CITIES, US_STATES
 from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
 
 _SOURCES_CFG = CFG["sources"]
@@ -53,14 +53,26 @@ FOREIGN_CITY_RE = compile_alternation(FOREIGN_CITIES) or re.compile(r'(?!x)x')
 US_PATTERN = re.compile(_LOC_CFG["allowed_country_pattern"])
 
 
+# Regions that take in the home country. "anywhere" and "global" are in the setting too but left out here: "anywhere in
+# Latin America" and "Global Services - Bengaluru" are not at home.
+_HOME_REGION_RE = re.compile(_LOC_CFG["global_eligible_pattern"])
+_NOT_A_REGION = {'anywhere', 'global'}
+
+
+def names_home_country(text):
+    """True when lower-case `text` names the home country or a region that includes it ("North America & Europe")."""
+    return bool(US_PATTERN.search(text)) or any(
+        m.group(0) not in _NOT_A_REGION for m in _HOME_REGION_RE.finditer(text))
+
+
 def names_foreign_place(text):
     """True when lower-case `text` names a foreign place and not the home country."""
-    return bool(FOREIGN_RE.search(text)) and not US_PATTERN.search(text)
+    return bool(FOREIGN_RE.search(text)) and not names_home_country(text)
 
 
-# A state's name, or its code after a comma. "IN" and "DE" are left out: "Bengaluru, IN" and "Berlin, DE" are countries.
+# A state's or large city's name, or a state's code after a comma. "IN" and "DE" are left out: "Bengaluru, IN" and "Berlin, DE" are countries.
 _US_STATE_RE = re.compile(
-    r'\b(?:' + '|'.join(US_STATES.values()) + r')\b|,\s*(?:' + '|'.join(s for s in US_STATES if s not in ('in', 'de')) + r')\b')
+    r'\b(?:' + '|'.join((*US_STATES.values(), *map(re.escape, US_CITIES))) + r')\b|,\s*(?:' + '|'.join(s for s in US_STATES if s not in ('in', 'de')) + r')\b')
 
 
 def is_abroad(loc):
@@ -70,7 +82,7 @@ def is_abroad(loc):
     if names_foreign_place(loc):
         return True
     return bool(FOREIGN_CITY_RE.search(loc)) and not (
-        US_PATTERN.search(loc) or _US_STATE_RE.search(loc) or is_local_metro(loc))
+        names_home_country(loc) or _US_STATE_RE.search(loc) or is_local_metro(loc))
 
 _EXCLUDE_TECH_PATTERNS = compile_regex_list(_TITLES_CFG["exclude_tech_patterns"])
 
@@ -125,9 +137,12 @@ def is_recent(first_seen_str):
     return datetime.now(UTC) - fs_date <= timedelta(days=LOOKBACK_DAYS)
 
 
+_REMOTE_LOCATION_RE = re.compile(
+    r'remote|anywhere|\b(?:home[- ]based|work(?:ing)?[- ]from[- ]home|home teleworkers?|teleworkers?|any location)\b')
+
+
 def is_remote(loc):
-    loc = (loc or "").lower()
-    return "remote" in loc or "anywhere" in loc
+    return bool(_REMOTE_LOCATION_RE.search((loc or "").lower()))
 
 
 def is_local_metro(loc):
@@ -160,7 +175,7 @@ def is_valid_location(loc, remote_flag=False):
     if loc_lower in UNSPECIFIED_LOCATIONS:
         return True
 
-    if names_foreign_place(loc_lower):
+    if is_abroad(loc_lower):
         return False
 
     if ALLOW_REMOTE and (remote_flag or is_remote(loc_lower) or names_only_home_country(loc_lower)):
@@ -259,7 +274,7 @@ def _index_rank(job):
     """How well an ATS posting's location suits a job-board row that passed the location rules: 2 when it passes them
     too, 1 when it doesn't (the feed often gives only an office), 0 when it is abroad."""
     loc = job.get('location') or ''
-    if is_abroad(loc):  # first: "Remote - Bengaluru" passes the location rules, which only know countries
+    if is_abroad(loc):
         return 0
     return 2 if is_valid_location(loc, job.get('remote') is True) else 1
 

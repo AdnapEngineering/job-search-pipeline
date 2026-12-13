@@ -34,6 +34,8 @@ class WordingTests(unittest.TestCase):
                 "five to ten years of experience": False,
                 "3 to 8 years of experience": False,
                 "eight to twelve years of experience": True,
+                "5-7 years of relevant experience required, 8 years of relevant experience in lieu of degree": False,
+                "8 years of relevant experience; certification in lieu of degree": True,
                 "8+ years of experience": True,
                 "you will join a team of five\n- 8+ years of software engineering experience": True,
             })
@@ -66,6 +68,14 @@ class WordingTests(unittest.TestCase):
                 "own any feature you'd like, must know ruby and typescript.": True,
                 "know one framework such as rails, must know ruby and typescript": True,
                 "ruby and typescript, plus any cloud such as aws": True,
+                "knowledge of modern languages (e.g. java, ruby, typescript)": False,
+                "our stack includes:\n\nruby, postgresql\n\nwe don't require you to have experience in our stack to apply.": False,
+                "our system is ruby-heavy. previous ruby experience is not required, but you should learn quickly": False,
+                "many engineers switched from other languages like swift and ruby": False,
+                "desire to work with the following technologies: node, ruby, react": False,
+                "ruby is required. a degree is not required": True,
+                "own ruby services. previous java experience is not required": True,
+                "desire to work with customers.\nexpert in ruby": True,
                 "experience with one large system. you write ruby and typescript": True,
             })
 

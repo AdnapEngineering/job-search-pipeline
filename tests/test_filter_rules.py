@@ -80,6 +80,68 @@ class LocationTests(unittest.TestCase):
         self.assertEqual(ev.jd_key({**job, "description_full": jd + "\n\nWorkplace: Remote"}), ev.jd_key(job))
 
 
+    def test_us_remote_spellings_the_posting_uses(self):
+        for jd in ("This position is open to U.S. remote work. Team members near the office follow a hybrid schedule.",
+                   "Local team members follow a hybrid schedule.\n\n#LI-Remote\n", "Telework available from EST or CST.",
+                   "This is a full-time telework position."):
+            with self.subTest(jd=jd):
+                self.assertTrue(ev.jd_location_ok(jd))
+        for jd in ("Potential for Telework:\nOn-Site", "Telework\n\nNo", "We are a remote-first team.\n#LI-Hybrid", "#LI-Onsite #LI-AB1",
+                   "Must be based in Canada.\n#LI-Remote"):
+            with self.subTest(jd=jd):
+                self.assertFalse(ev.jd_location_ok(jd))
+
+    def test_home_based_and_any_location_count_as_remote(self):
+        for loc in ("United States of America - Home based", "Any location, United States", "Arizona - Home Teleworkers",
+                    "Work from Home, United States", "Remote (North America & Europe)"):
+            with self.subTest(loc=loc):
+                self.assertTrue(ff.is_valid_location(loc))
+                self.assertEqual(ev._location_reject_reason({}, "engineer", loc.lower()), "")
+        for loc in ("Any location, Canada", "Home based - India", "Anywhere in Latin America", "North America",
+                    "Global Services - Bengaluru (Remote)"):
+            with self.subTest(loc=loc):
+                self.assertFalse(ff.is_valid_location(loc))
+
+    def test_a_remote_role_based_in_a_foreign_city_is_abroad(self):
+        for loc in ("IND - Hyderabad - Remote", "Warsaw, Remote", "Remote (European Economic Area)", "Taipei City - remote first in Taiwan"):
+            with self.subTest(loc=loc):
+                self.assertFalse(ff.is_valid_location(loc, remote_flag=True))
+                self.assertTrue(ev._location_reject_reason({"remote": True}, "engineer", loc.lower()))
+        for loc in ("Dublin, OH or Remote", "San Francisco, Paris, or Remote", "Boston or Remote", "Remote - Berlin or US"):
+            with self.subTest(loc=loc):
+                self.assertTrue(ff.is_valid_location(loc))
+                self.assertEqual(ev._location_reject_reason({}, "engineer", loc.lower()), "")
+
+    def test_a_country_in_title_brackets_outranks_a_job_boards_remote_label(self):
+        reason = ev._location_reject_reason
+        self.assertTrue(reason({"ats": "Indeed"}, "fbs (mexico) - front-end developer", "remote, usa"))
+        self.assertEqual(reason({"ats": "Indeed"}, "engineer (us or canada)", "remote, usa"), "")
+        self.assertEqual(reason({"ats": "Indeed"}, "engineer, canada payments", "remote, usa"), "")
+        self.assertEqual(reason({"ats": "Greenhouse"}, "engineer (canada)", "remote - us; canada"), "")
+
+    def test_restrictions_stated_in_the_posting(self):
+        for jd, hit in {
+            "We're open to remote applicants who reside in one of the following states: Alabama, Iowa, and Texas.": True,
+            "We're open to remote applicants who reside in one of the following states: Colorado, Iowa, and Texas.": False,
+            "For applicants who reside in California or New York, the pay range is $150k.": False,
+            "We are not open to applicants who reside in California or New York.": False,
+            "For this role, you can be within the ET time zone as long as we have a work location.": True,
+            "You can be within the MT time zone.": False,
+            "You should be within 3 hours of ET.": False,
+        }.items():
+            with self.subTest(jd=jd):
+                self.assertEqual(bool(ev.remote_restriction({}, jd)), hit)
+        for jd, hit in {
+            "THIS OPENING IS AVAILABLE FOR CANDIDATES IN LATIN AMERICA, NOT LIMITED TO ONLY MEXICO.": True,
+            "Candidates must be based in one of our talent hub countries (UK, Spain, Kenya and Ghana).": True,
+            "This role is open to candidates in Canada and the United States.": False,
+            "Candidates must be based in one of our hub countries (UK, Spain, US).": False,
+            "We are unable to consider this open to candidates in Canada.": False,
+        }.items():
+            with self.subTest(jd=jd):
+                self.assertEqual(bool(ev.foreign_remote_match(jd)), hit)
+
+
 class SalaryTests(unittest.TestCase):
     def test_only_the_postings_own_band_is_held_to_the_floor(self):
         with unittest.mock.patch.object(ff, "MIN_SALARY", 150000.0):
