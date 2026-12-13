@@ -220,9 +220,60 @@ class RoleKeyTests(unittest.TestCase):
         self.assertEqual(role_key("Siemens EDA (Siemens Digital Industries Software)", "Product Engineer"),
                          "siemenseda|productengineer")
 
+    def test_a_note_in_brackets_is_not_the_company_name(self):
+        for name in ("Beacons (YC W24)", "Beacons (US)", "Beacons (formerly Lumenhealth)", "Beacons (Remote)"):
+            with self.subTest(name=name):
+                self.assertEqual(role_key(name, "Product Engineer"), "beacons|productengineer")
+
+    def test_bracketed_teams_are_different_roles(self):
+        pairs = [("Senior Software Engineer (Growth)", "Senior Software Engineer (Infrastructure)"),
+                 ("Senior Software Engineer (Growth)", "Senior Software Engineer"),
+                 ("Software Engineer (L2)", "Software Engineer (L3)"), ("Engineer [Payments]", "Engineer [Risk]")]
+        for a, b in pairs:
+            with self.subTest(a=a):
+                self.assertNotEqual(role_key("Acme", a), role_key("Acme", b))
+
+    def test_bracketed_notes_on_place_or_job_type_are_ignored(self):
+        for note in ("(Remote)", "(Remote Eligible)", "(100% Remote - US)", "(Illinois)", "(Austin, TX)", "(Full-Time)",
+                     "[US Only]", "(m/f/d)", "(Contract)", "(Req #12345)", "(R-104233)", "(San Francisco)", "(New York City or Boston)",
+                     "(In-Office)", "(Contract-to-Hire)", "(Contract to Hire)", "(Req ID: 12345)", "(Job ID 12345)"):
+            with self.subTest(note=note):
+                self.assertEqual(role_key("Acme", f"Sr. Frontend Engineer {note}"), "acme|seniorfrontendengineer")
+
     def test_stored_keys_recanonicalize_and_short_names_keep_their_suffix(self):
         self.assertEqual(canon_company("initechholdingsglobex"), "initech")
         self.assertEqual(canon_company("openai"), "openai")
+
+
+class EmployerLinkTests(unittest.TestCase):
+    """A job-board row is re-pointed at the employer's posting for the same role, not at its twin abroad."""
+
+    def link(self, *postings):
+        rows = [{"url": f"https://job-boards.greenhouse.io/acme/jobs/{i}", "title": "Senior Frontend Engineer",
+                 "company": "Acme", "location": loc, "first_seen": seen} for i, (loc, seen) in enumerate(postings, 1)]
+        job = {"url": "https://www.glassdoor.com/job-listing/x", "title": "Senior Frontend Engineer (Remote)",
+               "company": "Acme", "location": "Remote, USA"}
+        ff.link_ats_postings([job], ff.build_ats_index(ff._ats_index_rows(rows)))
+        return job["url"].rsplit("/", 1)[-1], job.get("posted")
+
+    def test_an_eligible_posting_wins_over_a_newer_one_elsewhere(self):
+        self.assertEqual(self.link(("Remote - US", "2026-12-01"), ("Bangalore, India", "2026-12-05")), ("1", "2026-12-01"))
+        self.assertEqual(self.link(("New York, NY", "2026-11-01"), ("Remote - US", "2026-12-01")), ("2", "2026-12-01"))
+
+    def test_the_newest_of_equals_wins_and_an_office_location_still_links(self):
+        self.assertEqual(self.link(("Remote - US", "2026-11-01"), ("Remote", "2026-12-01")), ("2", "2026-11-01"))
+        self.assertEqual(self.link(("New York, NY", "2026-12-01")), ("1", "2026-12-01"))
+
+    def test_a_posting_abroad_is_never_linked(self):
+        for loc in ("Remote - Canada", "Hyderabad", "Remote - Bengaluru", "Bengaluru, IN", "Berlin, DE"):
+            with self.subTest(loc=loc):
+                self.assertEqual(self.link((loc, "2026-12-01")), ("x", None))
+        self.assertEqual(self.link(("Remote - US", "2026-12-01"), ("Remote - Bengaluru", "2026-12-05")), ("1", "2026-12-01"))
+
+    def test_a_home_town_named_like_a_foreign_city_still_links(self):
+        for loc in ("Dublin, OH", "Paris, Texas", "Berlin; Remote - US", "Dublin, CA"):
+            with self.subTest(loc=loc):
+                self.assertEqual(self.link((loc, "2026-12-01")), ("1", "2026-12-01"))
 
 
 class ClearanceTests(unittest.TestCase):

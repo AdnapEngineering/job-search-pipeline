@@ -7,7 +7,8 @@ or Ashby board instead. Boards come from direct links the pipeline has already s
 its title, or the heading line of its JD, equals a posting's title.
 
 When a board is found but holds no such role, the job keeps its board link and gets a note, since a
-listing missing from the employer's own board is often stale or not a real opening.
+listing missing from the employer's own board is often stale or not a real opening. The same goes for a
+posting in another country: it is noted, never linked.
 
 Before the AI review, the same lookup records the location the employer's own posting gives
 (`employer_location`), without swapping the link: job boards sometimes mislabel it (Glassdoor has shown an
@@ -25,6 +26,7 @@ from job_search_pipeline.core.blocklist import company_key, load_blocklist
 from job_search_pipeline.core.config import CFG, get_path, load_json
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.scrape import HEADERS
+from job_search_pipeline.sources.filter import is_abroad
 
 RESOLVE_HOSTS = tuple(h.lower() for h in CFG["url_normalization"]["resolve_direct_hosts"])
 ATS_NAMES = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby"}
@@ -218,9 +220,11 @@ class Resolver:
         return None, None, ''
 
     def resolve(self, job):
-        """(direct url, None) on a match, (None, note) when the company's own board lacks the role,
-        else (None, None)."""
-        url, note, _location = self.lookup(job)
+        """(direct url, None) on a match, (None, note) when the company's own board lacks the role or has it
+        only in another country, else (None, None)."""
+        url, note, location = self.lookup(job)
+        if url and is_abroad(location):
+            return None, f"The company's own posting with this title is in {location}; check the role is open here."
         return url, note
 
 

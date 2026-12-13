@@ -479,6 +479,14 @@ class AppliedCompanyTests(_Base):
         self.assertEqual(urls, ["https://example.com/jobs/1"])
         self.assertEqual(post.call_count, 2)
 
+    def test_stored_companies_are_rekeyed_from_their_names(self):
+        stored = {"ycw24": "Beacons (YC W24)", "quo": "Quo"}  # the first key predates bracketed notes being ignored
+        atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, stored)
+        self.assertEqual(blocklist.load_applied_companies(), {"beacons": "Beacons (YC W24)", "quo": "Quo"})
+        self.assertEqual(blocklist.record_applied_companies(["Beacons"]), 0)
+        self.assertEqual(blocklist.forget_applied_companies(["Beacons (YC W24)"]), 1)
+        self.assertEqual(blocklist.load_applied_companies(), {"quo": "Quo"})
+
     def test_config_list_tags_and_short_keys_match_exactly(self):
         with patch.dict(blocklist.CFG["companies"], {"applied_companies": ["Box", "Toast", "North"]}):
             applied = blocklist.load_applied_companies()

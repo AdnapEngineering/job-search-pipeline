@@ -20,6 +20,7 @@ from job_search_pipeline.core.config import (
     get_path,
     term_regex,
 )
+from job_search_pipeline.core.places import US_STATES
 from job_search_pipeline.core.urls import is_aggregator_url
 from job_search_pipeline.sources.filter import (
     FOREIGN_CITY_RE,
@@ -223,22 +224,10 @@ def hard_onsite_passage(text):
     return _onsite_passage(strip_markdown(text or ''), (_JD_HARD_ONSITE_RE,))
 
 
-_US_STATES = {
-    'al': 'alabama', 'ak': 'alaska', 'az': 'arizona', 'ar': 'arkansas', 'ca': 'california', 'co': 'colorado',
-    'ct': 'connecticut', 'de': 'delaware', 'fl': 'florida', 'ga': 'georgia', 'hi': 'hawaii', 'id': 'idaho',
-    'il': 'illinois', 'in': 'indiana', 'ia': 'iowa', 'ks': 'kansas', 'ky': 'kentucky', 'la': 'louisiana',
-    'me': 'maine', 'md': 'maryland', 'ma': 'massachusetts', 'mi': 'michigan', 'mn': 'minnesota',
-    'ms': 'mississippi', 'mo': 'missouri', 'mt': 'montana', 'ne': 'nebraska', 'nv': 'nevada',
-    'nh': 'new hampshire', 'nj': 'new jersey', 'nm': 'new mexico', 'ny': 'new york', 'nc': 'north carolina',
-    'nd': 'north dakota', 'oh': 'ohio', 'ok': 'oklahoma', 'or': 'oregon', 'pa': 'pennsylvania',
-    'ri': 'rhode island', 'sc': 'south carolina', 'sd': 'south dakota', 'tn': 'tennessee', 'tx': 'texas',
-    'ut': 'utah', 'vt': 'vermont', 'va': 'virginia', 'wa': 'washington', 'wv': 'west virginia',
-    'wi': 'wisconsin', 'wy': 'wyoming', 'dc': 'district of columbia',
-}
-_STATE_NAME_TO_ABBR = {name: abbr for abbr, name in _US_STATES.items()}
+_STATE_NAME_TO_ABBR = {name: abbr for abbr, name in US_STATES.items()}
 _STATE_NAMES = '|'.join(sorted(_STATE_NAME_TO_ABBR, key=len, reverse=True))
 # Abbreviations are matched upper-case only: "in", "or", "me", "ok" and "hi" are words too
-_STATE_TOKEN = r'(?:(?i:' + _STATE_NAMES + r')|' + '|'.join(a.upper() for a in _US_STATES) + r')(?![\w.])'
+_STATE_TOKEN = r'(?:(?i:' + _STATE_NAMES + r')|' + '|'.join(a.upper() for a in US_STATES) + r')(?![\w.])'
 _STATE_LIST = _STATE_TOKEN + r'(?:\s*(?:,|/|&|,?\s*(?i:or|and))\s*' + _STATE_TOKEN + r')*'
 _STATE_TOKEN_RE = re.compile(_STATE_TOKEN)
 # The candidate's own state(s) and time zone(s). Both rules below are off until these are configured.
@@ -281,7 +270,7 @@ def _tz_zones(listed):
 _TZ_CONNECTOR = r'\s*(?:,|/|&|,?\s*(?:or|and))\s*'
 # MT and CT are also Montana and Connecticut. A state-code match followed by "time (zone)" or listed with a
 # zone-only abbreviation ("MT or PT") is a time zone list, so the state rule leaves it to the time zone rule.
-_TZ_ONLY_ABBRS = r'(?-i:(?:' + '|'.join(sorted((a.upper() for a in _TZ_ABBR_TO_NAME if a not in _US_STATES),
+_TZ_ONLY_ABBRS = r'(?-i:(?:' + '|'.join(sorted((a.upper() for a in _TZ_ABBR_TO_NAME if a not in US_STATES),
                                                key=len, reverse=True)) + r')\b)'
 _TZ_AFTER_STATES_RE = re.compile(
     r'(?:\s+(?:standard\s+)?time\b|(?:' + _TZ_CONNECTOR + r'[A-Z]{2}\b)*' + _TZ_CONNECTOR + _TZ_ONLY_ABBRS + r')', re.IGNORECASE
