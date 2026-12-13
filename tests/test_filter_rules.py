@@ -67,6 +67,17 @@ class LocationTests(unittest.TestCase):
         self.assertNotIn(rejected_by(jd + "This role is fully remote."), ("jd_location", "location"))
         # The employer's own workplace type outranks a passing mention of remote work
         self.assertEqual(rejected_by(jd + "We are a remote-first company.\n\nWorkplace: Hybrid"), "jd_location")
+        # ... and a passing mention of hybrid work, but not a foreign-only restriction
+        hybrid = jd + "Teams near our offices enjoy a hybrid work environment."
+        self.assertNotIn(rejected_by(hybrid + "\n\nWorkplace: Remote"), ("jd_location", "location"))
+        self.assertEqual(rejected_by(hybrid), "jd_location")
+        self.assertEqual(rejected_by(jd + "You must be based in Canada.\n\nWorkplace: Remote"), "jd_location")
+
+    def test_the_workplace_line_does_not_change_the_jd_key(self):
+        jd = "Build product features in React and TypeScript with a small team, from design to launch. " * 8
+        job = {"title": "Senior Frontend Engineer", "description_full": jd}
+        self.assertTrue(ev.jd_key(job))
+        self.assertEqual(ev.jd_key({**job, "description_full": jd + "\n\nWorkplace: Remote"}), ev.jd_key(job))
 
 
 class SalaryTests(unittest.TestCase):

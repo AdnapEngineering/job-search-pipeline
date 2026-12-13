@@ -152,7 +152,7 @@ _WORKPLACE_LINE_RE = re.compile(r'^Workplace: (Remote|Hybrid|On-site)\b', re.MUL
 
 def jd_location_ok(text):
     """For jobs with no feed location, or only the home country: accept only if the JD itself says eligible remote
-    or local metro. A workplace type the employer set outranks remote wording elsewhere in the text."""
+    or local metro. A workplace type the employer set outranks remote or hybrid wording elsewhere in the text."""
     if _JD_LOCAL_METRO_RE and _JD_LOCAL_METRO_RE.search(text):
         return True
     workplace = _WORKPLACE_LINE_RE.search(text)
@@ -160,7 +160,11 @@ def jd_location_ok(text):
         return False
     if JD_US_REMOTE_RE.search(text):
         return True
-    if foreign_remote_match(text) or JD_HYBRID_ONSITE_RE.search(text):
+    if foreign_remote_match(text):
+        return False
+    if workplace:
+        return True
+    if JD_HYBRID_ONSITE_RE.search(text):
         return False
     return bool(_JD_GENERIC_REMOTE_RE.search(text))
 
@@ -971,7 +975,9 @@ _JD_KEY_SKIP, _JD_KEY_LEN, _JD_KEY_MIN = 200, 800, 300
 def jd_key(job):
     """'jd:<hash>|<title key>' identifying a posting by its JD text and title, so the same role posted under
     another company name (a brand vs its parent, an ATS slug, a reposter) still matches. '' for short JDs."""
-    text = re.sub(r'[^a-z0-9]', '', (job.get('description_full') or job.get('description_ai') or '').lower())
+    text = job.get('description_full') or job.get('description_ai') or ''
+    # The workplace line is ours, not the posting's: a copy from a source without one must hash the same
+    text = re.sub(r'[^a-z0-9]', '', _WORKPLACE_LINE_RE.sub('', text).lower())
     title = role_key('x', job.get('title')).partition('|')[2]
     if len(text) < _JD_KEY_MIN or not title:
         return ''
