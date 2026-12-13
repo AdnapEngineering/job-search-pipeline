@@ -209,9 +209,10 @@ def record_exported(jobs: list[dict]) -> None:
         _blocklist(*_blocklist_entries(jobs))
 
 
-def check_state_files() -> None:
-    """Raise DamagedStateFile now if a list that keeps handled roles away can't be read, before a run spends time."""
-    for path in (BLOCKLIST_PATH, ROLE_BLOCKLIST_PATH, DELIVERED_PATH, APPLIED_COMPANIES_PATH):
+def check_state_files(*also: str) -> None:
+    """Raise DamagedStateFile now if a list that keeps handled roles away, or one of `also` (other saved lists this
+    run uses), can't be read, before a run spends time."""
+    for path in (BLOCKLIST_PATH, ROLE_BLOCKLIST_PATH, DELIVERED_PATH, APPLIED_COMPANIES_PATH, *also):
         load_state(path, None)
 
 

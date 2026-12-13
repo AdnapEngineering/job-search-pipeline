@@ -41,6 +41,7 @@ from job_search_pipeline.outputs.html_digest import (
 )
 from job_search_pipeline.outputs.notion import (
     DEFAULT_DB_ID,
+    PENDING_PATH,
     log_run_summary_to_notion,
     match_tally,
     record_run,
@@ -64,6 +65,7 @@ from job_search_pipeline.review import (
     spend_line,
 )
 from job_search_pipeline.sources.filter import PREFILTER_RULES
+from job_search_pipeline.sources.watchlist import WATCHLIST_PATH
 
 FILTERED_JOBS = get_path("filtered_jobs")
 ENRICHED_JOBS = get_path("enriched_jobs")
@@ -512,7 +514,8 @@ def print_match_summary(eval_results, min_score):
 
 
 def run(args):
-    check_state_files()
+    notion_active = not args.no_notion and bool(DEFAULT_DB_ID)
+    check_state_files(*([] if args.skip_fetch else [WATCHLIST_PATH]), *([PENDING_PATH] if notion_active else []))
     # 1. Fetch and filter (a separate process; writes FILTERED_JOBS)
     if step("Fetch & Filter", not args.skip_fetch, banner=False):
         run_stage_script(args, "Fetch & Filter", [sys.executable, "-m", "job_search_pipeline.sources.filter"])
@@ -550,7 +553,6 @@ def run(args):
     # blocklisted once every active output has it, so one that fails on one output is retried there next
     # run without being written again to the others.
     txt_path, vault = text_export_path(args), obsidian_vault(args)
-    notion_active = not args.no_notion and bool(DEFAULT_DB_ID)
     active_sinks = {name for name, on in (("txt", txt_path), ("obsidian", vault), ("notion", notion_active)) if on}
     min_score = f" (Min Score: {args.min_score}%)"
     exported_urls, obsidian_urls, synced_urls = [], [], []

@@ -11,7 +11,7 @@ from job_search_pipeline import pipeline
 from job_search_pipeline.core import blocklist, locks
 from job_search_pipeline.core.config import atomic_write_json
 from job_search_pipeline.core.errors import DamagedStateFile
-from job_search_pipeline.outputs import html_digest
+from job_search_pipeline.outputs import html_digest, notion
 from job_search_pipeline.sources import watchlist
 
 DAMAGED = '["https://example.com/jobs/1", "https://exa'
@@ -46,6 +46,23 @@ class DamagedStateTests(unittest.TestCase):
         with patch.object(pipeline, "run_stage_script") as stage, self.assertRaises(DamagedStateFile):
             pipeline.run(pipeline.parse_args(["--no-notify", "--no-notion"]))
         stage.assert_not_called()
+
+    def test_a_damaged_watchlist_or_pending_list_also_stops_the_run_first(self):
+        for path, clean, argv in ((watchlist.WATCHLIST_PATH, [], ["--no-notify", "--no-notion"]),
+                                  (notion.PENDING_PATH, {}, ["--no-notify"])):
+            with self.subTest(path=path):
+                self.damage(path, clean)
+                with patch.object(pipeline, "run_stage_script") as stage, patch.object(pipeline, "DEFAULT_DB_ID", "db"), \
+                        self.assertRaises(DamagedStateFile):
+                    pipeline.run(pipeline.parse_args(argv))
+                stage.assert_not_called()
+                atomic_write_json(path, clean)
+
+    def test_lists_a_run_does_not_use_are_not_checked(self):
+        self.damage(watchlist.WATCHLIST_PATH, [])
+        self.damage(notion.PENDING_PATH, {})
+        with patch.object(pipeline, "run_stage_script", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            pipeline.run(pipeline.parse_args(["--no-notify", "--no-notion", "--skip-fetch"]))
 
     def test_a_command_ends_with_the_message_not_a_traceback(self):
         self.damage(blocklist.BLOCKLIST_PATH, [])
