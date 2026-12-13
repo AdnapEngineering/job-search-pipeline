@@ -75,9 +75,9 @@ def atomic_write_json(path: str, data: Any, indent: int = 2) -> None:
     atomic_write_text(path, json.dumps(data, indent=indent))
 
 
-def merge_defaults(cfg: dict) -> dict:
+def merge_defaults(cfg: dict[str, Any]) -> dict[str, Any]:
     """`cfg` laid over DEFAULTS: a section's keys override the default ones; anything else replaces whole."""
-    merged = copy.deepcopy(DEFAULTS)
+    merged: dict[str, Any] = copy.deepcopy(DEFAULTS)
     for key, value in cfg.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key].update(copy.deepcopy(value))
@@ -86,7 +86,7 @@ def merge_defaults(cfg: dict) -> dict:
     return merged
 
 
-def load_config(path: str = CONFIG_PATH) -> dict:
+def load_config(path: str = CONFIG_PATH) -> dict[str, Any]:
     """The pipeline config laid over DEFAULTS; just the defaults when the file is missing.
 
     A file that exists but cannot be read or parsed stops the run (SystemExit) instead of silently

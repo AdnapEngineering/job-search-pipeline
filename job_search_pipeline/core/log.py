@@ -5,6 +5,7 @@ Each module logs under its own name below "job_search_pipeline", spelled out bec
 """
 import logging
 import sys
+from typing import TextIO
 
 ROOT_LOGGER = "job_search_pipeline"
 
@@ -16,7 +17,7 @@ class _StderrHandler(logging.StreamHandler):
         logging.Handler.__init__(self)
 
     @property
-    def stream(self):
+    def stream(self) -> TextIO:
         return sys.stderr
 
 

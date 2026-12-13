@@ -27,6 +27,8 @@ jobs:
         run: uv sync --locked
       - name: Lint
         run: uv run ruff check .
+      - name: Type check (core)
+        run: uv run mypy
       - name: Check shell scripts
         run: bash -n run_job_search.sh
       - name: Test

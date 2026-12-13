@@ -22,7 +22,7 @@ dependencies = [
 
 [dependency-groups]
 # Installed by `uv sync` (skip with --no-dev); pinned to the version CI uses
-dev = ["ruff==0.17.6"]
+dev = ["ruff==0.17.6", "mypy==2.4.1", "types-requests"]
 
 [project.scripts]
 # Optional: `pip install -e .` adds this command; `python3 -m job_search_pipeline` works without installing
@@ -43,3 +43,11 @@ ignore = ["BLE001"]
 "workflows/*" = ["PLE1142", "ASYNC"]
 # Fixture tables as class attributes are read-only test data
 "tests/*" = ["RUF012"]
+
+[tool.mypy]
+# core/ is fully typed; the other packages are checked where they have annotations, as they gain them
+packages = ["job_search_pipeline.core"]
+python_version = "3.13"
+follow_imports = "silent"
+disallow_untyped_defs = true
+warn_unused_ignores = true

@@ -6,6 +6,7 @@ Kept free of pipeline imports: it runs before core/config.py reads JOB_PIPELINE_
 """
 import os
 import re
+from collections.abc import Iterable, Mapping
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -16,18 +17,18 @@ PLACEHOLDER_CHECKED_KEYS = {"NOTION_TOKEN", "NOTION_API_KEY", "NOTION_DATABASE_I
 _PLACEHOLDER_RE = re.compile(r"your[-_ ]|^[0-]+$|/path/to/", re.IGNORECASE)
 
 
-def is_placeholder(key, value):
+def is_placeholder(key: str, value: str) -> bool:
     """True when `value` is still an example value for `key` (e.g. `ntn_your_secret_token`, an all-zero id)."""
     return key in PLACEHOLDER_CHECKED_KEYS and bool(value) and bool(_PLACEHOLDER_RE.search(value))
 
 
-def env_files(environ=None):
+def env_files(environ: Mapping[str, str] | None = None) -> list[str]:
     """The env files to read, in order (later ones win)."""
     extra = (os.environ if environ is None else environ).get("JOB_SEARCH_ENV_FILE")
     return ([os.path.expanduser(extra)] if extra else []) + [os.path.join(ROOT_DIR, ".env")]
 
 
-def read_env_file(path):
+def read_env_file(path: str) -> dict[str, str]:
     """KEY=VALUE pairs from a shell-style env file (comments, `export` and quotes allowed)."""
     values = {}
     try:
@@ -46,14 +47,15 @@ def read_env_file(path):
     return values
 
 
-def placeholder_entries(environ=None, files=None):
+def placeholder_entries(environ: Mapping[str, str] | None = None,
+                        files: Iterable[str] | None = None) -> list[tuple[str, str]]:
     """(path, key) for every env-file line still holding an example value; those lines are ignored."""
     env = os.environ if environ is None else environ
     return [(path, key) for path in (env_files(env) if files is None else files)
             for key, value in read_env_file(path).items() if is_placeholder(key, value)]
 
 
-def effective_env(environ=None, files=None):
+def effective_env(environ: Mapping[str, str] | None = None, files: Iterable[str] | None = None) -> dict[str, str]:
     """The process environment with the env files laid over it; example values in the files are skipped."""
     env = dict(os.environ if environ is None else environ)
     for path in env_files(env) if files is None else files:
@@ -61,6 +63,6 @@ def effective_env(environ=None, files=None):
     return env
 
 
-def load_env_files():
+def load_env_files() -> None:
     """Apply the env files to os.environ."""
     os.environ.update(effective_env())

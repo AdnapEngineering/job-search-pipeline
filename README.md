@@ -277,6 +277,7 @@ The ATS feed is refreshed once a day, usually between about 15:00 and 19:00 UTC;
 ```bash
 uv sync                                       # includes ruff, pinned to the version CI uses
 uv run ruff check .
+uv run mypy
 uv run python -m unittest discover -s tests
 ```
 

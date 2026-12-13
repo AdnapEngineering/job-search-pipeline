@@ -9,10 +9,12 @@
 """
 import os
 import re
+from collections.abc import Iterable
 
 from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_state
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.places import US_CITIES, US_STATES
+from job_search_pipeline.core.types import AlsoOpen, Job
 from job_search_pipeline.core.urls import normalize_url, normalize_url_list
 
 BLOCKLIST_PATH = get_path("blocklist")
@@ -96,7 +98,7 @@ def append_to_blocklist(new_urls: list[str]) -> None:
     print(f"Updated blocklist with {len(new_urls)} new URLs. Total: {len(clean)}")
 
 
-def remove_from_blocklist(urls) -> int:
+def remove_from_blocklist(urls: Iterable[str]) -> int:
     """Take URLs out of the blocklist (compared canonically); returns how many entries were removed."""
     drop = {normalize_url(u) for u in urls if u}
     with state_lock():
@@ -107,7 +109,7 @@ def remove_from_blocklist(urls) -> int:
     return len(stored) - len(kept)
 
 
-def remove_from_role_blocklist(keys) -> int:
+def remove_from_role_blocklist(keys: Iterable[str]) -> int:
     """Take role keys out of the role blocklist (stored keys compared in canonical form); returns how many."""
     drop = {k for k in keys if k}
     with state_lock():
@@ -128,7 +130,7 @@ def load_role_blocklist() -> set[str]:
     return {_canonical_role_key(k) for k in load_state(ROLE_BLOCKLIST_PATH, [])}
 
 
-def append_to_role_blocklist(keys) -> None:
+def append_to_role_blocklist(keys: Iterable[str]) -> None:
     keys = {k for k in keys if k}
     if not keys:
         return
@@ -138,7 +140,7 @@ def append_to_role_blocklist(keys) -> None:
     print(f"Updated role blocklist with {len(keys)} key(s). Total: {len(merged)}")
 
 
-def job_keys(job: dict) -> set[str]:
+def job_keys(job: Job) -> set[str]:
     """Every key a role is known by: company|title, its JD-text key, and those of merged duplicates."""
     keys = {role_key(job.get("company"), job.get("title")), job.get("jd_key") or "", *(job.get("dup_keys") or [])}
     return keys - {""}
@@ -149,8 +151,8 @@ def company_key(company: str | None) -> str:
     return role_key(company, "x").partition("|")[0]
 
 
-def select_new_matches(jobs: list[dict], min_score: int, verbose: bool = True,
-                       max_per_company: int | None = None, sink: str | None = None) -> list[dict]:
+def select_new_matches(jobs: list[Job], min_score: int, verbose: bool = True,
+                       max_per_company: int | None = None, sink: str | None = None) -> list[Job]:
     """Jobs scoring >= min_score that are not blocklisted, keeping only the first of any same-role reposts.
     Jobs whose AI review failed (review_failed) are held back so they are reviewed before they are output.
     With `sink` (an output's name), roles that output already wrote while another output has yet to are
@@ -183,14 +185,15 @@ def select_new_matches(jobs: list[dict], min_score: int, verbose: bool = True,
     return _cap_per_company(selected, cap, verbose) if cap > 0 else selected
 
 
-def _cap_per_company(jobs: list[dict], cap: int, verbose: bool) -> list[dict]:
+def _cap_per_company(jobs: list[Job], cap: int, verbose: bool) -> list[Job]:
     """`jobs` (order kept) with at most `cap` per company; the rest become `also_open` on the company's top job."""
-    by_company = {}
+    by_company: dict[str, list[Job]] = {}
     for job in jobs:
         key = company_key(job.get("company"))
         if key:
             by_company.setdefault(key, []).append(job)
-    held, extras_for = set(), {}
+    held: set[int] = set()
+    extras_for: dict[int, list[AlsoOpen]] = {}
     for roles in by_company.values():
         if len(roles) <= cap:
             continue
@@ -206,7 +209,7 @@ def _cap_per_company(jobs: list[dict], cap: int, verbose: bool) -> list[dict]:
             for job in jobs if id(job) not in held]
 
 
-def also_open_text(job: dict) -> str:
+def also_open_text(job: Job) -> str:
     """'Also open at this company: Title (92%); ...' for a job carrying held-back roles, else ''."""
     extras = job.get("also_open") or []
     if not extras:
@@ -214,7 +217,7 @@ def also_open_text(job: dict) -> str:
     return "Also open at this company: " + "; ".join(f"{e['title']} ({e['score']}%)" for e in extras)
 
 
-def _blocklist_entries(jobs: list[dict]) -> tuple[list[str], list[str]]:
+def _blocklist_entries(jobs: list[Job]) -> tuple[list[str], list[str]]:
     """(URLs, role keys) that blocklist `jobs`, including the roles riding on them as `also_open`."""
     extras = [e for j in jobs for e in j.get("also_open") or []]
     urls = ([j["url"] for j in jobs] + [j["board_url"] for j in jobs if j.get("board_url")]
@@ -223,13 +226,13 @@ def _blocklist_entries(jobs: list[dict]) -> tuple[list[str], list[str]]:
     return urls, keys
 
 
-def _blocklist(urls, keys):
+def _blocklist(urls: list[str], keys: list[str]) -> None:
     with state_lock():  # both files in one hold, so another writer never sees one updated without the other
         append_to_blocklist(urls)
         append_to_role_blocklist(keys)
 
 
-def record_exported(jobs: list[dict]) -> None:
+def record_exported(jobs: list[Job]) -> None:
     """Blocklist the URLs and role keys of jobs written to Notion or an export, so they are not output again.
     Roles held back by companies.max_roles_per_run (`also_open`) are blocklisted with the job they ride on."""
     if jobs:
@@ -252,7 +255,8 @@ def load_delivered() -> dict:
 
 def delivered_to(sink: str) -> tuple[set[str], set[str]]:
     """(canonical URLs, role keys) of roles `sink` already wrote that are not blocklisted yet."""
-    urls, keys = set(), set()
+    urls: set[str] = set()
+    keys: set[str] = set()
     for entry in load_delivered().values():
         if isinstance(entry, dict) and sink in (entry.get("sinks") or []):
             urls.update(normalize_url(u) for u in entry.get("urls") or [] if u)
@@ -260,7 +264,7 @@ def delivered_to(sink: str) -> tuple[set[str], set[str]]:
     return urls, keys
 
 
-def record_delivered(jobs: list[dict], sink: str, active_sinks=()) -> None:
+def record_delivered(jobs: list[Job], sink: str, active_sinks: Iterable[str] = ()) -> None:
     """Note that output `sink` wrote `jobs`, then blocklist every role that each active output now has.
 
     Until then the role stays in the ledger, so a later run retries it only on the outputs that missed it
@@ -315,7 +319,7 @@ def load_applied_companies() -> dict[str, str]:
     return applied
 
 
-def record_applied_companies(names) -> int:
+def record_applied_companies(names: Iterable[str]) -> int:
     """Add companies to the stored applied list, which outlives the database rows they were read from.
     Returns how many were new."""
     with state_lock():
@@ -328,7 +332,7 @@ def record_applied_companies(names) -> int:
     return len(new)
 
 
-def forget_applied_companies(names) -> int:
+def forget_applied_companies(names: Iterable[str]) -> int:
     """Remove companies from the stored applied list (not from companies.applied_companies in config.json)."""
     drop = {company_key(n) for n in names} - {""}
     with state_lock():
@@ -341,7 +345,7 @@ def forget_applied_companies(names) -> int:
     return len(stored) - len(kept)
 
 
-def _leading_word_keys(company) -> set[str]:
+def _leading_word_keys(company: str | None) -> set[str]:
     """Company keys of the name cut short after each word but the last: "Rally UXR" -> {"rally"}."""
     words = _WORD_BREAK_RE.split(_APOSTROPHE_RE.sub("", company or "").strip())
     return {company_key(" ".join(words[:n])) for n in range(1, len(words))} - {""}
@@ -369,13 +373,13 @@ def company_match(company: str | None, known: dict[str, str]) -> tuple[str, str]
     return (max(possible, key=len), "possible") if possible else ("", "")
 
 
-def applied_company(job: dict, applied: dict[str, str]) -> str:
+def applied_company(job: Job, applied: dict[str, str]) -> str:
     """The name of an applied-to company `job` belongs or may belong to (see company_match), or ''."""
     key, _ = company_match(job.get("company"), applied)
     return applied[key] if key else ""
 
 
-def applied_note(job: dict) -> str:
+def applied_note(job: Job) -> str:
     """The tag for a job carrying `applied_company`, naming that company when it is only a possible match."""
     name = job.get("applied_company")
     if not name:
@@ -384,7 +388,7 @@ def applied_note(job: dict) -> str:
     return APPLIED_NOTE if same else f"{APPLIED_NOTE} (possible match: {name})"
 
 
-def is_blocked(job: dict, blocked_urls: set[str], blocked_roles: set[str]) -> bool:
+def is_blocked(job: Job, blocked_urls: set[str], blocked_roles: set[str]) -> bool:
     """True when the job's canonical URL or any of its role keys is already blocklisted."""
     if normalize_url(job.get("url", "")) in blocked_urls:
         return True

@@ -8,6 +8,7 @@ config.example.json lists the same keys. For a general setting its value must eq
 PERSONAL_KEYS (search terms, titles, skills, locations, pay floor and the like) hold placeholder or example
 values instead. tests/test_defaults.py fails when the two drift apart.
 """
+from typing import Any
 
 # Career-specific settings: the template shows a placeholder or an example, not the default
 PERSONAL_KEYS = {
@@ -59,7 +60,7 @@ PERSONAL_KEYS = {
     ("llm_review", "calibration_examples"),
 }
 
-DEFAULTS = {
+DEFAULTS: dict[str, Any] = {
     "paths": {
         "filtered_jobs": "data/filtered_jobs.json",
         "enriched_jobs": "data/enriched_jobs.json",

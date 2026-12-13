@@ -6,6 +6,8 @@ those are still understood.
 """
 from typing import NamedTuple
 
+from job_search_pipeline.core.types import Job
+
 OK = "ok"
 EXPIRED = "expired"
 FAILED = "failed"
@@ -28,7 +30,7 @@ def failed(detail: str) -> Description:
     return Description("", FAILED, detail)
 
 
-def description_of(job: dict) -> Description:
+def description_of(job: Job) -> Description:
     """The saved description of `job`, reading the markers of older rows as a status."""
     text = job.get("description_full") or job.get("description_ai") or ""
     if status := job.get("jd_status"):
