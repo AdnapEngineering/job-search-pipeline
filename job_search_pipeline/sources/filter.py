@@ -9,8 +9,8 @@ import asyncio
 import gzip
 import hashlib
 import json
+import logging
 import re
-import sys
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
@@ -26,8 +26,12 @@ from job_search_pipeline.core.config import (
     get_path,
     load_json,
 )
+from job_search_pipeline.core.http import log_failure
+from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.places import US_CITIES, US_STATES
-from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
+from job_search_pipeline.core.urls import is_aggregator_url, is_web_url, normalize_url
+
+log = logging.getLogger("job_search_pipeline.sources.filter")
 
 _SOURCES_CFG = CFG["sources"]
 _LOC_CFG = CFG["location"]
@@ -351,7 +355,7 @@ async def fetch_chunk(session, semaphore, url):
                 data = await response.read()
             return await asyncio.to_thread(_filter_chunk, data)
         except Exception as e:
-            print(f"Failed to fetch {url}: {e}", file=sys.stderr)
+            log_failure(log, f"Failed to fetch {url}", e)
             return None
 
 
@@ -393,7 +397,7 @@ def save_feed_cache(key, filtered, ats_index, feed_stats):
         atomic_write_json(FEED_CACHE_PATH, {"key": key, "filtered": filtered, "ats_index": ats_index,
                                             "stats": feed_stats}, indent=None)
     except OSError as e:
-        print(f"Could not save the GitHub feed cache: {e}", file=sys.stderr)
+        log.warning(f"Could not save the GitHub feed cache: {e}")
 
 
 async def fetch_github_feed(stats):
@@ -451,7 +455,7 @@ def fetch_jobspy(stats):
         print("Fetching JobSpy postings (the boards in sources.searches)...")
         return fetch_indeed_jobs(stats=stats)
     except Exception as e:
-        print(f"Notice: JobSpy fetch skipped or encountered an error: {e}")
+        log_failure(log, "JobSpy fetch failed", e)
         searched = {s[0] for s in _SOURCES_CFG["searches"]} & {"linkedin", "indeed", "glassdoor"}
         for site in sorted(searched) or ["indeed"]:
             stats[site] = {"raw": 0, "kept": 0, "error": str(e)[:120]}
@@ -471,7 +475,7 @@ def fetch_boards(stats):
         print(f"Fetching public job boards ({', '.join(names)})...")
         return fetch_board_jobs(stats=stats)
     except Exception as e:
-        print(f"Notice: job board fetch skipped or encountered an error: {e}")
+        log_failure(log, "Job board fetch failed", e)
         return []
 
 
@@ -481,13 +485,14 @@ def fetch_watched(stats):
         from job_search_pipeline.sources.watchlist import fetch_watchlist
         return fetch_watchlist(stats=stats)
     except Exception as e:
-        print(f"Notice: watchlist fetch skipped or encountered an error: {e}")
+        log_failure(log, "Watchlist fetch failed", e)
         stats["watchlist"] = {"raw": 0, "kept": 0, "error": str(e)[:120]}
         return []
 
 
 def merge_with_existing(fresh_jobs, ats_index, blocked_urls):
-    """Previously saved jobs plus unseen fresh ones, minus blocked, stale, excluded and duplicate-aggregator rows."""
+    """Previously saved jobs plus unseen fresh ones, minus blocked, stale, excluded and duplicate-aggregator rows
+    and any whose URL is malformed."""
     existing_jobs = load_json(FILTERED_JOBS_PATH, default=[])
     link_ats_postings(existing_jobs, ats_index)
     seen_urls = {normalize_url(j.get("url", "")) for j in existing_jobs} - {""}
@@ -501,7 +506,8 @@ def merge_with_existing(fresh_jobs, ats_index, blocked_urls):
     print(f"New jobs after deduplication: {len(new_jobs)}")
 
     merged = [j for j in existing_jobs + new_jobs
-              if normalize_url(j.get("url", "")) not in blocked_urls
+              if is_web_url(j.get("url"))
+              and normalize_url(j.get("url", "")) not in blocked_urls
               and is_recent(j.get("first_seen"))
               and is_valid_company(j.get("company"))]
     before = len(merged)
@@ -520,8 +526,7 @@ async def main():
             filtered, ats_index = await fetch_github_feed(stats)
         except (TimeoutError, aiohttp.ClientError, ValueError, KeyError) as e:
             # A down or malformed feed manifest must not cost the run its other sources
-            print(f"GitHub feed fetch failed, continuing with the other sources: {type(e).__name__}: {e}",
-                  file=sys.stderr)
+            log.warning(f"GitHub feed fetch failed, continuing with the other sources: {type(e).__name__}: {e}")
             stats["github_feed"] = {"fetched": 0, "kept": 0, "error": f"{type(e).__name__}: {e}"[:120]}
     filtered.extend(fetch_watched(stats))
     if _SOURCES_CFG["jobspy_enabled"]:
@@ -535,7 +540,7 @@ async def main():
     try:
         atomic_write_json(SOURCE_STATS_PATH, stats)
     except OSError as e:
-        print(f"Could not save source stats: {e}", file=sys.stderr)
+        log.warning(f"Could not save source stats: {e}")
 
     linked = link_ats_postings(filtered, ats_index)
     if linked:
@@ -551,4 +556,5 @@ async def main():
 
 
 if __name__ == "__main__":
+    setup_logging()
     asyncio.run(main())

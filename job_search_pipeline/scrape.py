@@ -8,9 +8,12 @@ later stages can drop them.
 import asyncio
 import html as html_lib
 import json
+import logging
 import re
 import sys
+from typing import Any
 from urllib.parse import parse_qs, urlparse
+from weakref import WeakKeyDictionary
 
 import aiohttp
 from bs4 import BeautifulSoup
@@ -23,6 +26,18 @@ from job_search_pipeline.core.config import (
     load_json,
     term_regex,
 )
+from job_search_pipeline.core.descriptions import (
+    EXPIRED,
+    OK,
+    Description,
+    description_of,
+    expired,
+    failed,
+)
+from job_search_pipeline.core.http import HTML_HEADERS, JSON_HEADERS, log_failure
+from job_search_pipeline.core.log import setup_logging
+
+log = logging.getLogger("job_search_pipeline.scrape")
 
 _SKILLS_CFG = CFG["skills_and_scoring"]
 _SCRAPER_CFG = CFG["scraper"]
@@ -35,21 +50,11 @@ DETECT_STACK_KEYWORDS = (
 )
 _STACK_TERM_RES = [(kw, term_regex(kw.lower())) for kw in DETECT_STACK_KEYWORDS]
 
-HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8',
-    'Accept-Language': 'en-US,en;q=0.9'
-}
-JSON_HEADERS = {
-    'User-Agent': HEADERS['User-Agent'],
-    'Accept': 'application/json'
-}
-
 _TIMEOUT_SHORT = aiohttp.ClientTimeout(total=10)
 _TIMEOUT_WORKDAY = aiohttp.ClientTimeout(total=8)
 _TIMEOUT_FALLBACK = aiohttp.ClientTimeout(total=15)
 _MIN_API_DESC_LEN = 50
-_NO_DESCRIPTION = "No description extracted"
+_NO_DESCRIPTION = failed("no description found")
 
 _MULTI_NEWLINE_RE = re.compile(r'\n\s*\n+')
 _APOS = r'[\x27\u2019]'  # career pages often use a curly apostrophe ("What you’ll bring")
@@ -101,7 +106,8 @@ def clean_html(html_str):
         text = soup.get_text()
         text = _MULTI_NEWLINE_RE.sub('\n\n', text)
         return text.strip()
-    except Exception:
+    except Exception as e:
+        log_failure(log, "Could not parse a description", e)
         return ''
 
 
@@ -142,7 +148,7 @@ async def _get_json(session, url, headers=None, timeout=None):
     fails. Network errors, bad JSON and unexpected statuses are logged and counted, since the caller then
     falls back to HTML scraping; anything else (a bug) is raised."""
     try:
-        async with session.get(url, headers=headers or HEADERS, timeout=timeout or _TIMEOUT_SHORT) as r:
+        async with session.get(url, headers=headers or HTML_HEADERS, timeout=timeout or _TIMEOUT_SHORT) as r:
             if r.status == 200:
                 data = await r.json(content_type=None)
                 return data if isinstance(data, dict) else None
@@ -152,6 +158,31 @@ async def _get_json(session, url, headers=None, timeout=None):
         _note_api_failure(url, "timeout")
     except (aiohttp.ClientError, ValueError) as e:
         _note_api_failure(url, type(e).__name__)
+    return None
+
+
+# Board-wide API replies, per session: an ATS that only answers for a whole board is asked once a run, and jobs
+# that need the same board at the same time wait for the one request. Failures are not kept.
+_board_requests: WeakKeyDictionary[Any, dict[str, asyncio.Task]] = WeakKeyDictionary()
+
+
+async def _get_board_json(session, url):
+    """_get_json for a reply shared by every job on a board. A job whose shared request failed asks once more, so
+    one timeout doesn't cost every job on the board its description."""
+    requests = _board_requests.setdefault(session, {})
+    for _ in range(2):
+        task = requests.get(url)
+        started = task is None
+        if started:
+            task = requests[url] = asyncio.ensure_future(_get_json(session, url))
+        data = None
+        try:
+            data = await task
+        finally:
+            if data is None and requests.get(url) is task:
+                del requests[url]
+        if data is not None or started:
+            return data
     return None
 
 
@@ -176,11 +207,11 @@ async def _fetch_ashby(session, url, parsed, company):
     if len(parts) < 2:
         return None
     org, job_id = parts[0], parts[1].lower()
-    data = await _get_json(session, f'https://api.ashbyhq.com/posting-api/job-board/{org}')
+    data = await _get_board_json(session, f'https://api.ashbyhq.com/posting-api/job-board/{org}')
     for item in (data or {}).get('jobs') or []:
         if not isinstance(item, dict):
             continue
-        if job_id in (item.get('id') or '').lower() or job_id in (item.get('jobUrl') or '').lower():
+        if job_id in str(item.get('id') or '').lower() or job_id in str(item.get('jobUrl') or '').lower():
             desc = clean_html(item.get('descriptionHtml') or item.get('descriptionPlain') or '')
             if desc:
                 return desc + workplace_note(item.get('workplaceType') or ('remote' if item.get('isRemote') is True else None))
@@ -296,22 +327,22 @@ async def _fetch_workday(session, url, parsed, company):
 
 
 def _description_from_html(html):
-    """JD text from a career page, a closed-posting marker, or None when nothing useful was found."""
+    """The Description on a career page, expired when the page says it closed, or None when nothing useful was found."""
     try:
         soup = BeautifulSoup(html, 'html.parser')
         page_text = soup.get_text(' ', strip=True)[:3000]
         if _CLOSED_POSTING_RE.search(page_text):
-            return "Posting expired (closed-posting page)"
+            return expired("closed-posting page")
         job_desc_div = soup.find('div', class_=_JOB_DESC_CLASS_RE)
         if job_desc_div:
             desc = clean_html(str(job_desc_div))
             if len(desc) > 100:
-                return desc
+                return Description(desc)
         desc = clean_html(html)
         if len(desc) > 200:
-            return desc
-    except Exception:  # noqa: S110 -- any parse failure falls through to the next description source
-        pass
+            return Description(desc)
+    except Exception as e:  # falls through to the next description source
+        log_failure(log, "Could not parse a career page", e)
     return None
 
 
@@ -330,18 +361,18 @@ def _redirected_to_board(path, final_path):
 async def _fetch_html(session, url, path):
     """Scrape the posting page itself, detecting expired postings by status code, redirect, or page text."""
     try:
-        async with session.get(url, headers=HEADERS, timeout=_TIMEOUT_FALLBACK) as r:
+        async with session.get(url, headers=HTML_HEADERS, timeout=_TIMEOUT_FALLBACK) as r:
             if r.status in (404, 410):
-                return f"Posting expired (HTTP {r.status})"
+                return expired(f"HTTP {r.status}")
             if r.status != 200:
                 return _NO_DESCRIPTION
             if _redirected_to_board(path, r.url.path if r.history else None):
-                return "Posting expired (redirected to job board)"
+                return expired("redirected to job board")
             return _description_from_html(await r.text(errors='replace')) or _NO_DESCRIPTION
     except TimeoutError:
-        return "Error: timeout on direct scrape"
-    except Exception as e:
-        return f"Error: {e}"
+        return failed("timeout on direct scrape")
+    except (aiohttp.ClientError, OSError, ValueError) as e:  # anything else is a bug: _process_job_safely logs it
+        return failed(f"{type(e).__name__}: {e}")
 
 
 # Structured ATS JSON APIs, tried in order before falling back to HTML scraping
@@ -349,7 +380,7 @@ _ATS_FETCHERS = (_fetch_ashby, _fetch_lever, _fetch_greenhouse, _fetch_bamboohr,
 
 
 async def fetch_jd(session, job):
-    """Full job description text, or a 'Posting expired ...' / 'Error: ...' / 'No description extracted' marker."""
+    """The posting's Description: its full text, or why there is none."""
     url = job.get('url', '')
     if not url:
         return _NO_DESCRIPTION
@@ -358,7 +389,7 @@ async def fetch_jd(session, job):
     for fetcher in _ATS_FETCHERS:
         desc = await fetcher(session, url, parsed, company)
         if desc:
-            return desc
+            return Description(desc)
     return await _fetch_html(session, url, parsed.path)
 
 
@@ -381,9 +412,23 @@ def _has_complete_jd(job):
     """True when the job already holds a usable, open, full description and needs no re-scrape."""
     needs_full_jd = _needs_full_jd(job)  # always run: it backfills description_full for pre-scraped sources
     desc = job.get('description_ai') or ''
+    if description_of(job).status != OK:
+        return False
     prescraped = (job.get('ats') or '').lower() in _PRESCRAPED_ATS
-    return (not needs_full_jd and len(desc) > 100 and not desc.startswith('Error')
+    return (not needs_full_jd and len(desc) > 100
             and (prescraped or not _CLOSED_POSTING_RE.search(desc[:3000])))
+
+
+def save_description(job, desc):
+    """Put a fetched Description, the requirements cut from it and the stack it names on `job`."""
+    job['description_full'] = desc.text
+    job['description_ai'] = extract_requirements(desc.text)
+    job['stack_detected'] = detect_stack(desc.text)
+    job['jd_status'] = desc.status
+    if desc.detail:
+        job['jd_detail'] = desc.detail
+    else:
+        job.pop('jd_detail', None)
 
 
 async def process_job(semaphore, session, job):
@@ -395,10 +440,19 @@ async def process_job(semaphore, session, job):
     async with semaphore:
         desc = await fetch_jd(session, job)
 
-    job['description_ai'] = extract_requirements(desc)
-    job['description_full'] = desc
-    job['stack_detected'] = detect_stack(desc)
+    save_description(job, desc)
     return job
+
+
+async def _process_job_safely(semaphore, session, job):
+    """process_job, except that a posting it can't handle is marked as an error (and so retried next run): one odd
+    URL or API reply must not cost the run every other description."""
+    try:
+        return await process_job(semaphore, session, job)
+    except Exception as e:
+        log_failure(log, f"Could not process {job.get('url')}", e)
+        save_description(job, failed(f"{type(e).__name__}: {e}"))
+        return job
 
 
 def _load_enriched(output_file):
@@ -407,7 +461,7 @@ def _load_enriched(output_file):
     for j in load_json(output_file, default=[]):
         if not j.get('url'):
             continue
-        if _has_complete_jd(j) or (j.get('description_ai') or '').startswith('Posting expired'):
+        if _has_complete_jd(j) or description_of(j).status == EXPIRED:
             keep[j['url']] = j
     return keep
 
@@ -429,20 +483,19 @@ async def main():
     connector = aiohttp.TCPConnector(limit=50, limit_per_host=10, ttl_dns_cache=300)
 
     async with aiohttp.ClientSession(connector=connector) as session:
-        tasks = [process_job(semaphore, session, j) for j in jobs_to_scrape]
+        tasks = [_process_job_safely(semaphore, session, j) for j in jobs_to_scrape]
         new_enriched = await asyncio.gather(*tasks)
 
     success_count = sum(
         1 for j in new_enriched
-        if len(j.get('description_ai', '')) > 100 and not j.get('description_ai', '').startswith('Posting expired')
+        if description_of(j).status == OK and len(j.get('description_ai', '')) > 100
     )
     print(f"Descriptions extracted: {success_count:,}/{len(jobs_to_scrape):,}")
     if _api_failures:
         reasons = ", ".join(f"{why} x{n}" for why, n in sorted(_api_failure_reasons.items()))
         detail = ", ".join(f"{host} x{n}" for host, n in sorted(_api_failures.items()))
-        print(f"WARNING: {sum(_api_failures.values())} ATS API call(s) failed ({reasons}) and fell back to HTML "
-              f"scraping: {detail}",
-              file=sys.stderr)
+        log.warning(f"{sum(_api_failures.values())} ATS API call(s) failed ({reasons}) and fell back to HTML "
+                    f"scraping: {detail}")
 
     merged_by_url = {**existing_by_url, **{j['url']: j for j in new_enriched if j.get('url')}}
     seen = set()
@@ -458,4 +511,5 @@ async def main():
 
 
 if __name__ == "__main__":
+    setup_logging()
     asyncio.run(main())

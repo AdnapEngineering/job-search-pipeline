@@ -223,7 +223,7 @@ class FewMatchesHintTest(unittest.TestCase):
 class UneditedProfileTest(unittest.TestCase):
     def test_unedited_copy_is_not_sent_to_the_reviewer(self):
         stats = {}
-        with (patch.object(review, "_cli_path", return_value="/test/cli"),
+        with (patch.object(review, "cli_path", return_value="/test/cli"),
               patch.object(review, "PROFILE_PATH", review.EXAMPLE_PROFILE_PATH),
               patch.object(review.subprocess, "run", side_effect=AssertionError("no review of the example")),
               contextlib.redirect_stderr(io.StringIO())):
@@ -237,7 +237,7 @@ class UneditedProfileTest(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as f:
                 f.write("# Profile\n\n<!-- note to self\nsecond line -->\nSenior PM.\n")
             with patch.object(review, "PROFILE_PATH", path):
-                self.assertEqual(review._profile_text(), "# Profile\n\nSenior PM.\n")
+                self.assertEqual(review.profile_text(), "# Profile\n\nSenior PM.\n")
 
 
 if __name__ == "__main__":

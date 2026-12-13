@@ -2,6 +2,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -75,7 +76,7 @@ def review_env(jobs, *, jds=None, provider=None, model=None, triage_model=None, 
             stack.enter_context(contextlib.redirect_stdout(stdout))
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             if cache_seed is not None:
-                phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+                phash = review.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
                 seed = cache_seed(phash) if callable(cache_seed) else cache_seed
                 cache_path.write_text(json.dumps(seed), encoding="utf-8")
             if spend_seed is not None:
@@ -181,13 +182,13 @@ class ProviderTests(unittest.TestCase):
     def test_cache_identity_preserves_agy_and_isolates_providers(self):
         old_input = "profile|model|" + review.PROMPT + "|" + review.REVIEW_VERSION
         old_hash = hashlib.sha256(old_input.encode()).hexdigest()[:16]
-        self.assertEqual(review._profile_hash("profile", "model", "agy"), old_hash)
-        hashes = {review._profile_hash("profile", "model", provider)
+        self.assertEqual(review.profile_hash("profile", "model", "agy"), old_hash)
+        hashes = {review.profile_hash("profile", "model", provider)
                   for provider in ("agy", "openai", "anthropic")}
         self.assertEqual(len(hashes), 3)
 
     def test_unverified_quote_is_downgraded(self):
-        parsed = review._parse_verdict(VERDICT, "A different job description.")
+        parsed = review.parse_verdict(VERDICT, "A different job description.")
         self.assertEqual(parsed["components"]["evidence"], 2)
         self.assertEqual(parsed["evidence_quote"], "")
         self.assertEqual(parsed["score"], 92)
@@ -204,7 +205,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_missing_profile_reports_why_the_review_was_skipped(self):
         stats, stderr = {}, io.StringIO()
-        with (patch.object(review, "_cli_path", return_value="/test/cli"),
+        with (patch.object(review, "cli_path", return_value="/test/cli"),
               patch.object(review, "PROFILE_PATH", "/nonexistent/candidate_profile.md"),
               patch.object(review.subprocess, "run", side_effect=AssertionError("no review without a profile")),
               contextlib.redirect_stderr(stderr)):
@@ -215,13 +216,13 @@ class ProviderTests(unittest.TestCase):
 
     def test_auto_provider_picks_the_first_installed_cli(self):
         installed = {"agy": None, "anthropic": "/bin/claude", "openai": "/bin/codex"}
-        with patch.object(review, "_cli_path", side_effect=installed.get):
+        with patch.object(review, "cli_path", side_effect=installed.get):
             self.assertEqual(review.resolve_provider({}), "anthropic")
             self.assertEqual(review.resolve_provider({"provider": "auto"}), "anthropic")
             self.assertEqual(review.resolve_provider({"provider": "openai"}), "openai")
-        with patch.object(review, "_cli_path", return_value=None):
+        with patch.object(review, "cli_path", return_value=None):
             self.assertEqual(review.resolve_provider({}), "anthropic")
-        with patch.object(review, "_cli_path", return_value="/bin/agy"):
+        with patch.object(review, "cli_path", return_value="/bin/agy"):
             self.assertEqual(review.resolve_provider({}), "agy")  # existing agy caches stay valid
 
     def test_real_subprocess_pipes_prompt_and_parses_cli_output(self):
@@ -282,8 +283,8 @@ class ScoringAndFlagTests(unittest.TestCase):
     PARTS = {"hard_reqs": 4, "core_work": 3, "evidence": 2, "level": 2}  # 92%
 
     def test_third_party_is_a_label_not_a_penalty(self):
-        flagged = review._parse_verdict(json.dumps(dict(json.loads(VERDICT), third_party=True)), JD)
-        plain = review._parse_verdict(VERDICT, JD)
+        flagged = review.parse_verdict(json.dumps(dict(json.loads(VERDICT), third_party=True)), JD)
+        plain = review.parse_verdict(VERDICT, JD)
         self.assertTrue(flagged["third_party"])
         self.assertFalse(plain["third_party"])
         self.assertEqual((flagged["score"], flagged["verdict"]), (plain["score"], plain["verdict"]))
@@ -307,7 +308,7 @@ class ScoringAndFlagTests(unittest.TestCase):
             self.assertEqual(review.score_components(dict(under_leveled, level=1))[0], 92)
             cached = {"verdict": "apply", "score": 83, "reason": "r", "blockers": [], "pay": None,
                       "components": dict(under_leveled, logistics_ok=True)}
-            self.assertEqual(review._rescored(cached)["score"], 65)  # applies to reviews already paid for
+            self.assertEqual(review.rescored(cached)["score"], 65)  # applies to reviews already paid for
 
     def test_core_work_caps_keep_off_center_work_out_of_apply(self):
         backend = {"hard_reqs": 4, "core_work": 1, "evidence": 3, "level": 2}  # 83% uncapped
@@ -336,9 +337,9 @@ class ScoringAndFlagTests(unittest.TestCase):
     def test_cached_reviews_are_rescored_with_current_rules(self):
         cached = {"verdict": "apply", "score": 75, "reason": "r", "blockers": [], "pay": None,
                   "components": {"hard_reqs": 2, "core_work": 3, "evidence": 3, "level": 1, "logistics_ok": True}}
-        self.assertEqual(review._rescored(cached)["verdict"], "stretch")
+        self.assertEqual(review.rescored(cached)["verdict"], "stretch")
         legacy = {"verdict": "apply", "reason": "r", "blockers": []}
-        self.assertEqual(review._rescored(legacy), legacy)
+        self.assertEqual(review.rescored(legacy), legacy)
 
 
 class CacheAndHoldTests(unittest.TestCase):
@@ -459,13 +460,13 @@ class SpendAndRepostTests(unittest.TestCase):
         reply = {"hard_reqs": 4, "level": 0, "logistics_ok": True, "third_party": True,
                  "reason": "Lead title over-levels him."}
         with patch.object(review, "HIDE_THIRD_PARTY", True):
-            skip, ok = review._parse_triage(json.dumps(reply))
+            skip, ok = review.parse_triage(json.dumps(reply))
             self.assertTrue(ok)
             self.assertEqual(skip["triage_rules"], ["third-party poster (hidden)"])
             self.assertEqual(skip["reason"], "Pass-1 triage: third-party poster (hidden). Lead title over-levels him.")
-            self.assertEqual(review._parse_triage(json.dumps(dict(reply, third_party=False))), (None, True))
+            self.assertEqual(review.parse_triage(json.dumps(dict(reply, third_party=False))), (None, True))
         blocked = dict(reply, hard_reqs=0, logistics_ok=False, third_party=False, reason="")
-        skip, _ = review._parse_triage(json.dumps(blocked))
+        skip, _ = review.parse_triage(json.dumps(blocked))
         self.assertEqual(skip["triage_rules"], ["missing a hard requirement", "location or onsite"])
         self.assertEqual(skip["reason"], "Pass-1 triage: missing a hard requirement, location or onsite.")
 
@@ -500,9 +501,9 @@ class SpendAndRepostTests(unittest.TestCase):
     @patch("job_search_pipeline.review.subprocess.run")
     def test_reposts_reuse_cached_reviews(self, run):
         run.return_value = completed(AGY_OUTPUT)
-        phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+        phash = review.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
         body = " ".join(f"Responsibility number {i} covers building product features with the team." for i in range(40))
-        cached_result = review._parse_verdict(VERDICT, QUOTE + " " + body)
+        cached_result = review.parse_verdict(VERDICT, QUOTE + " " + body)
         seed = {"https://example.com/jobs/original": {
             "profile": phash, "result": cached_result, "role": review.role_key("Example", "Engineer"),
             "jd": review._jd_hash(review.jd_for_review(QUOTE + " " + body)),
@@ -591,8 +592,9 @@ class TieredTriageFleetTests(unittest.TestCase):
         jds = {j["url"]: JD + f" Posting {j['url']} text. " * 10 for j in jobs}
         run.side_effect = [completed("", returncode=1), completed("", returncode=1),
                            completed(AGY_OUTPUT), completed(AGY_OUTPUT)]
-        kept, _skipped, _stats, _cache, _spend, out = run_review(
-            jobs, jds=jds, provider="agy", model="deep-pro-model", triage_model="retired-flash")
+        with self.assertLogs("job_search_pipeline.review", "WARNING") as logged:
+            kept, *_ = run_review(jobs, jds=jds, provider="agy", model="deep-pro-model", triage_model="retired-flash")
+        out = "\n".join(logged.output)
         self.assertEqual(len(kept), 2, "a failed triage still sends the job to the full review")
         self.assertIn("every Pass-1 triage call failed (2/2)", out)
         self.assertIn("'retired-flash'", out)
@@ -726,15 +728,15 @@ class ReviewBugRegressionTests(unittest.TestCase):
 
     def test_relaxed_triage_rules_invalidate_cached_triage_skips(self):
         with patch.object(review, "HIDE_THIRD_PARTY", True):
-            tp_skip, _ = review._parse_triage(json.dumps({
+            tp_skip, _ = review.parse_triage(json.dumps({
                 "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
                 "reason": "Agency", "blockers": [],
             }))
-        pay_skip, _ = review._parse_triage(json.dumps({
+        pay_skip, _ = review.parse_triage(json.dumps({
             "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": False,
             "pay_min": 120000, "pay_max": 120000, "reason": "Low pay", "blockers": [],
         }))
-        req_skip, _ = review._parse_triage(json.dumps({
+        req_skip, _ = review.parse_triage(json.dumps({
             "hard_reqs": 0, "level": 2, "logistics_ok": True, "third_party": False,
             "reason": "Missing C++", "blockers": ["C++"],
         }))
@@ -751,7 +753,7 @@ class ReviewBugRegressionTests(unittest.TestCase):
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_triage_model_equal_to_default_model_does_not_reuse_triage_skips(self, run):
-        req_skip, _ = review._parse_triage(json.dumps({
+        req_skip, _ = review.parse_triage(json.dumps({
             "hard_reqs": 0, "level": 2, "logistics_ok": True, "third_party": False,
             "reason": "Missing C++", "blockers": ["C++"],
         }))
@@ -781,7 +783,7 @@ class ReviewBugRegressionTests(unittest.TestCase):
     def test_non_canonical_cache_url_keys_and_whitespace_model_preserve_valid_reviews(self, run):
         self.assertEqual(review.resolve_model({"model": "  "}, "anthropic"), "sonnet")
         self.assertEqual(review.resolve_model({"model": " sonnet "}, "anthropic"), "sonnet")
-        valid_apply = review._parse_verdict(VERDICT, JD)
+        valid_apply = review.parse_verdict(VERDICT, JD)
         kept, skipped, *_ = run_review(
             [JOB],
             cache_seed=lambda phash: {"https://Example.com/jobs/123/?utm_source=linkedin": {
@@ -794,7 +796,7 @@ class ReviewBugRegressionTests(unittest.TestCase):
     def test_empty_normalized_jd_does_not_match_unrelated_postings_as_reposts(self):
         non_ascii_a = "フロントエンドエンジニア募集要項と業務内容の詳細説明です。" * 15
         non_ascii_b = "バックエンド基盤開発およびインフラ運用の担当者募集です。" * 15
-        phash = review._profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+        phash = review.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
         cached_skip = {"verdict": "skip", "score": 25, "reason": "r", "blockers": [],
                        "components": {"hard_reqs": 1, "core_work": 1, "evidence": 1, "level": 0, "logistics_ok": True}}
         repost_cache = {"https://other.example/1": review.cache_entry(
@@ -823,17 +825,17 @@ class ReviewBugRegressionTests(unittest.TestCase):
             })
             + "\nDone {end}."
         )
-        parsed = review._parse_verdict(prose_wrapped, fenced_jd)
+        parsed = review.parse_verdict(prose_wrapped, fenced_jd)
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed["evidence_quote"], fenced_quote)
         self.assertEqual(parsed["score"], 100)
 
     def test_verdict_and_triage_parsers_handle_nulls_booleans_infinity_and_null_jd(self):
-        self.assertIsNone(review._parse_verdict(
+        self.assertIsNone(review.parse_verdict(
             '{"hard_reqs": true, "core_work": 3, "evidence": 2, "level": 2}', JD))
-        self.assertIsNone(review._parse_verdict(
+        self.assertIsNone(review.parse_verdict(
             '{"hard_reqs": Infinity, "core_work": 3, "evidence": 2, "level": 2}', JD))
-        parsed = review._parse_verdict(json.dumps({
+        parsed = review.parse_verdict(json.dumps({
             "hard_reqs": 4, "core_work": 3, "evidence": 2, "level": 2,
             "logistics_ok": "false", "third_party": "true",
             "verdict": None, "reason": None, "blockers": [None, "   ", "Onsite required"],
@@ -843,7 +845,7 @@ class ReviewBugRegressionTests(unittest.TestCase):
         self.assertEqual(parsed["reason"], "")
         self.assertEqual(parsed["blockers"], ["Onsite required"])
 
-        triage_skip, ok = review._parse_triage(json.dumps({
+        triage_skip, ok = review.parse_triage(json.dumps({
             "hard_reqs": 0, "level": None, "logistics_ok": "false", "third_party": "true",
             "reason": None, "blockers": [None, "  "],
         }))
@@ -855,41 +857,59 @@ class ReviewBugRegressionTests(unittest.TestCase):
 
     def test_rescored_and_score_components_agree_with_first_review(self):
         with patch.object(review, "HIDE_THIRD_PARTY", True), patch.object(review, "CORE_WORK_CAPS", {}):
-            triage_first, ok = review._parse_triage(json.dumps({
+            triage_first, ok = review.parse_triage(json.dumps({
                 "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
                 "reason": "Agency", "blockers": [],
             }))
             self.assertTrue(ok)
-            triage_cached = review._rescored(triage_first)
+            triage_cached = review.rescored(triage_first)
             self.assertEqual((triage_first["score"], triage_first["verdict"]), (30, "skip"))
             self.assertEqual((triage_cached["score"], triage_cached["verdict"]), (30, "skip"))
 
-        parsed_ok = review._parse_verdict(VERDICT, JD)
+        parsed_ok = review.parse_verdict(VERDICT, JD)
         self.assertEqual(review.score_components(parsed_ok["components"]), (100, "apply"))
-        parsed_bad_loc = review._parse_verdict(json.dumps(dict(json.loads(VERDICT), logistics_ok=False)), JD)
+        parsed_bad_loc = review.parse_verdict(json.dumps(dict(json.loads(VERDICT), logistics_ok=False)), JD)
         self.assertEqual(review.score_components(parsed_bad_loc["components"]), (30, "skip"))
         zero_parts = {"hard_reqs": 0, "core_work": 0, "evidence": 0, "level": 0}
         self.assertEqual(review.score_components(zero_parts, pay=(120000.0, 135000.0)), (0, "skip"))
 
         smaller_components = {"hard_reqs": 4, "core_work": 3, "evidence": 2, "level": 2}
         with patch.object(review, "COMPONENTS", smaller_components), patch.object(review, "MAX_TOTAL", 11):
-            fresh = review._parse_verdict(VERDICT, JD)
-            rescored = review._rescored(parsed_ok)
+            fresh = review.parse_verdict(VERDICT, JD)
+            rescored = review.rescored(parsed_ok)
             self.assertEqual((fresh["score"], fresh["verdict"]), (100, "apply"))
             self.assertEqual((rescored["score"], rescored["verdict"]), (100, "apply"))
 
         low_pay_reply = json.dumps(dict(json.loads(VERDICT), pay_min=120000, pay_max=120000))
         with patch.object(review, "MIN_SALARY", 130000.0):
-            cached_under_floor = review._parse_verdict(low_pay_reply, JD)
+            cached_under_floor = review.parse_verdict(low_pay_reply, JD)
             self.assertIn("pay tops out at $120k", cached_under_floor["blockers"])
         with patch.object(review, "MIN_SALARY", 100000.0):
-            fresh_relaxed = review._parse_verdict(low_pay_reply, JD)
-            rescored_relaxed = review._rescored(cached_under_floor)
+            fresh_relaxed = review.parse_verdict(low_pay_reply, JD)
+            rescored_relaxed = review.rescored(cached_under_floor)
             self.assertEqual(rescored_relaxed["blockers"], fresh_relaxed["blockers"])
             self.assertEqual(rescored_relaxed["blockers"], [])
         with patch.object(review, "MIN_SALARY", 130000.0):
-            rescored_tightened = review._rescored(fresh_relaxed)
+            rescored_tightened = review.rescored(fresh_relaxed)
             self.assertEqual(rescored_tightened["blockers"], cached_under_floor["blockers"])
+
+
+class PromptTemplateTests(unittest.TestCase):
+    def test_braces_in_configured_prompt_text_do_not_break_the_prompt(self):
+        code = ("from job_search_pipeline import review\n"
+                "for template in (review.PROMPT, review.TRIAGE_PROMPT):\n"
+                "    text = template.format(profile='p', company='c', title='t', location='l', salary='s', jd='j')\n"
+                "    assert 'asks for {react}' in text\n"
+                "assert 'uses {curly} text' in review.PROMPT.format(profile='p', company='c', title='t', location='l', "
+                "salary='s', jd='j')\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.json"
+            config.write_text(json.dumps({"llm_review": {
+                "rubric_descriptions": {"hard_reqs": "asks for {react}"},
+                "calibration_examples": ["Acme, Role: uses {curly} text [90%]"]}}), encoding="utf-8")
+            result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False,
+                                    env=dict(os.environ, JOB_PIPELINE_CONFIG=str(config)))
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

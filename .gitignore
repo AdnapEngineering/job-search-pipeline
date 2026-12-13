@@ -1,5 +1,7 @@
 .env
 config.json
+config.json.bak*
+config.backup-*
 candidate_profile.md
 .venv/
 .ruff_cache/

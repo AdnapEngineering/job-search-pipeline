@@ -1,6 +1,6 @@
 """Canonical URL helpers used to match the same posting across sources and runs."""
 import re
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import ParseResult, parse_qsl, urlencode, urlparse, urlunparse
 
 from job_search_pipeline.core.config import CFG
 
@@ -23,6 +23,19 @@ _TRAILING_JOB_ID_RE = re.compile(r'/(?:\d+|[0-9a-fA-F-]{8,})$')
 def is_aggregator_url(url: str | None) -> bool:
     """True for job-board/aggregator links (LinkedIn, Indeed, ...) rather than a company's own ATS."""
     return any(h in (url or '').lower() for h in AGGREGATOR_HOSTS)
+
+
+def parse_url(url: str | None) -> ParseResult:
+    """urlparse, with every part empty for a URL it refuses ("https://[bad/x")."""
+    try:
+        return urlparse(url or "")
+    except ValueError:
+        return urlparse("")
+
+
+def is_web_url(url: str | None) -> bool:
+    """True for a URL that can be parsed and names a site, so it can be fetched and opened."""
+    return bool(parse_url(url).netloc)
 
 
 def normalize_url(url: str) -> str:

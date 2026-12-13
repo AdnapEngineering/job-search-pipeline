@@ -9,7 +9,6 @@ import logging
 import os
 import random
 import re
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -28,12 +27,14 @@ from job_search_pipeline.core.config import (
     short_local_time,
     term_regex,
 )
+from job_search_pipeline.core.http import log_failure
+from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
 from job_search_pipeline.evaluate import (
     JD_HYBRID_ONSITE_RE,
     JD_US_REMOTE_RE,
-    _excluded_skill_mentions,
     distinct_skills,
+    excluded_skill_mentions,
     hard_onsite_passage,
 )
 from job_search_pipeline.sources.filter import (
@@ -44,6 +45,8 @@ from job_search_pipeline.sources.filter import (
     is_valid_company,
     names_foreign_place,
 )
+
+log = logging.getLogger("job_search_pipeline.sources.linkedin_indeed")
 
 _TITLES_CFG = CFG["titles"]
 _SKILLS_CFG = CFG["skills_and_scoring"]
@@ -185,7 +188,7 @@ def score_job(title, desc):
 
     # Required (not "a plus" or "X or React") excluded skills, aliases counted once: "Ruby on Rails is a plus"
     # alone must not drop a posting as two excluded skills
-    heavy = distinct_skills(skill for skill, optional in _excluded_skill_mentions(desc_lower) if not optional)
+    heavy = distinct_skills(skill for skill, optional in excluded_skill_mentions(desc_lower) if not optional)
     if len(heavy) >= 2:
         return 0, []
 
@@ -315,7 +318,7 @@ def _install_linkedin_details_cache(counter=None, budget=None):
     method = next((m for m in LI_DETAIL_METHODS if hasattr(LinkedIn, m)), None)
     original = getattr(LinkedIn, method) if method else None
     if original is None:
-        print("WARNING: jobspy's LinkedIn job-page fetch was not found; the details cache is off", file=sys.stderr)
+        log.warning("jobspy's LinkedIn job-page fetch was not found; the details cache is off")
         return lambda: 0
 
     cutoff = datetime.now(UTC).timestamp() - LI_DETAILS_CACHE_DAYS * 86400
@@ -369,7 +372,7 @@ def _install_linkedin_details_cache(counter=None, budget=None):
         try:
             atomic_write_json(LI_DETAILS_CACHE_PATH, cache)
         except (OSError, TypeError) as e:
-            print(f"Could not save LinkedIn details cache: {e}", file=sys.stderr)
+            log.warning(f"Could not save LinkedIn details cache: {e}")
         return hits
     return finish
 
@@ -511,7 +514,7 @@ def _scrape_site(site, lookback_hours, terms):
                 )
             except Exception as e:
                 failed += 1
-                print(f"Error querying {site} for {term + suffix} ({location}): {e}", file=sys.stderr)
+                log_failure(log, f"Error querying {site} for {term + suffix} ({location})", e)
                 df = None
             if df is not None:
                 raw += len(df)
@@ -530,7 +533,7 @@ def _scrape_site(site, lookback_hours, terms):
             if stop:
                 skipped = len(queries) - i - 1
                 if skipped:
-                    print(f"  {site}: {stop} the remaining {skipped} queries for the next run", file=sys.stderr)
+                    log.warning(f"{site}: {stop} the remaining {skipped} queries for the next run")
                 break
             if site in THROTTLED_SITES:
                 time.sleep(LINKEDIN_PAUSE_SECONDS)
@@ -557,15 +560,15 @@ def searched_sites(searches=None):
     """The jobspy sites sources.searches names, in JOBSPY_SITES order; unknown names are reported and skipped."""
     named = {s[0] for s in (SEARCHES if searches is None else searches)}
     for unknown in sorted(named - set(JOBSPY_SITES)):
-        print(f"WARNING: sources.searches names {unknown!r}, which is not one of {', '.join(JOBSPY_SITES)}; "
-              "skipping it", file=sys.stderr)
+        log.warning(f"sources.searches names {unknown!r}, which is not one of {', '.join(JOBSPY_SITES)}; "
+                    "skipping it")
     return [site for site in JOBSPY_SITES if site in named]
 
 
 def _cooling_stats(site, until, terms):
     queries = sum(1 for s in SEARCHES if s[0] == site) * len(terms)
-    print(f"  {site}: blocked recently; skipping all {queries} queries until {short_local_time(until)} "
-          f"(delete {display_path(THROTTLE_STATE_PATH)} to try sooner)", file=sys.stderr)
+    log.warning(f"{site}: blocked recently; skipping all {queries} queries until {short_local_time(until)} "
+                f"(delete {display_path(THROTTLE_STATE_PATH)} to try sooner)")
     return [], {"raw": 0, "kept": 0, "cooldown_until": until.isoformat(), "cooldown_queries": queries}
 
 
@@ -579,8 +582,7 @@ def fetch_indeed_jobs(stats=None, terms=None):
     cooling = {site: until for site in sites if site in THROTTLED_SITES
                and (until := cooldown_until(throttle_key(site), throttle_state))}
     if PROXY and any(site in THROTTLED_SITES for site in sites):
-        print(f"  Sending {', '.join(s for s in sites if s in THROTTLED_SITES)} requests through the configured proxy",
-              file=sys.stderr)
+        log.info(f"Sending {', '.join(s for s in sites if s in THROTTLED_SITES)} requests through the configured proxy")
     active = [site for site in sites if site not in cooling]
     with ThreadPoolExecutor(max_workers=max(1, len(active))) as pool:
         futures = {site: pool.submit(_scrape_site, site, lookback_hours, terms) for site in active}
@@ -592,13 +594,12 @@ def fetch_indeed_jobs(stats=None, terms=None):
             until = record_block_outcome(throttle_key(site), bool(results[site][1]["rate_limited"]), throttle_state)
             if until:
                 results[site][1]["cooldown_until"] = until.isoformat()
-                print(f"  {site}: pausing this site until {until:%Y-%m-%d %H:%M} UTC so the block can expire",
-                      file=sys.stderr)
+                log.warning(f"{site}: pausing this site until {until:%Y-%m-%d %H:%M} UTC so the block can expire")
     if throttle_state != state_before:
         try:
             atomic_write_json(THROTTLE_STATE_PATH, throttle_state)
         except OSError as e:
-            print(f"Could not save the rate-limit cooldown state: {e}", file=sys.stderr)
+            log.warning(f"Could not save the rate-limit cooldown state: {e}")
     for site, until in cooling.items():
         results[site] = _cooling_stats(site, until, terms)
 
@@ -627,6 +628,7 @@ def fetch_indeed_jobs(stats=None, terms=None):
 
 
 if __name__ == "__main__":
+    setup_logging()
     jobs = fetch_indeed_jobs()
     existing = load_json(FILTERED_JOBS_PATH, default=[])
     existing_urls = {j.get("url") for j in existing if j.get("url")}

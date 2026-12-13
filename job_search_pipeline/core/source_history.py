@@ -6,9 +6,12 @@ from it, reached the score bar, or got an APPLY verdict. The report adds those u
 out sources that cost run time without results.
 """
 import os
+from collections.abc import Iterable
+from typing import Any
 
 from job_search_pipeline.core.config import atomic_write_json, get_path, load_json
 from job_search_pipeline.core.locks import state_lock
+from job_search_pipeline.core.types import Job
 from job_search_pipeline.core.urls import normalize_url
 
 # Next to source_stats.json, like the delivery ledger beside the blocklist: no new paths key to configure
@@ -43,14 +46,15 @@ _LEGEND = ("Rows: returned by the source (the GitHub feed: rows that passed its 
            "runs it was rate-limited, or skipped while cooling down.")
 
 
-def source_of(ats):
+def source_of(ats: str | None) -> str:
     return _ATS_SOURCE.get(str(ats or "").strip().lower(), "github_feed")
 
 
-def run_entry(stats, matches, ai_skipped, enriched, min_score, now):
+def run_entry(stats: dict[str, Any], matches: list[Job], ai_skipped: list[Job], enriched: list[Job], min_score: int,
+              now: str) -> dict[str, Any]:
     """One history entry from the last fetch's stats and this run's matches (attributed via the postings' `ats`)."""
     ats_by_url = {normalize_url(j["url"]): j.get("via") or j.get("ats") for j in enriched if isinstance(j, dict) and j.get("url")}
-    sources = {}
+    sources: dict[str, dict[str, Any]] = {}
     for key, _ in SOURCE_LABELS:
         s = stats.get(key)
         if not isinstance(s, dict):
@@ -66,7 +70,7 @@ def run_entry(stats, matches, ai_skipped, enriched, min_score, now):
             rec["error"] = True
         sources[key] = rec
 
-    def bucket(job):
+    def bucket(job: Job) -> dict[str, Any]:
         key = source_of(ats_by_url.get(normalize_url(job.get("url") or "")))
         return sources.setdefault(key, {"rows": 0, "kept": 0, "matches": 0, "at_bar": 0, "apply": 0})
 
@@ -83,25 +87,25 @@ def run_entry(stats, matches, ai_skipped, enriched, min_score, now):
     return {"time": now, "min_score": min_score, "sources": sources}
 
 
-def load():
+def load() -> list[dict[str, Any]]:
     history = load_json(HISTORY_PATH, default=[])
     return history if isinstance(history, list) else []
 
 
-def record(entry):
+def record(entry: dict[str, Any]) -> None:
     with state_lock():
         history = [*load(), entry][-KEEP_RUNS:]
         atomic_write_json(HISTORY_PATH, history, indent=1)
 
 
-def report(history, runs=14):
+def report(history: list[dict[str, Any]], runs: int = 14) -> str:
     """The report text for the last `runs` entries."""
     recent = [e for e in history if isinstance(e, dict)][-runs:]
     if not recent:
         return ("No source history yet. Each run that fetches postings adds an entry "
                 f"({HISTORY_PATH}); run the pipeline, then try again.")
     first, last = str(recent[0].get("time", ""))[:10], str(recent[-1].get("time", ""))[:10]
-    bars = sorted({e.get("min_score") for e in recent if e.get("min_score") is not None})
+    bars = sorted({bar for e in recent if (bar := e.get("min_score")) is not None})
     cols = ["Source", "Runs", "Rows", "Kept", "Matches", f"At {bars[0]}%+" if len(bars) == 1 else "At bar",
             "APPLY", "Blocked", "Cooling"]
     rows, hints = [], []
@@ -129,8 +133,8 @@ def report(history, runs=14):
                          "time without results for this search.")
     widths = [max(len(str(r[i])) for r in [cols, *rows]) for i in range(len(cols))]
 
-    def fmt(row):
-        return "  ".join(str(v).ljust(w) if i == 0 else str(v).rjust(w) for i, (v, w) in enumerate(zip(row, widths)))
+    def fmt(row: Iterable[object]) -> str:
+        return "  ".join(str(v).ljust(w) if i == 0 else str(v).rjust(w) for i, (v, w) in enumerate(zip(row, widths, strict=True)))
 
     lines = [f"Sources over the last {len(recent)} runs ({first} to {last})", "", fmt(cols), *map(fmt, rows), "",
              _LEGEND]

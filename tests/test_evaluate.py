@@ -186,7 +186,7 @@ class AlternativeMentionTests(unittest.TestCase):
             self.assertTrue(ev._penalized_mention("vue", [], "our app is built in vue 3 with pinia."))
 
     def test_desire_to_learn_is_a_soft_ask(self):
-        self.assertEqual(list(ev._excluded_skill_mentions("* experience in or desire to learn rust\n")),
+        self.assertEqual(list(ev.excluded_skill_mentions("* experience in or desire to learn rust\n")),
                          [("rust", True)])
 
 

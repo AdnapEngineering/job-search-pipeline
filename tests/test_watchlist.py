@@ -25,7 +25,7 @@ def ashby(jid="a1", title=TITLE, location="Remote - US", workplace="Remote", **e
 
 
 def serve(**boards):
-    """A _get_json stand-in: {board slug: payload or exception}."""
+    """A get_json stand-in: {board slug: payload or exception}."""
     def get(url, timeout=30):
         for slug, payload in boards.items():
             if f"/{slug}" in url:
@@ -33,7 +33,7 @@ def serve(**boards):
                     raise payload
                 return payload
         raise AssertionError(url)
-    return patch.object(wl, "_get_json", side_effect=get)
+    return patch.object(wl, "get_json", side_effect=get)
 
 
 class _Base(unittest.TestCase):
@@ -64,7 +64,7 @@ class FindBoardTests(unittest.TestCase):
 class FetchTests(_Base):
     def test_no_watchlist_fetches_nothing_and_leaves_stats_alone(self):
         stats = {}
-        with patch.object(wl, "_get_json") as get:
+        with patch.object(wl, "get_json") as get:
             self.assertEqual(self.fetch(stats), [])
         get.assert_not_called()
         self.assertEqual(stats, {})
@@ -150,14 +150,14 @@ class WatchCommandTests(_Base):
 
     def test_a_careers_page_is_searched_for_its_board(self):
         page = '<script src="https://boards.greenhouse.io/embed/job_board/js?for=gco"></script>'
-        with patch.object(watch, "_get_text", return_value=page), serve(gco={"jobs": []}):
+        with patch.object(watch, "get_text", return_value=page), serve(gco={"jobs": []}):
             self.assertEqual(self.run_cmd("https://g.co/careers", "--name", "G Co")[0], 0)
         self.assertEqual(wl.load_watchlist(), [{"ats": "greenhouse", "slug": "gco", "name": "G Co"}])
 
     def test_nothing_is_added_when_the_board_is_unknown_ambiguous_or_unreadable(self):
         for page, want in (("<html></html>", "no Ashby"),
                            ("https://jobs.lever.co/one https://jobs.lever.co/two", "more than one")):
-            with patch.object(watch, "_get_text", return_value=page):
+            with patch.object(watch, "get_text", return_value=page):
                 code, out = self.run_cmd("https://g.co/careers")
             self.assertEqual(code, 1)
             self.assertIn(want, out)

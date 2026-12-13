@@ -10,7 +10,6 @@ import os
 import re
 import sys
 from typing import NamedTuple
-from urllib.parse import urlparse
 
 from job_search_pipeline.core.blocklist import role_key
 from job_search_pipeline.core.config import (
@@ -20,8 +19,9 @@ from job_search_pipeline.core.config import (
     get_path,
     term_regex,
 )
+from job_search_pipeline.core.descriptions import EXPIRED, OK, description_of
 from job_search_pipeline.core.places import US_STATES
-from job_search_pipeline.core.urls import is_aggregator_url
+from job_search_pipeline.core.urls import is_aggregator_url, parse_url
 from job_search_pipeline.sources.filter import (
     FOREIGN_CITY_RE,
     FOREIGN_PLACES,
@@ -410,7 +410,6 @@ _PRIMARY_ROLE_GROUPS = [
     if g.get("pattern")
 ]
 
-_FAILED_SCRAPE_PATTERN = re.compile(r'^(no description extracted|error\b)', re.IGNORECASE)
 GENERIC_TITLE_BODY_SIGNALS = int(_TITLES_CFG["generic_body_signal_min"])
 _GENERIC_ROLE_PATTERN = compile_alternation(_TITLES_CFG["generic_role_patterns"])
 _GENERIC_REQUIRED_SKILLS = [s.lower() for s in (_TITLES_CFG.get("generic_role_required_skills") or [])]
@@ -804,7 +803,7 @@ def _waived_skills(desc, skills):
             if (after := _SKILL_WAIVED_AFTER_RE.search(desc[m.end():m.end() + 60])) and _NOT_RE.search(after.group(0))}
 
 
-def _excluded_skill_mentions(desc):
+def excluded_skill_mentions(desc):
     """Yield (skill, optional) for each hard-exclude skill mention. A mention is optional when it is a
     soft ask, waived, or offered as an alternative to an accepted skill ("Skill A or Skill B")."""
     waived = _waived_skills(desc, HARD_EXCLUDE_SKILLS)
@@ -1059,7 +1058,7 @@ def score_breakdown(job):
     title, desc, full_desc, stack, _ = _job_texts(job)
     parts = []
     score, _, _ = _keyword_score(title, desc, full_desc, stack, bool(STRONG_TARGET_RE.search(title)),
-                                 [skill for skill, _ in _excluded_skill_mentions(desc)], parts)
+                                 [skill for skill, _ in excluded_skill_mentions(desc)], parts)
     return min(100, score), parts
 
 
@@ -1067,7 +1066,8 @@ def _evaluate(job, gate, breakdown):
     title, desc, full_desc, stack, loc = _job_texts(job)
 
     # 1. Dead postings and blind company listings
-    gate("expired", 'description starts "Posting expired"' if desc.startswith('posting expired') else '')
+    fetched = description_of(job)
+    gate("expired", (fetched.detail or 'posting closed') if fetched.status == EXPIRED else '')
     gate("missing_company", f"company is {job.get('company')!r}"
          if str(job.get('company') or '').strip().lower() in _MISSING_COMPANY_VALUES else '')
 
@@ -1078,9 +1078,9 @@ def _evaluate(job, gate, breakdown):
     gate("title", title_reject_reason(title))
     gate("location", _location_reject_reason(job, title, loc))
 
-    if not desc or len(desc) < 100 or _FAILED_SCRAPE_PATTERN.search(desc):
+    if fetched.status != OK or len(desc) < 100:
         # The URL path only: hosts such as job-boards.eu.greenhouse.io also list US roles
-        url_words = re.sub(r'[-_/.]+', ' ', urlparse(job.get('url') or '').path.lower())
+        url_words = re.sub(r'[-_/.]+', ' ', parse_url(job.get('url')).path.lower())
         gate("foreign_url", f"URL path names a foreign place: {url_words.strip()[:80]!r}"
              if names_foreign_place(url_words) else '')
         return {"category": "Manual Review", "score": 0, "reason": "Failed scrape / missing description"}
@@ -1094,7 +1094,7 @@ def _evaluate(job, gate, breakdown):
          else '')
 
     # 3. Hard rejects in requirements text
-    excluded = list(_excluded_skill_mentions(desc))
+    excluded = list(excluded_skill_mentions(desc))
     required = distinct_skills([skill for skill, optional in excluded if not optional])
     gate("hard_exclude_skills", f"asks for {', '.join(required)}" if required else '')
     for rule, detail in _requirements_gates(title, desc, full_desc, stack, strong_title):

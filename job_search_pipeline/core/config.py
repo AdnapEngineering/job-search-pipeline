@@ -11,6 +11,7 @@ It is laid over the built-in defaults in `core/defaults.py`, so it only needs th
 import contextlib
 import copy
 import json
+import logging
 import os
 import re
 import sys
@@ -21,6 +22,8 @@ from typing import Any
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR
 from job_search_pipeline.core.errors import DamagedStateFile
+
+log = logging.getLogger("job_search_pipeline.core.config")
 
 DEFAULT_CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
 EXAMPLE_CONFIG_PATH = os.path.join(ROOT_DIR, "config.example.json")
@@ -35,7 +38,7 @@ def load_json(path: str, default: Any = None) -> Any:
     except FileNotFoundError:
         return default
     except (OSError, ValueError) as e:
-        print(f"Could not read {path}: {e}", file=sys.stderr)
+        log.warning(f"Could not read {path}: {e}")
         return default
 
 
@@ -72,9 +75,9 @@ def atomic_write_json(path: str, data: Any, indent: int = 2) -> None:
     atomic_write_text(path, json.dumps(data, indent=indent))
 
 
-def merge_defaults(cfg: dict) -> dict:
+def merge_defaults(cfg: dict[str, Any]) -> dict[str, Any]:
     """`cfg` laid over DEFAULTS: a section's keys override the default ones; anything else replaces whole."""
-    merged = copy.deepcopy(DEFAULTS)
+    merged: dict[str, Any] = copy.deepcopy(DEFAULTS)
     for key, value in cfg.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key].update(copy.deepcopy(value))
@@ -83,7 +86,7 @@ def merge_defaults(cfg: dict) -> dict:
     return merged
 
 
-def load_config(path: str = CONFIG_PATH) -> dict:
+def load_config(path: str = CONFIG_PATH) -> dict[str, Any]:
     """The pipeline config laid over DEFAULTS; just the defaults when the file is missing.
 
     A file that exists but cannot be read or parsed stops the run (SystemExit) instead of silently

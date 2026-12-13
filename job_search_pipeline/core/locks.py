@@ -12,11 +12,12 @@ On a system without fcntl (native Windows) only the in-process part of the locki
 import contextlib
 import os
 import threading
+from collections.abc import Iterator
 
 try:
     import fcntl
 except ImportError:  # pragma: no cover - native Windows
-    fcntl = None
+    fcntl = None  # type: ignore[assignment]
 
 from job_search_pipeline.core.config import get_path
 
@@ -33,7 +34,7 @@ class AlreadyRunning(RuntimeError):
 
 
 @contextlib.contextmanager
-def _flock(path, blocking):
+def _flock(path: str, blocking: bool) -> Iterator[None]:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
         if fcntl is not None:
@@ -45,14 +46,14 @@ def _flock(path, blocking):
 
 
 @contextlib.contextmanager
-def run_lock():
+def run_lock() -> Iterator[None]:
     """Hold the pipeline run lock, or raise AlreadyRunning when another run holds it."""
     with _flock(RUN_LOCK_PATH, blocking=False):
         yield
 
 
 @contextlib.contextmanager
-def state_lock():
+def state_lock() -> Iterator[None]:
     """Hold the shared-state lock, waiting for it; nested use in the same thread is a no-op."""
     if getattr(_held, "state", False):
         yield

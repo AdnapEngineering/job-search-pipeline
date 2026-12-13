@@ -242,8 +242,8 @@ class InitConfigTests(unittest.TestCase):
             with open(profile, "w") as f:
                 f.write("Frontend engineer, 6 years, React and TypeScript.")
             usage = {"input": 1000, "cached": 0, "output": 500, "usd": 0.01}
-            with patch.object(ic, "PROFILE_PATH", profile), patch.object(ic, "_cli_path", return_value="/bin/true"), \
-                    patch.object(ic, "_cli_response", return_value=(REPLY, usage)) as cli:
+            with patch.object(ic, "PROFILE_PATH", profile), patch.object(ic, "cli_path", return_value="/bin/true"), \
+                    patch.object(ic, "cli_response", return_value=(REPLY, usage)) as cli:
                 lines = []
                 code = ic.init_config([], output=output, out=lines.append)
                 self.assertEqual(code, 0)

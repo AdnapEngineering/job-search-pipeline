@@ -11,6 +11,7 @@ import difflib
 import hashlib
 import html as html_lib
 import json
+import logging
 import math
 import os
 import re
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from bs4 import BeautifulSoup
@@ -33,7 +35,11 @@ from job_search_pipeline.core.config import (
     load_json,
 )
 from job_search_pipeline.core.defaults import DEFAULTS
+from job_search_pipeline.core.descriptions import OK, description_of
+from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.urls import normalize_url
+
+log = logging.getLogger("job_search_pipeline.review")
 
 _LLM_CFG = CFG["llm_review"]
 _COMP_CFG = CFG["compensation"]
@@ -95,13 +101,20 @@ HOURS_PER_YEAR = 2080
 
 # A partial rubric_descriptions keeps the built-in text for the components it leaves out
 _RUBRIC = {**DEFAULTS["llm_review"]["rubric_descriptions"], **(_LLM_CFG["rubric_descriptions"] or {})}
-_HARD_REQS_DESC = _RUBRIC["hard_reqs"]
-_CORE_WORK_DESC = _RUBRIC["core_work"]
-_EVIDENCE_DESC = _RUBRIC["evidence"]
-_LEVEL_DESC = _RUBRIC["level"]
+
+
+def _literal(text):
+    """Config text as it must appear in the prompt templates below, which go through str.format()."""
+    return str(text).replace("{", "{{").replace("}", "}}")
+
+
+_HARD_REQS_DESC = _literal(_RUBRIC["hard_reqs"])
+_CORE_WORK_DESC = _literal(_RUBRIC["core_work"])
+_EVIDENCE_DESC = _literal(_RUBRIC["evidence"])
+_LEVEL_DESC = _literal(_RUBRIC["level"])
 _CALIBRATION_LIST = _LLM_CFG.get("calibration_examples") or []
 _CALIBRATION_BLOCK = (
-    "\nCalibration (final Match % in brackets):\n" + "\n".join(f"- {c}" for c in _CALIBRATION_LIST) + "\n"
+    "\nCalibration (final Match % in brackets):\n" + "\n".join(f"- {_literal(c)}" for c in _CALIBRATION_LIST) + "\n"
     if _CALIBRATION_LIST else ""
 )
 
@@ -142,7 +155,7 @@ EXAMPLE_PROFILE_PATH = os.path.join(ROOT_DIR, "candidate_profile.example.md")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->\n?", re.DOTALL)
 
 
-def _profile_text():
+def profile_text():
     """The profile as sent to the reviewer: HTML comments (notes to the person editing it) are left out."""
     with open(PROFILE_PATH, encoding="utf-8") as f:
         return _HTML_COMMENT_RE.sub("", f.read())
@@ -157,7 +170,7 @@ def profile_is_unedited():
         return False
 
 
-def _profile_hash(profile, model, provider):
+def profile_hash(profile, model, provider):
     """Cache key for full reviews. The triage model is left out on purpose: a full review reads the same
     with or without triage in front of it, so turning triage on or off keeps every paid-for review."""
     cache_input = profile + "|" + model + "|" + PROMPT + "|" + REVIEW_VERSION
@@ -187,7 +200,7 @@ def _usable(hit, phash, triage_model=""):
     return True
 
 
-def _cli_path(provider):
+def cli_path(provider):
     """The provider's CLI executable, or None if absent. Raises ValueError for an unknown provider."""
     if provider == "agy":
         return _find_agy()
@@ -202,7 +215,7 @@ def resolve_provider(llm_cfg):
     provider = (llm_cfg.get("provider") or "auto").strip().lower()
     if provider != "auto":
         return provider
-    return next((p for p in PROVIDERS if _cli_path(p)), "anthropic")
+    return next((p for p in PROVIDERS if cli_path(p)), "anthropic")
 
 
 def resolve_model(llm_cfg, provider):
@@ -402,7 +415,7 @@ def _blockers(obj, pay, midpoint=False):
     return blockers
 
 
-def _parse_verdict(text, jd="", salary=None):
+def parse_verdict(text, jd="", salary=None):
     """Grade the model's reply: Python clamps the rubric, checks the quote and decides the score."""
     obj = extract_json(text, "hard_reqs")
     if obj is None:
@@ -494,17 +507,23 @@ def _salary_text(salary):
     return f"${int(band[0]):,} - ${int(band[1]):,}"
 
 
+def build_prompt(template, profile, job, jd, salary=None):
+    """PROMPT or TRIAGE_PROMPT filled in for one job."""
+    return template.format(profile=profile, company=job.get("company") or "Unknown", title=job.get("title") or "",
+                           location=location_text(job), salary=_salary_text(salary), jd=jd)
+
+
 def _provider_config(provider):
     """Resolve the configured provider's CLI executable, printing a warning when it is missing."""
-    executable = _cli_path(provider)
+    executable = cli_path(provider)
     if not executable:
-        print(f"[AI review] {CLI_NAMES[provider]} CLI not found; skipping AI review.", file=sys.stderr)
+        log.warning(f"[AI review] {CLI_NAMES[provider]} CLI not found; skipping AI review.")
     return executable
 
 
 def skip_message(provider):
     """Why the AI review did not run, for the notification and digest, or None when it can run."""
-    if not _cli_path(provider):
+    if not cli_path(provider):
         return (f"AI review skipped: the {CLI_NAMES[provider]} CLI for provider {provider!r} was not found, so "
                 "matches are ranked on keyword scores only. Install it, set its *_path in llm_review, or change "
                 "llm_review.provider; `uv run job-search --check` shows what is missing.")
@@ -568,7 +587,7 @@ def priced_usd(usage, provider=None, model=None):
             + usage["output"] * float(rate_out)) / 1_000_000
 
 
-def _cli_response(executable, provider, model, prompt, timeout=None):
+def cli_response(executable, provider, model, prompt, timeout=None):
     """Run a CLI in an empty directory; returns (final response text, usage dict or None)."""
     if provider == "agy":
         command = [executable, "-p", prompt, "--model", model, "--output-format", "json"]
@@ -631,7 +650,7 @@ def _triage_rules(hard_reqs, logistics_ok, pay, third_party):
     ) if fired]
 
 
-def _parse_triage(text, salary=None):
+def parse_triage(text, salary=None):
     """Parse Pass-1 triage JSON; returns (blocked_verdict_dict_or_None, parsed_ok_bool).
     When the posting has a hard blocker (hard_reqs == 0, logistics_ok is False, pay below floor, or hidden
     third-party), returns a full skip verdict dict so Pass 2 is skipped. When the posting passes Pass 1,
@@ -672,24 +691,21 @@ def _triage_one(executable, triage_model, profile, job, jd, salary=None, provide
     jd = jd or ""
     if len(jd) < 200:
         return None, False
-    prompt = TRIAGE_PROMPT.format(profile=profile, company=job.get("company") or "Unknown",
-                                  title=job.get("title") or "", location=location_text(job),
-                                  salary=_salary_text(salary), jd=jd)
+    prompt = build_prompt(TRIAGE_PROMPT, profile, job, jd, salary)
     try:
-        response_text, usage = _cli_response(executable, provider, triage_model, prompt)
+        response_text, usage = cli_response(executable, provider, triage_model, prompt)
         if on_usage:
             on_usage(usage)
-        early_skip, ok = _parse_triage(response_text, salary)
+        early_skip, ok = parse_triage(response_text, salary)
         if not ok:
-            print(f"[AI review] unparseable triage reply for {job.get('company')}", file=sys.stderr)
+            log.warning(f"[AI review] unparseable triage reply for {job.get('company')}")
         return early_skip, ok
     except subprocess.TimeoutExpired:
-        print(f"[AI review] triage timeout for {job.get('company')}", file=sys.stderr)
+        log.warning(f"[AI review] triage timeout for {job.get('company')}")
     except RuntimeError as error:
-        print(f"[AI review] {provider} triage {error} for {job.get('company')}", file=sys.stderr)
+        log.warning(f"[AI review] {provider} triage {error} for {job.get('company')}")
     except (OSError, ValueError) as error:
-        print(f"[AI review] {provider} triage CLI error for {job.get('company')}: {type(error).__name__}",
-              file=sys.stderr)
+        log.warning(f"[AI review] {provider} triage CLI error for {job.get('company')}: {type(error).__name__}")
     return None, False
 
 
@@ -699,29 +715,27 @@ def _review_one(executable, model, profile, job, jd, salary=None, provider="agy"
     jd = jd or ""
     if len(jd) < 200:
         return None
-    prompt = PROMPT.format(profile=profile, company=job.get("company") or "Unknown",
-                           title=job.get("title") or "", location=location_text(job),
-                           salary=_salary_text(salary), jd=jd)
+    prompt = build_prompt(PROMPT, profile, job, jd, salary)
     try:
-        response_text, usage = _cli_response(executable, provider, model, prompt)
+        response_text, usage = cli_response(executable, provider, model, prompt)
         if on_usage:
             on_usage(usage)
-        parsed = _parse_verdict(response_text, jd, salary)
+        parsed = parse_verdict(response_text, jd, salary)
         if not parsed:
-            print(f"[AI review] unparseable reply for {job.get('company')}", file=sys.stderr)
+            log.warning(f"[AI review] unparseable reply for {job.get('company')}")
         return parsed
     except subprocess.TimeoutExpired:
-        print(f"[AI review] timeout for {job.get('company')}", file=sys.stderr)
+        log.warning(f"[AI review] timeout for {job.get('company')}")
     except RuntimeError as error:
-        print(f"[AI review] {provider} {error} for {job.get('company')}; "
-              "check CLI login and model configuration.", file=sys.stderr)
+        log.warning(f"[AI review] {provider} {error} for {job.get('company')}; "
+                    "check CLI login and model configuration.")
     except (OSError, ValueError) as error:
-        print(f"[AI review] {provider} CLI error for {job.get('company')}: {type(error).__name__}; "
-              "check CLI installation, login, and model configuration.", file=sys.stderr)
+        log.warning(f"[AI review] {provider} CLI error for {job.get('company')}: {type(error).__name__}; "
+                    "check CLI installation, login, and model configuration.")
     return None
 
 
-def _rescored(result):
+def rescored(result):
     """A cached result with its Match % and verdict recomputed, so threshold and pay-rule changes in
     config.json apply to reviews already paid for (the model's grades themselves are unchanged)."""
     parts = result.get("components")
@@ -766,7 +780,7 @@ def signature_similarity(a, b):
 def _find_repost(job, jd, cache, phash, triage_model=""):
     """Key of a current-profile cached review of the same posting under another URL, or None:
     the same JD text, or the same company|title with JD text at least REPOST_SIMILARITY alike."""
-    own_key = _url_key(job)
+    own_key = url_key(job)
     h, role = _jd_hash(jd), role_key(job.get("company"), job.get("title"))
     sig = None
     for key, hit in cache.items():
@@ -961,7 +975,7 @@ def spend_line(stats):
     return text + "."
 
 
-def _url_key(job):
+def url_key(job):
     return normalize_url(job.get("url", ""))
 
 
@@ -984,11 +998,11 @@ def _split_cached(due, cache, phash, triage_model="", jd_by_url=None):
     """({url key: rescored result} for jobs with a usable cached review, [jobs without one])."""
     results, misses, seen = {}, [], set()
     for job in due:
-        key = _url_key(job)
+        key = url_key(job)
         hit = cache.get(key) if key else None
         if (key and _usable(hit, phash, triage_model) and _jd_matches(hit, (jd_by_url or {}).get(key))
                 and _location_matches(hit, job)):
-            results[key] = _rescored(hit["result"])
+            results[key] = rescored(hit["result"])
         elif not key or key not in seen:
             if key:
                 seen.add(key)
@@ -1001,9 +1015,9 @@ def _load_review_inputs(jobs, enriched_path):
     jd_by_url, salary_by_url = {}, {}
     if not jobs:
         return jd_by_url, salary_by_url
-    keys = {_url_key(j) for j in jobs}
+    keys = {url_key(j) for j in jobs}
     for j in load_json(enriched_path, default=[]) or []:
-        key = _url_key(j)
+        key = url_key(j)
         if key not in keys:
             continue
         jd_by_url[key] = jd_for_review(j.get("description_full") or j.get("description_ai"), j.get("description_ai"))
@@ -1016,11 +1030,11 @@ def _reuse_reposts(misses, jd_by_url, cache, phash, results, triage_model=""):
     """Copy the paid-for review of a repost under a new URL into `results` and `cache`; return the jobs left."""
     todo = []
     for job in misses:
-        key = _url_key(job)
+        key = url_key(job)
         jd = jd_by_url.get(key) or ""
         source = _find_repost(job, jd, cache, phash, triage_model) if key and len(jd) >= 200 else None
         if source:
-            results[key] = _rescored(cache[source]["result"])
+            results[key] = rescored(cache[source]["result"])
             cache[key] = dict(cache[source], repost_of=source)
         else:
             todo.append(job)
@@ -1042,6 +1056,31 @@ def _run_each(fn, jobs, on_done, stop):
         pool.shutdown(wait=True, cancel_futures=True)
 
 
+def _survivors(todo, triage_outs, jd_by_url, triage_model):
+    """The triaged jobs that go on to Pass 2, in input order so it still runs best-first: those that passed, and
+    those whose triage reply was unreadable. Warns when every call failed, as the model itself is then suspect."""
+    survivors = []
+    tried = failed = 0
+    for job in todo:
+        out = triage_outs[id(job)]
+        if out is _DEFERRED:
+            continue
+        early_skip, ok = out
+        if len(jd_by_url.get(url_key(job)) or "") >= 200:  # shorter JDs are never sent to triage
+            tried += 1
+            failed += not ok
+        if early_skip is None:
+            survivors.append(job)
+    if tried >= TRIAGE_ALL_FAILED_MIN and failed == tried:
+        log.warning(f"[AI review] every Pass-1 triage call failed ({failed}/{tried}), so each job got a "
+                    f"full review instead. Check that llm_review.triage_model {triage_model!r} still works with "
+                    f"the {CLI_NAMES.get(PROVIDER, PROVIDER)} CLI, or set it to \"\" to turn triage off.")
+    return survivors
+
+
+_DEFERRED = object()  # a worker's "a cap was reached" result; the main thread collects these
+
+
 def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, budget, triage_model="",
                  on_result=None):
     """Review `todo` in parallel within the budget: ({url key: result} for the reviews that succeeded,
@@ -1051,7 +1090,6 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
     on_result(job, result) is called on this thread as each result arrives, so the caller can keep it even if
     the run is interrupted later; an interrupt also stops any review not yet started."""
     deferred = set()
-    DEFERRED = object()  # a worker's "a cap was reached" result; the main thread collects these into `deferred`
     prompt_chars = len(profile) + len(PROMPT)
     triage_chars = len(profile) + len(TRIAGE_PROMPT)
     stop = threading.Event()
@@ -1060,12 +1098,12 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
         """A worker that reserves budget before the call and releases it after, even on error."""
         def run(job):
             if stop.is_set():
-                return DEFERRED
-            key = _url_key(job)
+                return _DEFERRED
+            key = url_key(job)
             jd = jd_by_url.get(key) or ""
             reservation = budget.reserve(prompt_len + len(jd), pass_name, pass_model)
             if reservation is None:
-                return DEFERRED
+                return _DEFERRED
             try:
                 return review(executable, pass_model, profile, job, jd, salary_by_url.get(key), PROVIDER,
                               on_usage=budget.recorder(pass_name, pass_model))
@@ -1082,7 +1120,7 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
     results = {}
 
     def keep(job, result):
-        results[_url_key(job)] = result
+        results[url_key(job)] = result
         if on_result:
             on_result(job, result)
 
@@ -1092,32 +1130,17 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
 
         def triaged(job, out):
             triage_outs[id(job)] = out
-            if out is not DEFERRED and out[0] is not None:
+            if out is _DEFERRED:
+                deferred.add(url_key(job))
+            elif out[0] is not None:
                 keep(job, out[0])  # a Pass-1 skip is final: keep it now
 
         _run_each(run_triage, todo, triaged, stop)
-        survivors = []
-        tried = failed = 0
-        for job in todo:  # in input order, so Pass 2 still runs best-first
-            key, out = _url_key(job), triage_outs[id(job)]
-            if out is DEFERRED:
-                deferred.add(key)
-                continue
-            early_skip, ok = out
-            if len(jd_by_url.get(key) or "") >= 200:  # shorter JDs are never sent to triage
-                tried += 1
-                failed += not ok
-            if early_skip is None:
-                # Passed, or the triage reply was unreadable: either way the job gets the full review
-                survivors.append(job)
-        if tried >= TRIAGE_ALL_FAILED_MIN and failed == tried:
-            print(f"[AI review] WARNING: every Pass-1 triage call failed ({failed}/{tried}), so each job got a "
-                  f"full review instead. Check that llm_review.triage_model {triage_model!r} still works with "
-                  f"the {CLI_NAMES.get(PROVIDER, PROVIDER)} CLI, or set it to \"\" to turn triage off.")
+        survivors = _survivors(todo, triage_outs, jd_by_url, triage_model)
 
     def collect(job, out):
-        if out is DEFERRED:
-            deferred.add(_url_key(job))
+        if out is _DEFERRED:
+            deferred.add(url_key(job))
         elif out:
             keep(job, out)
 
@@ -1152,9 +1175,9 @@ def archive_postings(cache, enriched_path, archive_path=None, limit=None):
     archive = archive if isinstance(archive, dict) else {}
     before = dict(archive)
     for job in load_json(enriched_path, default=[]) or []:
-        key = _url_key(job) if isinstance(job, dict) else ""
+        key = url_key(job) if isinstance(job, dict) else ""
         if key and key in cache and key not in archive and job.get("description_full") \
-                and not (job.get("description_ai") or "").startswith("Posting expired"):
+                and description_of(job).status == OK:
             archive[key] = {k: v for k, v in job.items() if k != "score"}
     archive = {k: v for k, v in archive.items() if k in cache and isinstance(v, dict)}
     if len(archive) > limit:
@@ -1165,7 +1188,7 @@ def archive_postings(cache, enriched_path, archive_path=None, limit=None):
     return len(archive)
 
 
-def _save_cache(cache, phash, changed, triage_model=""):
+def save_cache(cache, phash, changed, triage_model=""):
     """Drop entries that can never be read again (another profile, prompt, model or provider, or a triage
     skip from a triage model no longer in use or that the current triage rules no longer block), and write the cache when anything changed."""
     stale = [key for key, hit in cache.items() if not _usable(hit, phash, triage_model)]
@@ -1178,11 +1201,11 @@ def _save_cache(cache, phash, changed, triage_model=""):
         print(f"[AI review] pruned {len(stale)} cached review(s) from an older profile or prompt.")
 
 
-def _apply_results(matches, results, deferred, min_score):
+def apply_results(matches, results, deferred, min_score):
     """(kept, skipped, failed count, hidden count): each match with its review applied, or held back."""
     kept, skipped, failed, hidden = [], [], 0, 0
     for job in matches:
-        key = _url_key(job)
+        key = url_key(job)
         out = results.get(key)
         if out:
             job = dict(job, verdict=out["verdict"], ai_reason=out["reason"], blockers=out["blockers"],
@@ -1202,6 +1225,74 @@ def _apply_results(matches, results, deferred, min_score):
     return kept, skipped, failed, hidden
 
 
+@dataclass
+class ReviewPlan:
+    """What a review pass has to do: the matches due one, the answers already paid for, and the jobs left."""
+    due: list
+    todo: list  # no usable review yet, best keyword score first
+    results: dict  # url key -> result reused from the cache
+    cache: dict
+    cache_dirty: bool  # the cache differs from the file even if nothing new is reviewed
+    cache_hits: int
+    repost_hits: int
+    jd_by_url: dict
+    salary_by_url: dict
+
+
+def _load_cache(phash, triage_model):
+    """(the review cache keyed by canonical URL, whether any key had to be changed)."""
+    raw_cache = load_json(CACHE_PATH, default={})
+    raw_cache = raw_cache if isinstance(raw_cache, dict) else {}
+    cache, changed = {}, False
+    for raw_key, hit in raw_cache.items():
+        norm_key = normalize_url(raw_key) or raw_key
+        if norm_key != raw_key:
+            changed = True
+        if norm_key not in cache or _usable(hit, phash, triage_model):
+            cache[norm_key] = hit
+    return cache, changed
+
+
+def plan_reviews(matches, enriched_path, min_score, phash, triage_model=""):
+    """The ReviewPlan for every match scoring >= min_score, reusing cached reviews of it or of a repost."""
+    cache, dirty = _load_cache(phash, triage_model)
+    due = sorted((j for j in matches if j.get("score", 0) >= min_score),
+                 key=lambda j: j.get("score", 0), reverse=True)
+    jd_by_url, salary_by_url = _load_review_inputs(due, enriched_path)
+    results, misses = _split_cached(due, cache, phash, triage_model, jd_by_url)
+    for job in misses:
+        key = url_key(job)
+        if key in cache and not (_jd_matches(cache[key], jd_by_url.get(key)) and _location_matches(cache[key], job)):
+            del cache[key]
+            dirty = True
+    cache_hits = len(results)
+    todo = _reuse_reposts(misses, jd_by_url, cache, phash, results, triage_model)
+    repost_hits = len(misses) - len(todo)
+    return ReviewPlan(due, todo, results, cache, dirty or repost_hits > 0, cache_hits, repost_hits, jd_by_url,
+                      salary_by_url)
+
+
+def _cannot_review(executable):
+    """Log why the stage can't run; True when it can't."""
+    missing_profile = not os.path.exists(PROFILE_PATH)
+    if executable and not missing_profile and not profile_is_unedited():
+        return False
+    if executable:
+        detail = ("not found; skipping AI review. Copy candidate_profile.example.md to that path and fill it in"
+                  if missing_profile else
+                  "is still the unedited example; skipping AI review. Fill it in with your own background")
+        log.warning(f"[AI review] {PROFILE_PATH} {detail} to enable it.")
+    return True
+
+
+def _print_plan(plan, budget, model, triage_model):
+    tier_note = f" (Pass-1 triage: {triage_model} -> Pass-2 deep: {model})" if triage_model else f" with {model}"
+    print(f"[AI review] {plan.cache_hits} cached, "
+          + (f"{plan.repost_hits} reposts of cached reviews, " if plan.repost_hits else "")
+          + f"{len(plan.todo)} to review{tier_note} via {PROVIDER}."
+          + (f" Caps: {', '.join(f'{v:g} {k}' for k, v in budget.caps().items())}." if budget.caps() else ""))
+
+
 def review_matches(matches, enriched_path, min_score=55, stats=None, triage_model=None):
     """Review every match scoring >= min_score, best keyword score first. Returns (kept, skipped).
 
@@ -1209,86 +1300,56 @@ def review_matches(matches, enriched_path, min_score=55, stats=None, triage_mode
     short, or a budget cap reached) is kept with review_failed=True: it is shown but not synced or
     exported, and is retried next run. Pass a dict as `stats` to receive this pass's usage and spend."""
     executable = _provider_config(PROVIDER)
-    missing_profile = not os.path.exists(PROFILE_PATH)
-    if not executable or missing_profile or profile_is_unedited():
-        if executable:
-            detail = ("not found; skipping AI review. Copy candidate_profile.example.md to that path and fill it in"
-                      if missing_profile else
-                      "is still the unedited example; skipping AI review. Fill it in with your own background")
-            print(f"[AI review] {PROFILE_PATH} {detail} to enable it.", file=sys.stderr)
+    if _cannot_review(executable):
         if stats is not None:
             stats["skipped"] = skip_message(PROVIDER)
         return matches, []
 
-    model, profile = DEFAULT_MODEL, _profile_text()
+    model, profile = DEFAULT_MODEL, profile_text()
     raw_triage = TRIAGE_MODEL if triage_model is None else triage_model.strip()
     triage_model = raw_triage if raw_triage != model else ""
-    phash = _profile_hash(profile, model, PROVIDER)
-    raw_cache = load_json(CACHE_PATH, default={})
-    raw_cache = raw_cache if isinstance(raw_cache, dict) else {}
-    cache, cache_dirty = {}, False
-    for raw_key, hit in raw_cache.items():
-        norm_key = normalize_url(raw_key) or raw_key
-        if norm_key != raw_key:
-            cache_dirty = True
-        if norm_key not in cache or _usable(hit, phash, triage_model):
-            cache[norm_key] = hit
-    due = sorted((j for j in matches if j.get("score", 0) >= min_score),
-                 key=lambda j: j.get("score", 0), reverse=True)
-
-    jd_by_url, salary_by_url = _load_review_inputs(due, enriched_path)
-    results, misses = _split_cached(due, cache, phash, triage_model, jd_by_url)
-    for job in misses:
-        key = _url_key(job)
-        if key in cache and not (_jd_matches(cache[key], jd_by_url.get(key)) and _location_matches(cache[key], job)):
-            del cache[key]
-            cache_dirty = True
-    cache_hits = len(results)
-    todo = _reuse_reposts(misses, jd_by_url, cache, phash, results, triage_model)
-    repost_hits = len(misses) - len(todo)
+    phash = profile_hash(profile, model, PROVIDER)
+    plan = plan_reviews(matches, enriched_path, min_score, phash, triage_model)
+    due, todo, results, cache = plan.due, plan.todo, plan.results, plan.cache
 
     today = datetime.now().strftime("%Y-%m-%d")
     budget = Budget(*spent_on(today, load_spend()))
-    tier_note = f" (Pass-1 triage: {triage_model} -> Pass-2 deep: {model})" if triage_model else f" with {model}"
-    print(f"[AI review] {cache_hits} cached, "
-          + (f"{repost_hits} reposts of cached reviews, " if repost_hits else "")
-          + f"{len(todo)} to review{tier_note} via {PROVIDER}."
-          + (f" Caps: {', '.join(f'{v:g} {k}' for k, v in budget.caps().items())}." if budget.caps() else ""))
+    _print_plan(plan, budget, model, triage_model)
 
     fresh, deferred = {}, set()
 
     def keep_review(job, result):
-        key = _url_key(job)
+        key = url_key(job)
         fresh[key] = result
         if key:
-            cache[key] = cache_entry(phash, result, job, jd_by_url.get(key) or "", triage_model)
+            cache[key] = cache_entry(phash, result, job, plan.jd_by_url.get(key) or "", triage_model)
 
     def spend_summary(failed):
         return {
             "time": datetime.now().strftime("%Y-%m-%d %H:%M"), "date": today, "provider": PROVIDER, "model": model,
             "triage_model": triage_model,
-            "reviewed": len(fresh), "failed": failed, "deferred": len(deferred), "cache_hits": cache_hits,
-            "repost_hits": repost_hits, **budget.totals(),
+            "reviewed": len(fresh), "failed": failed, "deferred": len(deferred), "cache_hits": plan.cache_hits,
+            "repost_hits": plan.repost_hits, **budget.totals(),
         }
 
     finished = False
     try:
         if todo:
-            _, deferred = _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, budget,
-                                       triage_model=triage_model, on_result=keep_review)
+            _, deferred = _run_reviews(todo, executable, model, profile, plan.jd_by_url, plan.salary_by_url,
+                                       budget, triage_model=triage_model, on_result=keep_review)
         finished = True
     finally:
         # Also on an error or Ctrl-C: the reviews that finished were paid for, so keep them and record the spend
-        _save_cache(cache, phash, changed=bool(fresh or repost_hits or cache_dirty), triage_model=triage_model)
+        save_cache(cache, phash, changed=bool(fresh or plan.cache_dirty), triage_model=triage_model)
         if not finished and due:
             _write_spend(spend_summary(failed=0))
     results.update(fresh)
     try:
         archive_postings(cache, enriched_path)
     except OSError as error:  # the archive only feeds --calibrate; never fail a run over it
-        print(f"[AI review] could not update the posting archive: {error}", file=sys.stderr)
+        log.warning(f"[AI review] could not update the posting archive: {error}")
 
-    kept, skipped, failed, hidden = _apply_results(matches, results, deferred, min_score)
+    kept, skipped, failed, hidden = apply_results(matches, results, deferred, min_score)
     summary = spend_summary(failed)
     if due:
         _write_spend(summary)
@@ -1320,6 +1381,7 @@ def reason_for_notion(job):
 
 
 if __name__ == "__main__":
+    setup_logging()
     with open(sys.argv[1], encoding="utf-8") as f:
         data = json.load(f)
     kept, skipped = review_matches(data["top_matches"], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 55)

@@ -6,18 +6,18 @@ and returned in the same shape, with description_ai already filled so
 scrape.py skips them.
 """
 import html
-import json
+import logging
 import re
-import sys
 import time
 import urllib.parse
-import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
 from job_search_pipeline.core.config import CFG
-from job_search_pipeline.scrape import HEADERS, clean_html
+from job_search_pipeline.core.http import get_json, get_text, log_failure
+from job_search_pipeline.core.log import setup_logging
+from job_search_pipeline.scrape import clean_html
 from job_search_pipeline.sources.filter import (
     FOREIGN_RE,
     LOOKBACK_DAYS,
@@ -27,6 +27,8 @@ from job_search_pipeline.sources.filter import (
     is_valid_salary,
     is_valid_title,
 )
+
+log = logging.getLogger("job_search_pipeline.sources.job_boards")
 
 _SOURCES_CFG = CFG["sources"]
 _TITLES_CFG = CFG["titles"]
@@ -72,18 +74,12 @@ _LOCAL_DISPLAY_NAME = _LOC_CFG["local_display_name"]
 _WWR_US_REGION_RE = re.compile(r'\b(usa|us|united states|north america|americas)\b', re.IGNORECASE)
 
 
-def _get_json(url, timeout=30):
-    req = urllib.request.Request(url, headers={'User-Agent': HEADERS['User-Agent'],
-                                               'Accept': 'application/json'})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+class PartialFetch(Exception):
+    """Some of a board's requests failed with `errors`; `jobs` holds what the others gave."""
 
-
-def _get_text(url):
-    req = urllib.request.Request(url, headers={'User-Agent': HEADERS['User-Agent'],
-                                               'Accept': 'application/rss+xml, application/xml'})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode('utf-8', errors='replace')
+    def __init__(self, jobs, errors):
+        super().__init__("; ".join(str(e) for e in errors))
+        self.jobs, self.errors = jobs, errors
 
 
 def _parse_date(value):
@@ -143,7 +139,7 @@ def _passes_filters(job):
 
 
 def fetch_remoteok():
-    data = _get_json(REMOTEOK_URL)
+    data = get_json(REMOTEOK_URL)
     jobs = []
     for item in data:
         if not isinstance(item, dict) or 'position' not in item:
@@ -186,7 +182,7 @@ def _structured_usd_salary(currency, raw_min, raw_max, period):
 
 
 def fetch_jobicy():
-    data = _get_json(JOBICY_URL)
+    data = get_json(JOBICY_URL)
     jobs = []
     for item in data.get('jobs', []):
         posted = _parse_date(item.get('pubDate'))
@@ -249,20 +245,24 @@ def _himalayas_job(item):
 
 
 def fetch_himalayas(terms=None):
-    """Search Himalayas once per search term, newest first, paging until postings fall out of the lookback."""
+    """Search Himalayas once per search term, newest first, paging until postings fall out of the lookback.
+    A failed request ends the search (the rest would go to the same struggling site) and raises PartialFetch."""
     jobs, seen = [], set()
     for term in terms or SEARCH_TERMS:
         for page in range(1, HIMALAYAS_MAX_PAGES + 1):
             query = urllib.parse.urlencode({"q": term, "country": "United States",
                                             "employment_type": "Full Time", "sort": "recent", "page": page})
-            items = _get_json(f"{HIMALAYAS_SEARCH_URL}?{query}").get('jobs') or []
-            time.sleep(HIMALAYAS_PAUSE_SECONDS)
-            for item in items:
-                job = _himalayas_job(item)
-                if job and job['url'] and job['url'] not in seen and _passes_filters(job):
-                    seen.add(job['url'])
-                    jobs.append(job)
-            oldest = min((int(i.get('pubDate') or 0) for i in items), default=0)
+            try:
+                items = get_json(f"{HIMALAYAS_SEARCH_URL}?{query}").get('jobs') or []
+                time.sleep(HIMALAYAS_PAUSE_SECONDS)
+                for item in items:
+                    job = _himalayas_job(item)
+                    if job and job['url'] and job['url'] not in seen and _passes_filters(job):
+                        seen.add(job['url'])
+                        jobs.append(job)
+                oldest = min((int(i.get('pubDate') or 0) for i in items), default=0)
+            except Exception as e:
+                raise PartialFetch(jobs, [e]) from e
             if len(items) < 20 or not _is_recent(datetime.fromtimestamp(oldest, UTC)):
                 break
     return jobs
@@ -306,14 +306,19 @@ def _wwr_job(item):
 
 
 def fetch_wwr():
-    jobs, seen = [], set()
+    """Every feed's eligible postings. The other feeds are still read when one fails; PartialFetch then says so."""
+    jobs, seen, errors = [], set(), []
     for feed in WWR_FEEDS:
-        root = ET.fromstring(_get_text(feed))
-        for item in root.iter('item'):
-            job = _wwr_job(item)
-            if job and job['url'] and job['url'] not in seen and _passes_filters(job):
-                seen.add(job['url'])
-                jobs.append(job)
+        try:
+            for item in ET.fromstring(get_text(feed)).iter('item'):
+                job = _wwr_job(item)
+                if job and job['url'] and job['url'] not in seen and _passes_filters(job):
+                    seen.add(job['url'])
+                    jobs.append(job)
+        except Exception as e:
+            errors.append(e)
+    if errors:
+        raise PartialFetch(jobs, errors)
     return jobs
 
 
@@ -364,13 +369,13 @@ def hn_empty_reason():
 
 def fetch_hn_whos_hiring():
     _hn_last_run["empty_reason"] = ""
-    hits = _get_json(HN_SEARCH_URL).get('hits', [])
+    hits = get_json(HN_SEARCH_URL).get('hits', [])
     thread = next((h for h in hits if h.get('title', '').lower().startswith('ask hn: who is hiring')), None)
     if not thread or not _is_recent(_parse_date(thread.get('created_at')), HN_THREAD_MAX_AGE_DAYS):
         _hn_last_run["empty_reason"] = f"no hiring thread from the last {HN_THREAD_MAX_AGE_DAYS} days"
         return []
 
-    item = _get_json(HN_ITEM_URL.format(thread['objectID']), timeout=60)
+    item = get_json(HN_ITEM_URL.format(thread['objectID']), timeout=60)
     jobs = []
     recent = 0
     for c in item.get('children', []):
@@ -444,13 +449,21 @@ def fetch_board_jobs(stats=None):
             all_jobs.extend(jobs)
             if stats is not None:
                 stats[key] = {"kept": len(jobs)}
+        except PartialFetch as e:
+            kept = f" part way, {len(e.jobs)} postings kept" if e.jobs else ""
+            for error in e.errors:
+                log_failure(log, f"{name}: fetch failed{kept}", error)
+            all_jobs.extend(e.jobs)
+            if stats is not None:
+                stats[key] = {"kept": len(e.jobs), "error": str(e)[:120]}
         except Exception as e:
-            print(f"  {name}: fetch failed: {e}", file=sys.stderr)
+            log_failure(log, f"{name}: fetch failed", e)
             if stats is not None:
                 stats[key] = {"kept": 0, "error": str(e)[:120]}
     return all_jobs
 
 
 if __name__ == "__main__":
+    setup_logging()
     for j in fetch_board_jobs():
         print(f"[{j['ats']}] {j['company']} | {j['title']} | {j['location']} | {j['salary']} | {j['url']}")

@@ -5,6 +5,7 @@ derived field (search terms, title patterns, local-metro patterns) in step, so t
 escaped regexes by hand.
 """
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -15,19 +16,11 @@ import textwrap
 
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR, load_env_files
+from job_search_pipeline.core.places import US_STATES as POSTING_STATES
 
-US_STATES = {
-    "AL": "alabama", "AK": "alaska", "AZ": "arizona", "AR": "arkansas", "CA": "california", "CO": "colorado",
-    "CT": "connecticut", "DE": "delaware", "DC": "district of columbia", "FL": "florida", "GA": "georgia",
-    "HI": "hawaii", "ID": "idaho", "IL": "illinois", "IN": "indiana", "IA": "iowa", "KS": "kansas",
-    "KY": "kentucky", "LA": "louisiana", "ME": "maine", "MD": "maryland", "MA": "massachusetts", "MI": "michigan",
-    "MN": "minnesota", "MS": "mississippi", "MO": "missouri", "MT": "montana", "NE": "nebraska", "NV": "nevada",
-    "NH": "new hampshire", "NJ": "new jersey", "NM": "new mexico", "NY": "new york", "NC": "north carolina",
-    "ND": "north dakota", "OH": "ohio", "OK": "oklahoma", "OR": "oregon", "PA": "pennsylvania",
-    "RI": "rhode island", "SC": "south carolina", "SD": "south dakota", "TN": "tennessee", "TX": "texas",
-    "UT": "utah", "VT": "vermont", "VA": "virginia", "WA": "washington", "WV": "west virginia",
-    "WI": "wisconsin", "WY": "wyoming", "PR": "puerto rico",
-}
+# Upper-case here, as people type them. Puerto Rico is a place to search from, though the rules that read postings
+# leave it out: "PR" in a title is as likely public relations
+US_STATES = {**{code.upper(): name for code, name in POSTING_STATES.items()}, "PR": "puerto rico"}
 # Postal codes, so "Round Rock, TX" typed into the comma-separated nearby list does not add "TX" as a local city
 US_STATE_CODES = set(US_STATES)
 US_STATE_NAMES = {*US_STATES.values(), "usa", "us", "united states"}
@@ -428,26 +421,29 @@ def _extend(parser, args, path):
         print(f"No config at {path} yet. Run `uv run job-search setup` first; the --add-* flags extend an "
               "existing one.")
         return 1
-    try:
-        with open(path, encoding="utf-8") as f:
-            config = json.load(f)
-    except (OSError, ValueError) as e:
-        print(f"Could not read {path}: {e}", file=sys.stderr)
-        return 1
-    try:
-        updated, notes = extend_config(config, _split(args.add_titles or ""), _split(args.add_skills or ""),
-                                       _split(args.add_nearby or ""))
-    except ValueError as e:
-        parser.error(str(e))
-    for note in notes:
-        print(note)
-    if args.dry_run:
-        print(json.dumps(updated, indent=2, ensure_ascii=False))
-        return 0
-    if updated == config:
-        print("Nothing to change.")
-        return 0
-    backup = save_config(path, updated)
+    from job_search_pipeline.core.locks import state_lock
+    # The sync saves its Callout id to the same file. A dry run writes nothing, not even the lock file
+    with contextlib.nullcontext() if args.dry_run else state_lock():
+        try:
+            with open(path, encoding="utf-8") as f:
+                config = json.load(f)
+        except (OSError, ValueError) as e:
+            print(f"Could not read {path}: {e}", file=sys.stderr)
+            return 1
+        try:
+            updated, notes = extend_config(config, _split(args.add_titles or ""), _split(args.add_skills or ""),
+                                           _split(args.add_nearby or ""))
+        except ValueError as e:
+            parser.error(str(e))
+        for note in notes:
+            print(note)
+        if args.dry_run:
+            print(json.dumps(updated, indent=2, ensure_ascii=False))
+            return 0
+        if updated == config:
+            print("Nothing to change.")
+            return 0
+        backup = save_config(path, updated)
     print(f"\nSaved {path} (previous version in {os.path.basename(backup)}).")
     print("Title and city changes need a full search to take effect; skill changes can be re-scored in seconds "
           "with `uv run job-search rescore`.")

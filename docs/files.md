@@ -21,7 +21,7 @@ job-search-pipeline/
 ├── AGENTS.md                 setup and contribution notes for AI coding agents (CLAUDE.md imports it)
 ├── config.example.json       every setting, with defaults; copy to config.json to start
 ├── candidate_profile.example.md
-├── pyproject.toml            package metadata, dependency ranges, ruff settings
+├── pyproject.toml            package metadata, dependency ranges, ruff and mypy settings
 └── uv.lock                   the exact dependency versions `uv sync`, cron and CI install
 ```
 
@@ -45,11 +45,11 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | `data/source_history.json` | One entry per fetching run (the last 90): each source's rows, rows kept, blocks and cooldowns, and the open matches, matches at the score bar and APPLY verdicts it brought. `job-search sources` reports on it. |
 | `data/digest_matches.json` | The match store (`paths.digest_store`): every open match of the last `html_digest.keep_days` days with when it was first and last seen, so the digest and the push notification know what is new. Kept even with the HTML page off. |
 | `data/throttle_state.json` | When LinkedIn, Glassdoor, ZipRecruiter or Google Jobs last blocked the pipeline and when its cooldown ends (`sources.block_cooldown_hours`); delete it to query a cooling site again on the next run. |
-| `config.calibrated.json` | Written by `--auto-calibrate` after replay verification against cached AI reviews, ignored by git; copy to `config.json` or pass `--auto-calibrate --apply`. |
+| `config.calibrated.json` | Written by `--auto-calibrate` after replay verification against cached AI reviews, ignored by git; copy to `config.json` or pass `--auto-calibrate --apply`, which keeps the previous version in `config.json.bak` and stops if the rules were edited meanwhile. |
 | [`workflows/`](../workflows) | Antigravity `run_workflow` scripts (`auto_calibrate_workflow.py` for parallel specialist rule tuning and `tiered_review_workflow.py` for two-stage agent fleet review). |
 | [`candidate_profile.example.md`](../candidate_profile.example.md) | Tracked template for the candidate profile. |
 | `candidate_profile.md` | Your own copy of the template, ignored by git; read by `review.py` during Stage 4 rubric grading. |
-| [`pyproject.toml`](../pyproject.toml) | Package metadata, the runtime dependency ranges and the `dev` group (ruff), the optional `job-search` command, and ruff settings. |
+| [`pyproject.toml`](../pyproject.toml) | Package metadata, the runtime dependency ranges and the `dev` group (ruff, mypy), the optional `job-search` command, and ruff and mypy settings. |
 | [`uv.lock`](../uv.lock) | The exact versions of every dependency, written by `uv lock`; `uv sync`, `run_job_search.sh` and CI install from it. |
 | [`tests/`](../tests) | Unit and regression tests, run against the generic `tests/fixtures/search_config.json`. |
 | [`docs/`](../docs) | These pages, and the README's image (`digest.png` is rendered from made-up data). |
@@ -78,6 +78,10 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`core/urls.py`](../job_search_pipeline/core/urls.py) | Canonical URL normalizer (strips tracking parameters, redundant `gh_jid`, and fragments). |
 | [`core/places.py`](../job_search_pipeline/core/places.py) | US state names and abbreviations, and large US cities, for the rules that read locations. |
 | [`core/blocklist.py`](../job_search_pipeline/core/blocklist.py) | Shared dedup state: `company\|title` role keys plus the URL and role blocklists used by every stage, and the delivery ledger (`data/delivered.json`) of roles written to some outputs but not yet all of them. |
+| [`core/types.py`](../job_search_pipeline/core/types.py) | The fields of a posting (`Job`), by the stage that adds them. |
+| [`core/descriptions.py`](../job_search_pipeline/core/descriptions.py) | Whether a posting's description was fetched (`jd_status`: ok, expired or failed, with the reason in `jd_detail`), also for rows saved with the older text markers. |
+| [`core/http.py`](../job_search_pipeline/core/http.py) | Plain GETs of job-board APIs and feeds, the headers every fetcher sends, and `log_failure` (a network error is one line, anything else keeps its traceback). |
+| [`core/log.py`](../job_search_pipeline/core/log.py) | Sets up `logging` to stderr for diagnostics; a command's own output is printed to stdout. |
 | [`core/errors.py`](../job_search_pipeline/core/errors.py) | The error that ends a command with a message when a saved state file is damaged. |
 | [`core/locks.py`](../job_search_pipeline/core/locks.py) | File locks for every way the pipeline is started: a run lock, so a second run (cron, `uv run job-search`, a side script) exits quietly while one is going, and a state lock around each write to the blocklists, applied companies, the match store, `data/notion_pending.json` and `config.json`'s `summary_block_id`. Both live next to the blocklist (`data/.pipeline_run.lock`, `data/.state.lock`). |
 | [`core/source_history.py`](../job_search_pipeline/core/source_history.py) | The per-run source history (`data/source_history.json`): each fetching run's rows, blocks and matches per source, and the report `job-search sources` prints. |

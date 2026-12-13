@@ -38,8 +38,8 @@ class _Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = os.path.join(tmp.name, "config.json")
         # No test may reach the network: each one sets its own reply
-        self.post = self.enterContext(patch.object(sync._session, "post", side_effect=AssertionError("live POST")))
-        self.get = self.enterContext(patch.object(sync._session, "get", side_effect=AssertionError("live GET")))
+        self.post = self.enterContext(patch.object(sync.session, "post", side_effect=AssertionError("live POST")))
+        self.get = self.enterContext(patch.object(sync.session, "get", side_effect=AssertionError("live GET")))
         self.enterContext(patch.dict(os.environ, {"JOB_PIPELINE_CONFIG": self.path, "NOTION_TOKEN": "ntn_test"}))
         os.environ.pop("NOTION_DATABASE_ID", None)
 

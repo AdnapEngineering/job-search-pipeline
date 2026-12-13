@@ -5,15 +5,16 @@ on each one through the ATS's public API (Ashby, Greenhouse, Lever) and puts the
 the feed. A role counts as first seen when it first shows up here, not when it was published, so roles already open
 when a company is added get looked at too; `posted` keeps the published date.
 """
+import logging
 import os
 import re
-import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from urllib.parse import quote, unquote
 
 from job_search_pipeline.core.config import atomic_write_json, get_path, load_state
+from job_search_pipeline.core.http import get_json, log_failure
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.scrape import (
     clean_html,
@@ -22,7 +23,8 @@ from job_search_pipeline.scrape import (
     workplace_note,
 )
 from job_search_pipeline.sources.filter import filter_reason
-from job_search_pipeline.sources.job_boards import _get_json
+
+log = logging.getLogger("job_search_pipeline.sources.watchlist")
 
 # Next to the other state files, like source_history.json: no new paths key to configure
 WATCHLIST_PATH = os.path.join(os.path.dirname(get_path("source_stats")), "watchlist.json")
@@ -68,7 +70,7 @@ def entry_key(entry):
 
 def _ashby_jobs(slug):
     jobs = []
-    for j in _get_json(f"https://api.ashbyhq.com/posting-api/job-board/{quote(slug)}").get("jobs") or []:
+    for j in get_json(f"https://api.ashbyhq.com/posting-api/job-board/{quote(slug)}").get("jobs") or []:
         if j.get("isListed") is False:
             continue
         places = [j.get("location"), *[p.get("location") for p in j.get("secondaryLocations") or []]]
@@ -86,12 +88,12 @@ def _greenhouse_jobs(slug):
              "posted": j.get("first_published") or j.get("updated_at"), "company": j.get("company_name"),
              "location": (j.get("location") or {}).get("name") or "", "remote": False,
              "description": j.get("content") or ""}
-            for j in _get_json(f"https://boards-api.greenhouse.io/v1/boards/{quote(slug)}/jobs?content=true").get("jobs") or []]
+            for j in get_json(f"https://boards-api.greenhouse.io/v1/boards/{quote(slug)}/jobs?content=true").get("jobs") or []]
 
 
 def _lever_jobs(slug, host="api.lever.co"):
     jobs = []
-    for j in _get_json(f"https://{host}/v0/postings/{quote(slug)}?mode=json"):
+    for j in get_json(f"https://{host}/v0/postings/{quote(slug)}?mode=json"):
         cats = j.get("categories") or {}
         created = j.get("createdAt")
         jobs.append({"id": j["id"], "title": j.get("text"), "url": j.get("hostedUrl"),
@@ -127,6 +129,7 @@ def _read_board(entry):
     try:
         return board_jobs(entry["ats"], entry["slug"]), ""
     except Exception as e:  # one unreadable board must not cost the others
+        log_failure(log, f"Watchlist: could not read {entry['name']}", e)
         return None, f"{type(e).__name__}: {e}"[:80]
 
 
@@ -147,7 +150,6 @@ def fetch_watchlist(stats=None):
             if roles is None:
                 if error:
                     failed.append(entry["name"])
-                    print(f"  Watchlist: could not read {entry['name']}: {error}", file=sys.stderr)
                 continue
             seen = entry.get("seen") or {}
             entry["seen"] = {r["id"]: seen.get(r["id"]) or now for r in roles}  # closed roles drop out

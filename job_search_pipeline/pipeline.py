@@ -1,10 +1,12 @@
 """End-to-end orchestrator: fetch, scrape, evaluate, AI review, .txt export / Obsidian / Notion sync, summary and notification."""
 import argparse
+import logging
 import os
 import subprocess
 import sys
 import time
 from datetime import UTC, datetime
+from typing import NamedTuple
 
 import requests
 
@@ -66,6 +68,8 @@ from job_search_pipeline.review import (
 )
 from job_search_pipeline.sources.filter import PREFILTER_RULES
 from job_search_pipeline.sources.watchlist import WATCHLIST_PATH
+
+log = logging.getLogger("job_search_pipeline.pipeline")
 
 FILTERED_JOBS = get_path("filtered_jobs")
 ENRICHED_JOBS = get_path("enriched_jobs")
@@ -140,7 +144,7 @@ def source_health(path=SOURCE_STATS_PATH):
                      if s.get("skipped_queries") else " (job-page cap reached)")
         parts.append(part)
         if s.get("error"):
-            warnings.append(f"{label} fetch failed: {s['error']}")
+            warnings.append(f"{label} fetch {'partly ' if s.get('kept') else ''}failed: {s['error']}")
         elif key in ("linkedin", "indeed", "glassdoor") and not cooling and s.get("raw", 0) == 0:
             warnings.append(f"{label} returned no rows at all (blocked, or jobspy needs an update?)")
     return {"line": "Sources (rows passed filters, before deduplication): " + " · ".join(parts), "warnings": warnings}
@@ -183,7 +187,7 @@ def send_notification(title: str, message: str, priority: int = PRIORITY_DEFAULT
         else:
             print(f"[Notification] HTTP {res.status_code} from {notify_url}")
     except requests.RequestException as e:
-        print(f"[Notification] Failed to send notification: {e}", file=sys.stderr)
+        log.warning(f"[Notification] Failed to send notification: {e}")
 
 
 def print_banner(step_name):
@@ -198,7 +202,7 @@ def run_step(step_name, cmd):
     status = "completed" if res.returncode == 0 else "failed"
     print(f"  {step_name}: {status} in {time.monotonic() - started:.0f}s")
     if res.returncode != 0:
-        print(f"Error during step '{step_name}' (exit code {res.returncode})", file=sys.stderr)
+        log.error(f"Error during step '{step_name}' (exit code {res.returncode})")
         return False
     return True
 
@@ -378,70 +382,80 @@ def track_matches(eval_results, synced_urls, exported_urls):
     return store, now
 
 
-def notify_results(eval_results, synced_urls, exported_urls, health, notion_enabled, min_score=80, digest_path=None,
-                   obsidian_urls=()):
-    top_matches = eval_results["top_matches"]
-    tally = match_tally(top_matches, min_score)
-    # Matches not flagged by track_matches (a caller that skips it) count as new, as before
-    new = [j for j in top_matches if j.get("new", True)]
-    new_at = match_tally(new, min_score)["at_threshold"]
-    manual_reviews = eval_results.get("manual_reviews", [])
-    ai_skipped = eval_results.get("ai_skipped", [])
-    location_filtered = eval_results.get("location_filtered", [])
-    warnings = health["warnings"] if health else []
-    review_skipped = eval_results.get("ai_review_skipped")
+def _new_matches(eval_results):
+    """Matches flagged new by track_matches. One it never saw (a caller that skips it) counts as new."""
+    return [j for j in eval_results["top_matches"] if j.get("new", True)]
 
+
+def _tally_lines(eval_results, synced_urls, exported_urls, notion_enabled, min_score, obsidian_urls):
+    """The notification's counts: what is open, what is new, what was written where and what was held or dropped."""
+    top_matches, new = eval_results["top_matches"], _new_matches(eval_results)
+    tally = match_tally(top_matches, min_score)
     lines = [f"{len(top_matches)} open match(es), {tally['at_threshold']} at {min_score}%+"
              + (f" ({len(synced_urls)} synced to Notion)." if notion_enabled else ".")]
     if top_matches and len(new) < len(top_matches):
         lines.append(f"{len(new)} new since the last run; {len(top_matches) - len(new)} still open from earlier runs."
                      if new else "Nothing new since the last run.")
-    if obsidian_urls:
-        lines.append(f"{len(obsidian_urls)} new note(s) added to Obsidian.")
-    if exported_urls:
-        lines.append(f"{len(exported_urls)} new match(es) exported to text file.")
     deferred = sum(1 for j in top_matches if j.get("review_deferred"))
-    if tally["held"] - deferred:
-        lines.append(f"{tally['held'] - deferred} held back: AI review failed, will retry next run.")
-    if deferred:
-        lines.append(f"{deferred} held back: AI review budget cap reached, will review next run.")
-    if tally["third_party"]:
-        lines.append(f"{tally['third_party']} from third-party posters (agency/recruiter/aggregator).")
-    if manual_reviews:
-        lines.append(f"{len(manual_reviews)} manual review(s) needed.")
-    if ai_skipped:
-        lines.append(f"{len(ai_skipped)} filtered out by AI review.")
-    if location_filtered:
-        lines.append(f"{len(location_filtered)} dropped for onsite/hybrid/ineligible location wording.")
-    if eval_results.get("ai_spend"):
-        lines.append(spend_line(eval_results["ai_spend"]))
-    if digest_path and not HTML_DIGEST_URL:
-        lines.append(f"Digest: {digest_path}")
-    if warnings or review_skipped:
-        lines.append("")
-        lines.extend(f"⚠️ {w}" for w in [*([review_skipped] if review_skipped else []), *warnings])
-    if new:
-        lines.extend(["", "Top Matches:" if len(new) == len(top_matches) else "New Matches:"])
-        for job in new[:NOTIFY_TOP_MATCHES]:
-            flag = " [third-party]" if job.get("third_party") else ""
-            lines.append(f"• {job.get('company', 'Unknown')} — {job.get('title', 'Role')} ({job.get('score', 0)}%){flag}")
+    counted = (
+        (len(obsidian_urls), "new note(s) added to Obsidian."),
+        (len(exported_urls), "new match(es) exported to text file."),
+        (tally["held"] - deferred, "held back: AI review failed, will retry next run."),
+        (deferred, "held back: AI review budget cap reached, will review next run."),
+        (tally["third_party"], "from third-party posters (agency/recruiter/aggregator)."),
+        (len(eval_results.get("manual_reviews", [])), "manual review(s) needed."),
+        (len(eval_results.get("ai_skipped", [])), "filtered out by AI review."),
+        (len(eval_results.get("location_filtered", [])), "dropped for onsite/hybrid/ineligible location wording."),
+    )
+    return lines + [f"{count} {what}" for count, what in counted if count]
 
+
+def _match_lines(eval_results):
+    """The notification's list of the top new matches, or nothing when there are none."""
+    new = _new_matches(eval_results)
+    if not new:
+        return []
+    lines = ["", "Top Matches:" if len(new) == len(eval_results["top_matches"]) else "New Matches:"]
+    for job in new[:NOTIFY_TOP_MATCHES]:
+        flag = " [third-party]" if job.get("third_party") else ""
+        lines.append(f"• {job.get('company', 'Unknown')} — {job.get('title', 'Role')} ({job.get('score', 0)}%){flag}")
+    return lines
+
+
+def _notification_title(eval_results, min_score, review_skipped, warnings):
     # Headers must stay ASCII: requests encodes them as latin-1
+    top_matches = eval_results["top_matches"]
+    at_threshold = match_tally(top_matches, min_score)["at_threshold"]
+    new_at = match_tally(_new_matches(eval_results), min_score)["at_threshold"]
     if not top_matches:
         title = "Job Search Complete: No Matches"
     elif new_at:
         title = f"Job Search: {new_at} New Match(es) at {min_score}%+"
-    elif tally["at_threshold"]:
-        title = f"Job Search: No New Matches at {min_score}%+ ({tally['at_threshold']} still open)"
+    elif at_threshold:
+        title = f"Job Search: No New Matches at {min_score}%+ ({at_threshold} still open)"
     else:
         title = f"Job Search: No New Matches at {min_score}%+ ({len(top_matches)} below)"
-    if review_skipped:
-        title += " (AI review skipped)"
-    if warnings:
-        title += " (source warning)"
+    return title + (" (AI review skipped)" if review_skipped else "") + (" (source warning)" if warnings else "")
+
+
+def notify_results(eval_results, synced_urls, exported_urls, health, notion_enabled, min_score=80, digest_path=None,
+                   obsidian_urls=()):
+    warnings = health["warnings"] if health else []
+    review_skipped = eval_results.get("ai_review_skipped")
+    lines = _tally_lines(eval_results, synced_urls, exported_urls, notion_enabled, min_score, obsidian_urls)
+    if eval_results.get("ai_spend"):
+        lines.append(spend_line(eval_results["ai_spend"]))
+    if digest_path and not HTML_DIGEST_URL:
+        lines.append(f"Digest: {digest_path}")
+    problems = [*([review_skipped] if review_skipped else []), *warnings]
+    if problems:
+        lines += ["", *(f"⚠️ {w}" for w in problems)]
+    lines += _match_lines(eval_results)
+
     # Nothing new and nothing wrong: still sent, so a silent run is noticed, but at low priority (no sound on ntfy)
-    priority = PRIORITY_HIGH if warnings or review_skipped else PRIORITY_DEFAULT if new else PRIORITY_LOW
-    send_notification(title, "\n".join(lines), priority=priority, click=HTML_DIGEST_URL if digest_path else "")
+    priority = PRIORITY_HIGH if problems else PRIORITY_DEFAULT if _new_matches(eval_results) else PRIORITY_LOW
+    send_notification(_notification_title(eval_results, min_score, review_skipped, warnings), "\n".join(lines),
+                      priority=priority, click=HTML_DIGEST_URL if digest_path else "")
 
 
 def step(name, enabled, skip_note="", banner_note="", banner=True):
@@ -462,7 +476,7 @@ def record_source_health(eval_results):
         eval_results["source_health"] = health
         print(health["line"])
         for w in health["warnings"]:
-            print(f"WARNING: {w}", file=sys.stderr)
+            log.warning(w)
     return health
 
 
@@ -513,18 +527,17 @@ def print_match_summary(eval_results, min_score):
         print(line)
 
 
-def run(args):
-    notion_active = not args.no_notion and bool(DEFAULT_DB_ID)
-    check_state_files(*([] if args.skip_fetch else [WATCHLIST_PATH]), *([PENDING_PATH] if notion_active else []))
-    # 1. Fetch and filter (a separate process; writes FILTERED_JOBS)
+def fetch_and_scrape(args):
+    """Stages 1 and 2, each in a process of its own: postings into FILTERED_JOBS, descriptions into ENRICHED_JOBS."""
     if step("Fetch & Filter", not args.skip_fetch, banner=False):
         run_stage_script(args, "Fetch & Filter", [sys.executable, "-m", "job_search_pipeline.sources.filter"])
-
-    # 2. Scrape job descriptions (a separate process; writes ENRICHED_JOBS)
     if step("Batch Scrape JDs", not args.skip_scrape, banner=False):
-        run_stage_script(args, "Batch Scrape JDs", [sys.executable, "-m", "job_search_pipeline.scrape", FILTERED_JOBS, ENRICHED_JOBS])
+        run_stage_script(args, "Batch Scrape JDs",
+                         [sys.executable, "-m", "job_search_pipeline.scrape", FILTERED_JOBS, ENRICHED_JOBS])
 
-    # 3. Rules and keyword score
+
+def evaluate_and_review(args):
+    """Stages 3 and 4: (evaluation results with the AI's verdicts applied, source health or None)."""
     print_banner("Evaluate Matches")
     started = time.monotonic()
     eval_results = evaluate_jobs(ENRICHED_JOBS, EVALUATED_JOBS)
@@ -533,30 +546,29 @@ def run(args):
     health = None if args.skip_fetch else record_source_health(eval_results)
     drop_blocklisted(eval_results)
 
-    # 4. AI review against candidate_profile.md
     if step("AI Review", not args.no_llm_review, " (--no-llm-review flag passed)", banner=False):
         # Job boards can mislabel the location; the employer's own posting is the reviewer's tiebreaker
         if found := annotate_employer_locations(eval_results["top_matches"], args.review_min_score):
             print(f"Read the employer's own posting location for {found} job-board match(es).")
         ai_review(eval_results, args.review_min_score, triage_model=args.triage_model)
-    matches = eval_results["top_matches"]
     print_match_summary(eval_results, args.min_score)
-    # Before direct links re-point job-board URLs: matches are attributed to a source by their fetched URL
-    if health is not None:
-        record_source_history(eval_results, args.min_score)
+    return eval_results, health
 
-    # Glassdoor (resolve_direct_hosts) links on roles about to be written point at the employer's posting
-    if resolve_direct_links(matches, args.min_score):
-        print("Re-pointed job-board links at the employer's posting (see [direct links] above).")
 
-    # 5. Export to .txt / Obsidian / Notion. Each output skips what it already wrote, and a role is
-    # blocklisted once every active output has it, so one that fails on one output is retried there next
-    # run without being written again to the others.
-    txt_path, vault = text_export_path(args), obsidian_vault(args)
+class Delivered(NamedTuple):
+    """The URLs each output wrote this run."""
+    txt: list
+    obsidian: list
+    notion: list
+
+
+def deliver(args, matches, txt_path, vault, notion_active):
+    """Stage 5: export to .txt / Obsidian / Notion. Each output skips what it already wrote, and a role is
+    blocklisted once every active output has it, so one that fails on one output is retried there next run
+    without being written again to the others."""
     active_sinks = {name for name, on in (("txt", txt_path), ("obsidian", vault), ("notion", notion_active)) if on}
     min_score = f" (Min Score: {args.min_score}%)"
     exported_urls, obsidian_urls, synced_urls = [], [], []
-
     if step("Export to Text File", bool(txt_path), banner_note=min_score):
         exported_urls = export_jobs_to_text(matches, txt_path, min_score=args.min_score,
                                             active_sinks=active_sinks)
@@ -567,12 +579,17 @@ def run(args):
     if step("Batch Sync to Notion", notion_active, notion_skip, min_score):
         synced_urls = sync_jobs_to_notion(matches, min_score=args.min_score, active_sinks=active_sinks)
         print(f"Successfully synced {len(synced_urls)} new prospect(s) to Notion.")
+    return Delivered(exported_urls, obsidian_urls, synced_urls)
 
-    # 6. Match store (what is new this run), HTML digest, Markdown summary and Notion / Obsidian run logs
-    store, now = track_matches(eval_results, synced_urls, [*exported_urls, *obsidian_urls])
+
+def write_reports(args, eval_results, delivered, vault, notion_active):
+    """The match store (what is new this run), HTML digest, Markdown summary and Notion / Obsidian run logs.
+    Returns the digest's path, or None when it is off."""
+    exported = [*delivered.txt, *delivered.obsidian]
+    store, now = track_matches(eval_results, delivered.notion, exported)
     digest_path = html_digest_path(args)
     if step("Write HTML Digest", bool(digest_path)):
-        write_digest(eval_results, synced_urls, [*exported_urls, *obsidian_urls], digest_path, min_score=args.min_score,
+        write_digest(eval_results, delivered.notion, exported, digest_path, min_score=args.min_score,
                      spend=eval_results.get("ai_spend"), store=store, now=now)
     if args.md_output:
         write_markdown(eval_results, args.md_output)
@@ -580,18 +597,35 @@ def run(args):
     notion_log = notion_active and not args.no_notion_log
     obsidian_log = bool(vault) and not args.no_obsidian_log
     # Record the run once, so the shared run history gets one entry however many logs are written
-    history = record_run(eval_results, synced_urls or obsidian_urls, args.min_score) if notion_log or obsidian_log else None
+    history = (record_run(eval_results, delivered.notion or delivered.obsidian, args.min_score)
+               if notion_log or obsidian_log else None)
     if step("Log Run Summary to Notion", notion_log):
-        log_run_summary_to_notion(eval_results, synced_urls, min_score=args.min_score, history=history)
+        log_run_summary_to_notion(eval_results, delivered.notion, min_score=args.min_score, history=history)
     if step("Log Run Summary to Obsidian", obsidian_log):
-        log_run_summary_to_obsidian(eval_results, obsidian_urls, min_score=args.min_score, history=history,
+        log_run_summary_to_obsidian(eval_results, delivered.obsidian, min_score=args.min_score, history=history,
                                     vault_path=vault)
+    return digest_path
 
-    # 7. Push notification
+
+def run(args):
+    notion_active = not args.no_notion and bool(DEFAULT_DB_ID)
+    check_state_files(*([] if args.skip_fetch else [WATCHLIST_PATH]), *([PENDING_PATH] if notion_active else []))
+    fetch_and_scrape(args)
+    eval_results, health = evaluate_and_review(args)
+    matches = eval_results["top_matches"]
+    # Before direct links re-point job-board URLs: matches are attributed to a source by their fetched URL
+    if health is not None:
+        record_source_history(eval_results, args.min_score)
+    # Glassdoor (resolve_direct_hosts) links on roles about to be written point at the employer's posting
+    if resolve_direct_links(matches, args.min_score):
+        print("Re-pointed job-board links at the employer's posting (see [direct links] above).")
+
+    vault = obsidian_vault(args)
+    delivered = deliver(args, matches, text_export_path(args), vault, notion_active)
+    digest_path = write_reports(args, eval_results, delivered, vault, notion_active)
     if not args.no_notify:
-        notify_results(eval_results, synced_urls, exported_urls, health, notion_enabled=notion_active,
-                       min_score=args.min_score, digest_path=digest_path, obsidian_urls=obsidian_urls)
-
+        notify_results(eval_results, delivered.notion, delivered.txt, health, notion_enabled=notion_active,
+                       min_score=args.min_score, digest_path=digest_path, obsidian_urls=delivered.obsidian)
     print("\nPipeline complete.")
 
 

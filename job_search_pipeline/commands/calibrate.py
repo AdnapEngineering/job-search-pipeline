@@ -29,8 +29,9 @@ from job_search_pipeline.commands.init_config import (
     REGEX_LIST,
     ROLE_GROUPS,
     STR_LIST,
-    _clean,
+    clean_value,
 )
+from job_search_pipeline.commands.setup import save_config
 from job_search_pipeline.core.config import (
     CFG,
     CONFIG_PATH,
@@ -39,6 +40,8 @@ from job_search_pipeline.core.config import (
     get_path,
     load_json,
 )
+from job_search_pipeline.core.descriptions import description_of
+from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.evaluate import (
     DROP_RULES,
@@ -51,11 +54,11 @@ from job_search_pipeline.review import (
     PROFILE_PATH,
     PROVIDER,
     VERDICTS,
-    _cli_path,
-    _cli_response,
-    _rescored,
+    cli_path,
+    cli_response,
     extract_json,
     priced_usd,
+    rescored,
 )
 
 REVIEW_MIN_SCORE = int(CFG["skills_and_scoring"]["min_review_score"])
@@ -142,11 +145,11 @@ def labeled_reviews(cache=None, jobs=None):
         result = entry.get("result") if isinstance(entry, dict) else None
         if not isinstance(result, dict) or result.get("triaged_out"):
             continue  # a Pass-1 triage skip is the cheap model's call on blockers only, not a graded label
-        result = _rescored(result)
+        result = rescored(result)
         job = by_url.get(normalize_url(url))
         if result.get("verdict") not in VERDICTS:
             continue
-        if job and (job.get("description_full") or job.get("description_ai")):
+        if job and description_of(job).text:
             labeled.append((job, result))
         else:
             missing += 1
@@ -344,7 +347,7 @@ def verify_proposal(base_all, prop_all, base_check, prop_check):
     return not reasons, reasons
 
 
-def _metrics_line(base, prop):
+def metrics_line(base, prop):
     return (f"APPLY drops {base['apply_drops']} -> {prop['apply_drops']} · "
             f"STRETCH drops {base['stretch_drops']} -> {prop['stretch_drops']} · "
             f"Uncaught SKIPs {base['uncaught_skips']} -> {prop['uncaught_skips']} · "
@@ -363,7 +366,7 @@ def apply_proposed_changes(base_cfg, reply):
         val = sec_obj[key]
         if val is None:
             continue
-        cleaned, issues = _clean(val, shape)
+        cleaned, issues = clean_value(val, shape)
         problems.extend(f"{section}.{key}: {p}" for p in issues)
         if cleaned is not None:
             updated.setdefault(section, {})[key] = cleaned
@@ -376,6 +379,30 @@ def apply_proposed_changes(base_cfg, reply):
                         for key in sec_obj if (section, key) not in CALIBRATE_FIELDS)
     rationale = [str(r).strip() for r in (reply.get("rationale") or []) if isinstance(r, str) and str(r).strip()]
     return updated, changed_keys, rationale, problems
+
+
+class ConfigChanged(RuntimeError):
+    """config.json was edited while a calibration ran, so what was verified is not what would be saved."""
+
+
+def save_calibrated(candidate_cfg, verified_from, changed_keys, path):
+    """Write the verified config to `path` and return the backup's path (None when nothing was replaced).
+
+    The agent takes minutes, so for config.json itself only `changed_keys` are laid over the file as it is now,
+    keeping edits made meanwhile. An edit to the rules the replay ran on raises ConfigChanged instead."""
+    if os.path.abspath(path) != os.path.abspath(CONFIG_PATH):
+        atomic_write_json(path, candidate_cfg, indent=2)
+        return None
+    with state_lock():
+        current = load_json(path, default=None if os.path.exists(path) else {})
+        if not isinstance(current, dict):
+            raise ConfigChanged(f"{path} can't be read any more")
+        if any(current.get(s) != verified_from.get(s) for s in {section for section, _ in CALIBRATE_FIELDS}):
+            raise ConfigChanged(f"the rules in {path} were edited while this ran")
+        for name in changed_keys:
+            section, key = name.split(".", 1)
+            current.setdefault(section, {})[key] = candidate_cfg[section][key]
+        return save_config(path, current)
 
 
 def replay_with_config(candidate_cfg, labeled):
@@ -421,7 +448,7 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
             "No rule changes needed.")
         return 0
 
-    executable = _cli_path(PROVIDER)
+    executable = cli_path(PROVIDER)
     if not executable:
         out(f"\n[Auto-Calibrate] The {CLI_NAMES[PROVIDER]} CLI for provider {PROVIDER!r} was not found.")
         return 1
@@ -442,7 +469,7 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
     out(f"\n[Auto-Calibrate · Stage 2] Proposing rule updates with {PROVIDER}"
         + (f" ({DEFAULT_MODEL})" if DEFAULT_MODEL else "") + "...")
     try:
-        reply_text, usage = _cli_response(executable, PROVIDER, DEFAULT_MODEL, prompt, timeout=AUTO_CALIBRATE_TIMEOUT)
+        reply_text, usage = cli_response(executable, PROVIDER, DEFAULT_MODEL, prompt, timeout=AUTO_CALIBRATE_TIMEOUT)
     except subprocess.TimeoutExpired:
         out(f"[Auto-Calibrate] CLI timed out after {AUTO_CALIBRATE_TIMEOUT}s.")
         return 1
@@ -471,9 +498,9 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
 
     for r in rationale:
         out(f"  • {r}")
-    out(f"  Replay results (all {len(labeled)}): {_metrics_line(baseline_all, proposed_all)}")
+    out(f"  Replay results (all {len(labeled)}): {metrics_line(baseline_all, proposed_all)}")
     if held:
-        out(f"  Replay results (holdout {len(held)}): {_metrics_line(baseline_check, proposed_check)}")
+        out(f"  Replay results (holdout {len(held)}): {metrics_line(baseline_check, proposed_check)}")
 
     if usage:
         usd = usage.get("usd") if usage.get("usd") is not None else priced_usd(usage)
@@ -487,8 +514,13 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
     out("  ✓ Verified: no new APPLY/STRETCH drops, and a gain on the " + ("holdout." if held else "same reviews."))
 
     target_path = os.path.abspath(CONFIG_PATH if apply_in_place else (output or DEFAULT_CALIBRATED_OUTPUT))
-    atomic_write_json(target_path, candidate_cfg, indent=2)
-    out(f"\nWrote calibrated config to {target_path}")
+    try:
+        backup = save_calibrated(candidate_cfg, raw_cfg, changed_keys, target_path)
+    except ConfigChanged as e:
+        out(f"  ✗ Not saved: {e}. Run --auto-calibrate again.")
+        return 1
+    out(f"\nWrote calibrated config to {target_path}"
+        + (f" (previous version in {os.path.basename(backup)})" if backup else ""))
     if target_path != os.path.abspath(CONFIG_PATH):
         out(f"Review the diff with `diff -u {os.path.relpath(CONFIG_PATH)} {os.path.relpath(target_path)}` "
             "or pass `--auto-calibrate --apply` to update config.json in place.")

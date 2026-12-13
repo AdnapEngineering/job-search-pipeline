@@ -98,8 +98,8 @@ class CalibrateTests(unittest.TestCase):
             out_path = os.path.join(tmp, "config.calibrated.json")
             lines = []
             with (patch.object(cal, "labeled_reviews", return_value=(labeled or self.labeled, 0)),
-                  patch.object(cal, "_cli_path", return_value="/bin/fake-cli"),
-                  patch.object(cal, "_cli_response", return_value=reply) as cli):
+                  patch.object(cal, "cli_path", return_value="/bin/fake-cli"),
+                  patch.object(cal, "cli_response", return_value=reply) as cli):
                 rc = cal.auto_calibrate(output=out_path, out=lines.append, **kwargs)
             saved = None
             if os.path.exists(out_path):
@@ -181,6 +181,37 @@ HOLDOUT_SET = (
     + [(job("Frontend Engineer", f"https://example.com/a{n}"), {"verdict": "apply"}) for n in range(3)]
     + [(job("Senior Frontend Engineer", f"https://example.com/t{n}"), {"verdict": "stretch"}) for n in range(3)]
 )
+
+
+class SaveCalibratedTests(unittest.TestCase):
+    """--apply writes to the config as it is when the agent finishes, not as it was when it started."""
+    BEFORE = {"titles": {"target_patterns": ["a"]}, "notion": {"database_id": "old"}}
+    CANDIDATE = {"titles": {"target_patterns": ["a", "b"]}, "notion": {"database_id": "old"}}
+
+    def save(self, on_disk):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(on_disk, f)
+            with patch.object(cal, "CONFIG_PATH", path):
+                try:
+                    backup = cal.save_calibrated(self.CANDIDATE, self.BEFORE, ["titles.target_patterns"], path)
+                finally:
+                    with open(path, encoding="utf-8") as f:
+                        self.saved = json.load(f)
+            with open(backup, encoding="utf-8") as f:
+                return json.load(f)
+
+    def test_edits_made_meanwhile_are_kept_and_the_old_file_backed_up(self):
+        edited = {**self.BEFORE, "notion": {"database_id": "new"}}
+        self.assertEqual(self.save(edited), edited)
+        self.assertEqual(self.saved, {"titles": {"target_patterns": ["a", "b"]}, "notion": {"database_id": "new"}})
+
+    def test_edited_rules_stop_the_save(self):
+        edited = {**self.BEFORE, "titles": {"target_patterns": ["c"]}}
+        with self.assertRaises(cal.ConfigChanged):
+            self.save(edited)
+        self.assertEqual(self.saved, edited)
 
 
 class HoldoutTests(unittest.TestCase):

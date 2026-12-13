@@ -15,18 +15,17 @@ Before the AI review, the same lookup records the location the employer's own po
 Israel-only role as "Illinois, USA"), and the JD text alone may never name the country.
 """
 import functools
-import json
+import logging
 import re
-import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 
 from job_search_pipeline.core.blocklist import company_key, load_blocklist
 from job_search_pipeline.core.config import CFG, get_path, load_json
-from job_search_pipeline.core.urls import normalize_url
-from job_search_pipeline.scrape import HEADERS
+from job_search_pipeline.core.http import get_json, log_failure
+from job_search_pipeline.core.urls import normalize_url, parse_url
 from job_search_pipeline.sources.filter import is_abroad
+
+log = logging.getLogger("job_search_pipeline.direct_links")
 
 RESOLVE_HOSTS = tuple(h.lower() for h in CFG["url_normalization"]["resolve_direct_hosts"])
 ATS_NAMES = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby"}
@@ -50,7 +49,7 @@ def needs_resolving(url):
 
 def board_from_url(url):
     """(ats, slug) for a Greenhouse, Lever or Ashby posting URL, else None."""
-    parsed = urllib.parse.urlparse(url or '')
+    parsed = parse_url(url)
     host, parts = parsed.netloc.lower(), [p for p in parsed.path.split('/') if p]
     if 'greenhouse.io' in host:
         board = urllib.parse.parse_qs(parsed.query).get('for', [None])[0]
@@ -100,12 +99,11 @@ def slug_guesses(company, site=None):
     return list(out.items())
 
 
-def _get_json(url, timeout=15):
-    req = urllib.request.Request(url, headers={'User-Agent': HEADERS['User-Agent'], 'Accept': 'application/json'})
+def _board_reply(url):
+    """The parsed reply of a board API, or None when there is no such board or it can't be read."""
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.load(r)
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return get_json(url, timeout=15)
+    except (OSError, ValueError):
         return None
 
 
@@ -139,16 +137,16 @@ def fetch_board(ats, slug):
     """[(title, url, location)] on one public board, or None when the board does not exist or can't be read."""
     q = urllib.parse.quote(slug)
     if ats == 'greenhouse':
-        data = _get_json(f'https://boards-api.greenhouse.io/v1/boards/{q}/jobs')
+        data = _board_reply(f'https://boards-api.greenhouse.io/v1/boards/{q}/jobs')
         jobs = data.get('jobs') if isinstance(data, dict) else None
         return None if jobs is None else [(j.get('title', ''), j.get('absolute_url', ''), greenhouse_location(j))
                                           for j in jobs if isinstance(j, dict)]
     if ats == 'lever':
-        data = _get_json(f'https://api.lever.co/v0/postings/{q}?mode=json')
+        data = _board_reply(f'https://api.lever.co/v0/postings/{q}?mode=json')
         return None if not isinstance(data, list) else [(j.get('text', ''), j.get('hostedUrl', ''), lever_location(j))
                                                          for j in data if isinstance(j, dict)]
     if ats == 'ashby':
-        data = _get_json(f'https://api.ashbyhq.com/posting-api/job-board/{q}')
+        data = _board_reply(f'https://api.ashbyhq.com/posting-api/job-board/{q}')
         jobs = data.get('jobs') if isinstance(data, dict) else None
         return None if jobs is None else [(j.get('title', ''), j.get('jobUrl', ''), ashby_location(j))
                                           for j in jobs if isinstance(j, dict)]
@@ -262,7 +260,7 @@ def annotate_employer_locations(jobs, min_score, resolver=None, enriched=None):
         try:
             _url, _note, location = resolver.lookup(probe)
         except Exception as e:  # a lookup failure must never block the review
-            print(f"[direct links] {job.get('company')}: {e}", file=sys.stderr)
+            log_failure(log, f"[direct links] {job.get('company')}", e)
             continue
         if location:
             job['employer_location'] = location
@@ -280,7 +278,7 @@ def resolve_direct_links(jobs, min_score, resolver=None, enriched=None):
         try:
             url, note = resolver.resolve(probe)
         except Exception as e:  # a lookup failure must never block the sync
-            print(f"[direct links] {job.get('company')}: {e}", file=sys.stderr)
+            log_failure(log, f"[direct links] {job.get('company')}", e)
             continue
         if url:
             job['board_url'], job['url'] = job['url'], url

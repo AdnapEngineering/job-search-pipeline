@@ -145,6 +145,15 @@ class GuidedSetupTest(unittest.TestCase):
         self.assertEqual(json.loads(out)["sources"]["search_terms"], ["Product Manager"])
         self.assertFalse(os.path.exists(self.path))
 
+    def test_a_dry_run_on_an_existing_config_takes_no_lock_and_changes_nothing(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"titles": {}}, f)
+        with patch("job_search_pipeline.core.locks.state_lock", side_effect=PermissionError("read-only data/")):
+            code, out = self.run_flags("--add-titles", "Product Manager", "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("Product Manager", out)
+        self.assertEqual(self.read_config(), {"titles": {}})
+
     def test_invalid_flags_exit_with_usage_error_and_write_nothing(self):
         cases = [
             ("--skills", "a, b, c"),

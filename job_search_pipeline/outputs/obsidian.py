@@ -4,14 +4,16 @@ Each match becomes `<vault>/<folder>/<Company> - <Title>.md` with YAML frontmatt
 Properties (and that Dataview or Bases can query like the Notion database). Each run also rewrites one
 run-summary note in the same folder. Nothing needs Obsidian to be running: the vault is a plain folder.
 """
+import logging
 import os
 import re
-import sys
 from datetime import UTC, datetime
 
 from job_search_pipeline.core.blocklist import record_delivered, select_new_matches
 from job_search_pipeline.core.config import CFG, atomic_write_text
 from job_search_pipeline.evaluate import skip_reason
+
+log = logging.getLogger("job_search_pipeline.outputs.obsidian")
 
 _OBSIDIAN_CFG = CFG["obsidian"]
 
@@ -91,10 +93,10 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, a
     your edits to it (status, notes) are never lost. Each written role is recorded at once, so later runs only
     add new ones; with other `active_sinks` (this run's outputs) it is blocklisted once they have it too."""
     if not vault_path:
-        print("Skipping Obsidian export: no obsidian.vault_path (or OBSIDIAN_VAULT) configured.", file=sys.stderr)
+        log.warning("Skipping Obsidian export: no obsidian.vault_path (or OBSIDIAN_VAULT) configured.")
         return []
     if not os.path.isdir(vault_path):
-        print(f"Skipping Obsidian export: vault folder {vault_path} does not exist.", file=sys.stderr)
+        log.warning(f"Skipping Obsidian export: vault folder {vault_path} does not exist.")
         return []
 
     candidates = select_new_matches(evaluated_jobs, min_score, sink=SINK)
@@ -106,7 +108,7 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, a
     try:
         os.makedirs(target, exist_ok=True)
     except OSError as e:
-        print(f"Skipping Obsidian export: cannot create {target}: {e}", file=sys.stderr)
+        log.warning(f"Skipping Obsidian export: cannot create {target}: {e}")
         return []
 
     written = []
@@ -116,7 +118,7 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, a
         try:
             created = _write_new(os.path.join(target, f"{name}.md"), build_note(job))
         except OSError as e:
-            print(f"{prefix} Could not write note {name!r}: {e}", file=sys.stderr)
+            log.warning(f"{prefix} Could not write note {name!r}: {e}")
             continue
         written.append(job)
         record_delivered([job], SINK, active_sinks)
@@ -197,7 +199,7 @@ def log_run_summary_to_obsidian(eval_results, written_urls, min_score=65, histor
     try:
         atomic_write_text(path, build_summary(eval_results, written_urls, min_score=min_score, history=history))
     except OSError as e:
-        print(f"[Obsidian Log] Could not write {path}: {e}", file=sys.stderr)
+        log.warning(f"[Obsidian Log] Could not write {path}: {e}")
         return None
     print(f"[Obsidian Log] Run summary written to {path}.")
     return path
