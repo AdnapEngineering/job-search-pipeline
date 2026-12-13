@@ -82,7 +82,7 @@ The check may warn that optional AI features are missing; that is fine for this 
 
 The starter matches the title phrases you entered (a longer title still matches: "Product Manager" finds "Senior Product Manager", and "Full Stack", "Front End" and "Back End" match every spelling) and scores jobs by your skills. It searches remote roles, plus local roles if you entered a city; remote roles restricted to other states or time zones are not automatically excluded. Some default sources focus on software jobs, so coverage varies by career, and the filters reject jobs requiring security clearance or a foreign language by default.
 
-Few or no matches on a first run is common. The run prints the rules that dropped the most postings, and `uv run job-search --explain 'URL'` traces any posting through every rule. The usual fixes are more title spellings and more skills (6-10 specific ones find far more than 3), which setup adds to your existing config without hand-editing:
+Few or no matches on a first run is common. The run prints the rules that dropped the most postings, and `uv run job-search --explain 'URL'` traces any posting through every rule. The usual fixes are more title spellings and more skills (6-10 specific ones find far more than 3), which setup adds to your existing config without hand-editing. [Which settings let more or fewer jobs through](docs/configuration.md#which-settings-let-more-or-fewer-jobs-through) explains what each empty setting does:
 
 ```bash
 uv run job-search setup --add-titles "Software Engineer Full Stack, Product Engineer"
