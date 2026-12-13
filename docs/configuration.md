@@ -42,6 +42,7 @@ Alternatively, copy `config.example.json` and edit it, or use `--init-config` to
 ### Location rules
 
 - Set `home_states` (e.g. `["CO"]`) and `home_timezones` (any of `eastern`, `central`, `mountain`, `pacific`) to drop remote roles restricted to other states or zones ("Remote - TX", "must reside in MA, IN, or TX", "must be located in the Eastern time zone") before the LLM review. Both rules are off while the lists are empty.
+- A feed location that is missing, or only names your country ("United States"), doesn't decide anything: the role is kept only when the posting itself says it is remote or in your metro. An employer's own workplace type (remote, hybrid, on-site) outranks remote wording in the text.
 - `foreign_places` (countries, regions, provinces) rules out a feed location or title that names one and not your country, JD residency wording ("remote within Canada", "anywhere in Australia") and a JD `Location:` line. `foreign_cities` only rules out a JD `Location:` line, since a city name alone can be a town in your country (Dublin, OH). Entries are lower-case regex fragments matched as whole words.
 - `local_metro_exclude_patterns` drops a city in your metro's name that is in another state.
 - If you're searching from outside the US: both foreign lists default to a US-based search (shown in the template). Set `allowed_country_pattern` and `country_token_pattern` to your own country and replace both lists.

@@ -159,6 +159,16 @@ def _path_parts(path):
     return path.strip('/').split('/')
 
 
+_WORKPLACE_TYPES = {'remote': 'Remote', 'hybrid': 'Hybrid', 'onsite': 'On-site', 'on-site': 'On-site'}
+
+
+def workplace_note(workplace_type):
+    """A 'Workplace: ...' line from a board's structured workplace type, or ''. The text often never says whether a
+    role is remote, and a feed location of just "United States" doesn't either."""
+    kind = _WORKPLACE_TYPES.get(str(workplace_type or '').strip().lower())
+    return f"\n\nWorkplace: {kind}" if kind else ''
+
+
 async def _fetch_ashby(session, url, parsed, company):
     if 'ashbyhq.com' not in parsed.netloc.lower():
         return None
@@ -173,7 +183,7 @@ async def _fetch_ashby(session, url, parsed, company):
         if job_id in (item.get('id') or '').lower() or job_id in (item.get('jobUrl') or '').lower():
             desc = clean_html(item.get('descriptionHtml') or item.get('descriptionPlain') or '')
             if desc:
-                return desc
+                return desc + workplace_note(item.get('workplaceType') or ('remote' if item.get('isRemote') is True else None))
     return None
 
 
@@ -194,7 +204,7 @@ async def _fetch_lever(session, url, parsed, company):
     if not data:
         return None
     full_desc = lever_description(data)
-    return full_desc if len(full_desc.strip()) > _MIN_API_DESC_LEN else None
+    return full_desc + workplace_note(data.get('workplaceType')) if len(full_desc.strip()) > _MIN_API_DESC_LEN else None
 
 
 def _greenhouse_board_and_job(url, parsed, company):

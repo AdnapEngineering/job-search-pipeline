@@ -45,6 +45,50 @@ class LocationTests(unittest.TestCase):
             with self.subTest(loc=loc):
                 self.assertEqual(ff.is_valid_location(loc), want)
 
+    def test_a_location_of_just_the_home_country_is_left_to_the_posting(self):
+        for loc in ("United States", "US", "U.S.A.", "United States of America", "US; USA"):
+            with self.subTest(loc=loc):
+                self.assertTrue(ff.is_valid_location(loc))
+        for loc in ("New York, United States", "Canada", "United States; Canada", "Houston, US"):
+            with self.subTest(loc=loc):
+                self.assertFalse(ff.names_only_home_country(loc))
+                self.assertFalse(ff.is_valid_location(loc))
+        with unittest.mock.patch.object(ff, "ALLOW_REMOTE", False):
+            self.assertFalse(ff.is_valid_location("United States"))
+
+    def test_a_country_only_role_needs_the_posting_to_say_remote(self):
+        jd = "Build product features in React and TypeScript with a small team, from design to launch. " * 4
+        job = {"title": "Senior Frontend Engineer", "company": "Acme", "location": "United States", "url": "https://x.co/1"}
+        def rejected_by(text, **extra):
+            _, rejection = ev.evaluate_job_traced({**job, **extra, "description_ai": text, "description_full": text})
+            return (rejection or {}).get("rejected_by")
+        self.assertEqual(rejected_by(jd), "jd_location")
+        self.assertNotIn(rejected_by(jd + "\n\nWorkplace: Remote"), ("jd_location", "location"))
+        self.assertNotIn(rejected_by(jd + "This role is fully remote."), ("jd_location", "location"))
+        # The employer's own workplace type outranks a passing mention of remote work
+        self.assertEqual(rejected_by(jd + "We are a remote-first company.\n\nWorkplace: Hybrid"), "jd_location")
+        # ... and a passing mention of hybrid work, but not a foreign-only restriction
+        hybrid = jd + "Teams near our offices enjoy a hybrid work environment."
+        self.assertNotIn(rejected_by(hybrid + "\n\nWorkplace: Remote"), ("jd_location", "location"))
+        self.assertEqual(rejected_by(hybrid), "jd_location")
+        self.assertEqual(rejected_by(jd + "You must be based in Canada.\n\nWorkplace: Remote"), "jd_location")
+
+    def test_the_workplace_line_does_not_change_the_jd_key(self):
+        jd = "Build product features in React and TypeScript with a small team, from design to launch. " * 8
+        job = {"title": "Senior Frontend Engineer", "description_full": jd}
+        self.assertTrue(ev.jd_key(job))
+        self.assertEqual(ev.jd_key({**job, "description_full": jd + "\n\nWorkplace: Remote"}), ev.jd_key(job))
+
+
+class SalaryTests(unittest.TestCase):
+    def test_only_the_postings_own_band_is_held_to_the_floor(self):
+        with unittest.mock.patch.object(ff, "MIN_SALARY", 150000.0):
+            # The feed's title-wide market estimate, the same for every company
+            self.assertTrue(ff.is_valid_salary({"salary": {"p25": 105997, "median": 116709, "p75": 122374, "n": 352}}))
+            self.assertTrue(ff.is_valid_salary({"salary": None}))
+            self.assertTrue(ff.is_valid_salary({"salary": {"min": 120000, "max": 160000}}))
+            self.assertFalse(ff.is_valid_salary({"salary": {"min": 100000, "max": 140000}}))
+
 
 class TitleTests(unittest.TestCase):
     def test_title_filter(self):

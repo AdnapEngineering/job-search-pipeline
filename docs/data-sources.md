@@ -9,7 +9,7 @@ The endpoints each source uses, with `curl` commands for looking at their live r
 - Project: [Riley-Dorrington/job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator) (MIT): the multithreaded ETL that scrapes the ATS boards daily. Its output is published to [Riley-Dorrington/job-board-data](https://github.com/Riley-Dorrington/job-board-data), which this pipeline reads.
 - Manifest URL: `https://riley-dorrington.github.io/job-board-data/data/chunks/jobs_manifest.json`
 - Chunk base URL: `https://riley-dorrington.github.io/job-board-data/data/chunks/`
-- Contents: gzipped JSON chunks, updated daily (`jobs_chunk_0.json.gz`, `jobs_chunk_1.json.gz`, ...) holding about 1.3 million postings scraped directly from company ATS boards (Workday, iCIMS, Greenhouse, Paylocity, Lever, BambooHR, Ashby, Workable and Join). It only covers the companies the aggregator knows about, so some postings on those ATSs are missing, and ATSs outside that list (SmartRecruiters, JazzHR, UKG, Dover, ...) are not covered at all. Rows carry title, company, location and link but no description; Stage 2 fetches that.
+- Contents: gzipped JSON chunks, updated daily (`jobs_chunk_0.json.gz`, `jobs_chunk_1.json.gz`, ...) holding about 1.3 million postings scraped directly from company ATS boards (Workday, iCIMS, Greenhouse, Paylocity, Lever, BambooHR, Ashby, Workable and Join). It only covers the companies the aggregator knows about, so some postings on those ATSs are missing, and ATSs outside that list (SmartRecruiters, JazzHR, UKG, Dover, ...) are not covered at all. Rows carry title, company, location and link but no description; Stage 2 fetches that. Some rows also carry pay figures (`p25`, `median`, `p75`, `n`). Those are market estimates for the job title, not the posting's pay, so the pay floor ignores them.
 - Caching: the feed publishes one snapshot a day, so Stage 1 saves the rows that pass its filters (plus the ATS index used to re-point LinkedIn/Indeed reposts) in `data/github_feed_cache.json` (path `paths.github_feed_cache`). Later runs fetch only the manifest and reuse that result while its `last_updated` and your `config.json` are unchanged. A new snapshot, any config edit or a run where a chunk failed to download pulls the full feed again; deleting the file forces it.
 
 <details>
@@ -201,7 +201,7 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
      "https://<company>.bamboohr.com/careers/<job_id>/detail" \
      | jq '.result.jobOpening | {jobOpeningName, location, locationType, description}'
    ```
-   - `locationType` (`0` on-site, `1` remote, `2` hybrid) is added to the description as a `Workplace: ...` line. Many BambooHR rows reach the feed with no location and a JD that never says "remote", so without it the `jd_location` rule would drop remote roles.
+   - `locationType` (`0` on-site, `1` remote, `2` hybrid) is added to the description as a `Workplace: ...` line. Many BambooHR rows reach the feed with no location and a JD that never says "remote", so without it the `jd_location` rule would drop remote roles. Ashby and Lever's `workplaceType` is added the same way.
 
 5. **Workday CXS API**
    - URL pattern: `https://{tenant}.wd1.myworkdayjobs.com/wday/cxs/{tenant}/{site}/job/{job_slug}`

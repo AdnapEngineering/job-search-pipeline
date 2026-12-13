@@ -31,6 +31,7 @@ from job_search_pipeline.sources.filter import (
     is_local_metro,
     is_recent,
     names_foreign_place,
+    names_only_home_country,
     title_reject_reason,
 )
 
@@ -145,11 +146,25 @@ def foreign_remote_match(text):
     return None
 
 
+# The line scrape.workplace_note adds from the employer's own workplace field
+_WORKPLACE_LINE_RE = re.compile(r'^Workplace: (Remote|Hybrid|On-site)\b', re.MULTILINE)
+
+
 def jd_location_ok(text):
-    """For jobs with no feed location: accept only if the JD itself says eligible remote or local metro."""
-    if (_JD_LOCAL_METRO_RE and _JD_LOCAL_METRO_RE.search(text)) or JD_US_REMOTE_RE.search(text):
+    """For jobs with no feed location, or only the home country: accept only if the JD itself says eligible remote
+    or local metro. A workplace type the employer set outranks remote or hybrid wording elsewhere in the text."""
+    if _JD_LOCAL_METRO_RE and _JD_LOCAL_METRO_RE.search(text):
         return True
-    if foreign_remote_match(text) or JD_HYBRID_ONSITE_RE.search(text):
+    workplace = _WORKPLACE_LINE_RE.search(text)
+    if workplace and workplace.group(1) != 'Remote':
+        return False
+    if JD_US_REMOTE_RE.search(text):
+        return True
+    if foreign_remote_match(text):
+        return False
+    if workplace:
+        return True
+    if JD_HYBRID_ONSITE_RE.search(text):
         return False
     return bool(_JD_GENERIC_REMOTE_RE.search(text))
 
@@ -632,7 +647,7 @@ def _location_reject_reason(job, title, loc):
     if foreign and not US_PATTERN.search(loc):
         return f'names "{foreign.group(0)}" (location.foreign_places) and not the home country'
     remote_or_local = (job.get('remote') is True or 'remote' in loc or 'anywhere' in loc or is_local_metro(loc))
-    if loc.strip() not in UNSPECIFIED_LOCATIONS and not remote_or_local:
+    if not (loc.strip() in UNSPECIFIED_LOCATIONS or names_only_home_country(loc) or remote_or_local):
         return f'"{loc}" is neither remote nor in location.local_metro_patterns'
     return ''
 
@@ -830,7 +845,7 @@ DROP_RULES = {
     "title": "Title rules (titles.*)",
     "location": "Feed location neither remote nor local metro (location.*)",
     "foreign_url": "Description not fetched and the URL names a foreign place",
-    "jd_location": "No feed location and the JD names no eligible remote or local work",
+    "jd_location": "No feed location (or only the country) and the JD names no eligible remote or local work",
     "hard_exclude_skills": "Required skill in skills_and_scoring.hard_exclude_skills",
     "avoid_keywords": "Required tech in skills_and_scoring.avoid_keywords",
     "conditional_require_any": "skills_and_scoring.conditional_require_any",
@@ -917,9 +932,11 @@ def _evaluate(job, gate, breakdown):
              if names_foreign_place(url_words) else '')
         return {"category": "Manual Review", "score": 0, "reason": "Failed scrape / missing description"}
 
-    # No feed location: keep only when the JD itself says eligible remote or local metro
-    location_unknown = loc.strip() in UNSPECIFIED_LOCATIONS and job.get('remote') is not True
-    gate("jd_location", "no feed location, and the JD states no US-remote or local-metro work"
+    # No feed location, or just the country: keep only when the JD itself says eligible remote or local metro
+    country_only = names_only_home_country(loc)
+    location_unknown = (country_only or loc.strip() in UNSPECIFIED_LOCATIONS) and job.get('remote') is not True
+    gate("jd_location", ("feed location is only the country" if country_only else "no feed location")
+         + ", and the JD states no US-remote or local-metro work"
          if location_unknown and not jd_location_ok(job.get('description_full') or job.get('description_ai') or '')
          else '')
 
@@ -958,7 +975,9 @@ _JD_KEY_SKIP, _JD_KEY_LEN, _JD_KEY_MIN = 200, 800, 300
 def jd_key(job):
     """'jd:<hash>|<title key>' identifying a posting by its JD text and title, so the same role posted under
     another company name (a brand vs its parent, an ATS slug, a reposter) still matches. '' for short JDs."""
-    text = re.sub(r'[^a-z0-9]', '', (job.get('description_full') or job.get('description_ai') or '').lower())
+    text = job.get('description_full') or job.get('description_ai') or ''
+    # The workplace line is ours, not the posting's: a copy from a source without one must hash the same
+    text = re.sub(r'[^a-z0-9]', '', _WORKPLACE_LINE_RE.sub('', text).lower())
     title = role_key('x', job.get('title')).partition('|')[2]
     if len(text) < _JD_KEY_MIN or not title:
         return ''
