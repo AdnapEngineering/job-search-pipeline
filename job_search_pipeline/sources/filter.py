@@ -26,6 +26,7 @@ from job_search_pipeline.core.config import (
     get_path,
     load_json,
 )
+from job_search_pipeline.core.places import US_STATES
 from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
 
 _SOURCES_CFG = CFG["sources"]
@@ -55,6 +56,21 @@ US_PATTERN = re.compile(_LOC_CFG["allowed_country_pattern"])
 def names_foreign_place(text):
     """True when lower-case `text` names a foreign place and not the home country."""
     return bool(FOREIGN_RE.search(text)) and not US_PATTERN.search(text)
+
+
+# A state's name, or its code after a comma. "IN" and "DE" are left out: "Bengaluru, IN" and "Berlin, DE" are countries.
+_US_STATE_RE = re.compile(
+    r'\b(?:' + '|'.join(US_STATES.values()) + r')\b|,\s*(?:' + '|'.join(s for s in US_STATES if s not in ('in', 'de')) + r')\b')
+
+
+def is_abroad(loc):
+    """True when a posting's location is in another country, including one given only as a foreign city. A home-country
+    namesake ("Dublin, OH") or a list that also names the home country, a state or the local metro is not abroad."""
+    loc = (loc or '').lower()
+    if names_foreign_place(loc):
+        return True
+    return bool(FOREIGN_CITY_RE.search(loc)) and not (
+        US_PATTERN.search(loc) or _US_STATE_RE.search(loc) or is_local_metro(loc))
 
 _EXCLUDE_TECH_PATTERNS = compile_regex_list(_TITLES_CFG["exclude_tech_patterns"])
 
@@ -235,9 +251,9 @@ def _index_rank(job):
     """How well an ATS posting's location suits a job-board row that passed the location rules: 2 when it passes them
     too, 1 when it doesn't (the feed often gives only an office), 0 when it is abroad."""
     loc = job.get('location') or ''
-    if is_valid_location(loc, job.get('remote') is True):
-        return 2
-    return 0 if names_foreign_place(loc.lower()) else 1
+    if is_abroad(loc):  # first: "Remote - Bengaluru" passes the location rules, which only know countries
+        return 0
+    return 2 if is_valid_location(loc, job.get('remote') is True) else 1
 
 
 def _ats_index_rows(jobs):

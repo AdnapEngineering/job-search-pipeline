@@ -1,4 +1,4 @@
-"""US state names by postal abbreviation, for rules that read locations."""
+"""US state names by postal abbreviation, and large US cities, for rules that read locations."""
 US_STATES = {
     'al': 'alabama', 'ak': 'alaska', 'az': 'arizona', 'ar': 'arkansas', 'ca': 'california', 'co': 'colorado',
     'ct': 'connecticut', 'de': 'delaware', 'fl': 'florida', 'ga': 'georgia', 'hi': 'hawaii', 'id': 'idaho',
@@ -11,3 +11,14 @@ US_STATES = {
     'ut': 'utah', 'vt': 'vermont', 'va': 'virginia', 'wa': 'washington', 'wv': 'west virginia',
     'wi': 'wisconsin', 'wy': 'wyoming', 'dc': 'district of columbia',
 }
+
+# Cities postings name without a state. Ones that are also everyday or product words ("mobile", "phoenix") are left out.
+US_CITIES = (
+    'new york city', 'nyc', 'brooklyn', 'manhattan', 'san francisco', 'sf', 'bay area', 'silicon valley', 'los angeles',
+    'san diego', 'san jose', 'oakland', 'palo alto', 'mountain view', 'menlo park', 'sunnyvale', 'santa clara',
+    'santa monica', 'sacramento', 'seattle', 'bellevue', 'portland', 'denver', 'boulder', 'salt lake city', 'las vegas',
+    'austin', 'dallas', 'houston', 'san antonio', 'chicago', 'detroit', 'minneapolis', 'milwaukee', 'indianapolis',
+    'columbus', 'cleveland', 'cincinnati', 'pittsburgh', 'philadelphia', 'boston', 'baltimore', 'washington dc',
+    'washington d.c.', 'arlington', 'atlanta', 'charlotte', 'raleigh', 'nashville', 'miami', 'orlando', 'tampa',
+    'st. louis', 'st louis', 'kansas city', 'new orleans',
+)

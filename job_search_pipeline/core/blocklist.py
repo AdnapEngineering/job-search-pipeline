@@ -12,7 +12,7 @@ import re
 
 from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
 from job_search_pipeline.core.locks import state_lock
-from job_search_pipeline.core.places import US_STATES
+from job_search_pipeline.core.places import US_CITIES, US_STATES
 from job_search_pipeline.core.urls import normalize_url, normalize_url_list
 
 BLOCKLIST_PATH = get_path("blocklist")
@@ -31,14 +31,16 @@ _TITLE_NOISE_RE = re.compile(r'\b(remote|hybrid|united states|usa|us|anywhere)\b
 _TITLE_BRACKETS_RE = re.compile(r'\(([^)]*)\)|\[([^\]]*)\]')
 # Words that make a bracketed part of a title a note on place, arrangement or job type. Boards add and drop those
 # freely, while anything else in brackets ("Growth", "L3", "TypeScript") can be what tells two openings apart.
+# Phrases come before the state codes and words they start with: "in-office" before "in".
 _BRACKET_NOTE_WORD_RE = re.compile(
-    r"\b(?:" + "|".join(sorted((*US_STATES, *US_STATES.values()), key=len, reverse=True))
-    + r"|remote(?:ly)?|hybrid|on-?site|on site|in-?office|in office|eligible|friendly|first|fully|100%|based|preferred"
+    r"\b(?:on[- ]?site|in[- ]?office|in[- ]person|contract[- ]to[- ](?:hire|perm(?:anent)?)|"
+    + "|".join(re.escape(p) for p in sorted((*US_CITIES, *US_STATES, *US_STATES.values()), key=len, reverse=True))
+    + r"|remote(?:ly)?|hybrid|eligible|friendly|first|fully|100%|based|preferred"
     r"|united states|usa|us|america|anywhere|nationwide|multiple|various|locations?|opportunity|position|role|only|within|from|and|the"
-    r"|full-?\s?time|part-?\s?time|permanent|contract(?:or)?|contract-to-hire|temporary|employee|w2|c2c|1099"
+    r"|full-?\s?time|part-?\s?time|permanent|contract(?:or)?|temporary|employee|w2|c2c|1099"
     r"|all genders|[mfwdxh](?:/[mfwdxh])+|eastern|central|mountain|pacific|est|cst|mst|pst|et|ct|mt|pt|time|zones?)(?!\w)")
 _CITY_STATE_RE = re.compile(r"[a-z .'-]+,\s*(?:" + "|".join((*US_STATES, *US_STATES.values())) + r")(?:,?\s*(?:usa?|united states))?")
-_REQUISITION_RE = re.compile(r'(?:req\w*|job|id|jr|r)?[\s#:.-]*\d{4,}')
+_REQUISITION_RE = re.compile(r'[\s#]*(?:(?:req\w*|job|id|jr|r|no|number)[\s#:.-]*){0,3}\d{4,}')
 _SENIOR_ABBREV_RE = re.compile(r'\bsr\b\.?')
 _NON_ALNUM_RE = re.compile(r'[^a-z0-9]')
 _COMPANY_ALIASES = {
@@ -289,11 +291,17 @@ _WORD_BREAK_RE = re.compile(r"[\W_]+")
 _APOSTROPHE_RE = re.compile(r"['’]")
 
 
+def _rekeyed(stored: dict[str, str]) -> dict[str, str]:
+    """The stored applied list keyed afresh from its names, so changes to how a name becomes a key apply to old entries."""
+    return {company_key(name) or key: name for key, name in stored.items()}
+
+
 def load_applied_companies() -> dict[str, str]:
     """{company key: name} for companies already applied to: companies.applied_companies plus those
     recorded from the Notion database's Applied checkbox (see record_applied_companies)."""
     stored = load_json(APPLIED_COMPANIES_PATH, default={})
     applied = dict(stored) if isinstance(stored, dict) else {}
+    applied = _rekeyed(applied)
     for name in CFG["companies"].get("applied_companies") or []:
         if key := company_key(name):
             applied.setdefault(key, name)
@@ -306,6 +314,7 @@ def record_applied_companies(names) -> int:
     with state_lock():
         stored = load_json(APPLIED_COMPANIES_PATH, default={})
         stored = dict(stored) if isinstance(stored, dict) else {}
+        stored = _rekeyed(stored)
         new = {k: n for n in names if (k := company_key(n)) and k not in stored}
         if new:
             atomic_write_json(APPLIED_COMPANIES_PATH, {**stored, **new}, indent=1)
@@ -318,6 +327,7 @@ def forget_applied_companies(names) -> int:
     with state_lock():
         stored = load_json(APPLIED_COMPANIES_PATH, default={})
         stored = dict(stored) if isinstance(stored, dict) else {}
+        stored = _rekeyed(stored)
         kept = {k: v for k, v in stored.items() if k not in drop}
         if len(kept) != len(stored):
             atomic_write_json(APPLIED_COMPANIES_PATH, kept, indent=1)

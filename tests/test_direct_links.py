@@ -145,6 +145,29 @@ class SyncSide(unittest.TestCase):
         self.assertIn("https://gh/acme/1", saved)
 
 
+class PostingAbroadTests(unittest.TestCase):
+    """A US role is not re-pointed at the company's posting in another country."""
+
+    def swap(self, location):
+        job = {"url": GD, "company": "Acme", "title": "Senior Frontend Engineer", "location": "Remote, USA", "score": 90}
+        board = [("Senior Frontend Engineer", "https://job-boards.greenhouse.io/acme/jobs/1", location)]
+        resolver = Resolver({"acme": [("greenhouse", "acme")]}, lambda ats, slug: board if (ats, slug) == ("greenhouse", "acme") else None)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return resolve_direct_links([job], 80, resolver=resolver, enriched=[]), job
+
+    def test_a_posting_abroad_keeps_the_board_link_and_gets_a_note(self):
+        for location in ("Bangalore, India", "Hyderabad", "Bengaluru (remote)"):
+            with self.subTest(location=location):
+                swapped, job = self.swap(location)
+                self.assertEqual((swapped, job["url"]), (0, GD))
+                self.assertIn(location, job["direct_link_note"])
+
+    def test_other_locations_are_swapped(self):
+        for location in ("", "New York, NY", "Dublin, OH", "Bangalore, India; Remote - US"):
+            with self.subTest(location=location):
+                self.assertEqual(self.swap(location)[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -191,7 +191,8 @@ class RoleKeyTests(unittest.TestCase):
 
     def test_bracketed_notes_on_place_or_job_type_are_ignored(self):
         for note in ("(Remote)", "(Remote Eligible)", "(100% Remote - US)", "(Illinois)", "(Austin, TX)", "(Full-Time)",
-                     "[US Only]", "(m/f/d)", "(Contract)", "(Req #12345)", "(R-104233)"):
+                     "[US Only]", "(m/f/d)", "(Contract)", "(Req #12345)", "(R-104233)", "(San Francisco)", "(New York City or Boston)",
+                     "(In-Office)", "(Contract-to-Hire)", "(Contract to Hire)", "(Req ID: 12345)", "(Job ID 12345)"):
             with self.subTest(note=note):
                 self.assertEqual(role_key("Acme", f"Sr. Frontend Engineer {note}"), "acme|seniorfrontendengineer")
 
@@ -220,7 +221,15 @@ class EmployerLinkTests(unittest.TestCase):
         self.assertEqual(self.link(("New York, NY", "2026-12-01")), ("1", "2026-12-01"))
 
     def test_a_posting_abroad_is_never_linked(self):
-        self.assertEqual(self.link(("Remote - Canada", "2026-12-01")), ("x", None))
+        for loc in ("Remote - Canada", "Hyderabad", "Remote - Bengaluru", "Bengaluru, IN", "Berlin, DE"):
+            with self.subTest(loc=loc):
+                self.assertEqual(self.link((loc, "2026-12-01")), ("x", None))
+        self.assertEqual(self.link(("Remote - US", "2026-12-01"), ("Remote - Bengaluru", "2026-12-05")), ("1", "2026-12-01"))
+
+    def test_a_home_town_named_like_a_foreign_city_still_links(self):
+        for loc in ("Dublin, OH", "Paris, Texas", "Berlin; Remote - US", "Dublin, CA"):
+            with self.subTest(loc=loc):
+                self.assertEqual(self.link((loc, "2026-12-01")), ("1", "2026-12-01"))
 
 
 class ClearanceTests(unittest.TestCase):
