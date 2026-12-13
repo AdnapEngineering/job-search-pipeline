@@ -32,7 +32,7 @@ from job_search_pipeline.direct_links import (
     annotate_employer_locations,
     resolve_direct_links,
 )
-from job_search_pipeline.evaluate import evaluate_jobs, generate_markdown
+from job_search_pipeline.evaluate import evaluate_jobs
 from job_search_pipeline.outputs.html_digest import (
     DIGEST_STORE_PATH,
     HTML_DIGEST_ENABLED,
@@ -41,6 +41,7 @@ from job_search_pipeline.outputs.html_digest import (
     update_store,
     write_digest,
 )
+from job_search_pipeline.outputs.markdown import generate_markdown
 from job_search_pipeline.outputs.notion import (
     DEFAULT_DB_ID,
     PENDING_PATH,

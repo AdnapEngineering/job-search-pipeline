@@ -30,7 +30,7 @@ from job_search_pipeline.core.config import (
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.urls import normalize_url
-from job_search_pipeline.evaluate import skip_reason
+from job_search_pipeline.outputs.markdown import skip_reason
 
 log = logging.getLogger("job_search_pipeline.outputs.notion")
 
