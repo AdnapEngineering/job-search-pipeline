@@ -126,6 +126,16 @@ def is_local_metro(loc):
     )
 
 
+_OF_AMERICA_RE = re.compile(r'\bof america\b')
+
+
+def names_only_home_country(loc):
+    """True for a location that is just the home country ("United States", "US; USA"). Employers use it for remote
+    and onsite roles alike, so like a missing location it is settled by the posting itself (evaluate.jd_location_ok)."""
+    rest, found = US_PATTERN.subn(' ', (loc or '').lower().replace('.', ''))
+    return bool(found) and not re.search(r'\w', _OF_AMERICA_RE.sub(' ', rest))
+
+
 def is_valid_location(loc, remote_flag=False):
     loc_lower = (loc or '').strip().lower()
 
@@ -137,7 +147,7 @@ def is_valid_location(loc, remote_flag=False):
     if names_foreign_place(loc_lower):
         return False
 
-    if ALLOW_REMOTE and (remote_flag or is_remote(loc_lower)):
+    if ALLOW_REMOTE and (remote_flag or is_remote(loc_lower) or names_only_home_country(loc_lower)):
         return True
 
     return is_local_metro(loc_lower)
@@ -173,13 +183,11 @@ def is_valid_title(title):
 def is_valid_salary(job):
     if MIN_SALARY <= 0:
         return True
-    sal = job.get('salary')
-    if not sal:
-        return True  # Unverified is okay at ingestion stage
-
-    top_band = sal.get('max') or sal.get('p90') or sal.get('p75')
+    # Only a posting's own band counts. The feed's p25/median/p75/n figures are market estimates for the job title
+    # (unrelated companies share the same numbers), so they say nothing about what this posting pays.
+    top_band = (job.get('salary') or {}).get('max')
     if top_band is None:
-        return True
+        return True  # unverified is okay at this stage
 
     try:
         top_band = float(top_band)

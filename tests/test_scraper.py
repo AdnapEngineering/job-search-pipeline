@@ -326,6 +326,19 @@ class FetchJdTests(unittest.TestCase):
                 if absent:
                     self.assertNotIn(absent, desc)
 
+    def test_ashby_and_lever_workplace_types_are_kept(self):
+        ashby = {"id": "123-abc", "descriptionHtml": LONG_JD}
+        for fields, want in (({"workplaceType": "Remote", "isRemote": True}, "Workplace: Remote"),
+                             ({"workplaceType": "Hybrid", "isRemote": True}, "Workplace: Hybrid"),
+                             ({"workplaceType": None, "isRemote": True}, "Workplace: Remote"), ({}, None)):
+            with self.subTest(fields=fields):
+                desc, _ = self.fetch("https://jobs.ashbyhq.com/acme/123-abc", {
+                    "https://api.ashbyhq.com/posting-api/job-board/acme": _RoutedResponse(payload={"jobs": [{**ashby, **fields}]})})
+                self.assertEqual(desc.endswith(want) if want else "Workplace" not in desc, True, desc[-60:])
+        desc, _ = self.fetch("https://jobs.lever.co/acme/1", {
+            "https://api.lever.co/v0/postings/acme/1": _RoutedResponse(payload={"description": LONG_JD, "workplaceType": "onsite"})})
+        self.assertTrue(desc.endswith("Workplace: On-site"), desc[-60:])
+
     def test_remote_bamboohr_role_with_no_feed_location_passes_the_jd_location_gate(self):
         from job_search_pipeline import evaluate
         desc = "Build growth experiments in React and TypeScript with our product team. " * 3

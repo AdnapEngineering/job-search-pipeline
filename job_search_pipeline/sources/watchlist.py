@@ -19,6 +19,7 @@ from job_search_pipeline.scrape import (
     clean_html,
     extract_requirements,
     lever_description,
+    workplace_note,
 )
 from job_search_pipeline.sources.filter import filter_reason
 from job_search_pipeline.sources.job_boards import _get_json
@@ -75,7 +76,7 @@ def _ashby_jobs(slug):
         workplace = (j.get("workplaceType") or "").lower()
         jobs.append({"id": j["id"], "title": j.get("title"), "url": j.get("jobUrl"), "posted": j.get("publishedAt"),
                      "location": "; ".join(p.strip() for p in places if p),
-                     "remote": workplace == "remote" if workplace else j.get("isRemote") is True,
+                     "remote": workplace == "remote" if workplace else j.get("isRemote") is True, "workplace": workplace,
                      "description": j.get("descriptionHtml") or j.get("descriptionPlain") or ""})
     return jobs
 
@@ -96,7 +97,7 @@ def _lever_jobs(slug, host="api.lever.co"):
         jobs.append({"id": j["id"], "title": j.get("text"), "url": j.get("hostedUrl"),
                      "posted": datetime.fromtimestamp(created / 1000, UTC).isoformat() if created else None,
                      "location": "; ".join(cats.get("allLocations") or [cats.get("location") or ""]),
-                     "remote": (j.get("workplaceType") or "").lower() == "remote",
+                     "remote": (j.get("workplaceType") or "").lower() == "remote", "workplace": j.get("workplaceType"),
                      "description": lever_description(j)})
     return jobs
 
@@ -114,6 +115,8 @@ def to_job(role, entry, first_seen):
     """A board role in the shape the feed's rows have. The boards' list calls already return the description, so
     Stage 2 has nothing to fetch; `via` credits the role to the watchlist in the source history."""
     desc = clean_html(role["description"])
+    if desc:
+        desc += workplace_note(role.get("workplace"))
     return {"title": role["title"] or "", "company": entry["name"], "location": role["location"],
             "remote": role["remote"], "url": role["url"], "ats": ATS_NAMES[entry["ats"]], "salary": None,
             "first_seen": first_seen, "posted": (role["posted"] or "")[:10] or None, "via": "watchlist",
