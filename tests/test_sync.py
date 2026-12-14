@@ -447,7 +447,7 @@ class AppliedCompanyTests(_Base):
         return sync._build_notion_payload(job, "db")["properties"]["Why It Matches"]["rich_text"][0]["text"]["content"]
 
     def test_ticked_applied_rows_are_recorded_and_tag_a_later_role(self):
-        replies = [_Query(200, ["Upstart"], has_more=True, next_cursor="c2"), _Query(200, ["Quo"]),
+        replies = [_Query(200, ["Vandelay"], has_more=True, next_cursor="c2"), _Query(200, ["Initrode"]),
                    _Res(200), _Res(200)]
         payloads = []
 
@@ -455,7 +455,7 @@ class AppliedCompanyTests(_Base):
             payloads.append((url, kwargs["json"]))
             return replies.pop(0)
 
-        jobs = [role("Upstart Network, Inc.", "Senior Software Engineer", 92, 1), role("Acme", "Frontend Engineer", 90, 2)]
+        jobs = [role("Vandelay Network, Inc.", "Senior Software Engineer", 92, 1), role("Acme", "Frontend Engineer", 90, 2)]
         with patch.object(sync.session, "post", side_effect=post):
             urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80)
         self.assertEqual(len(urls), 2)
@@ -467,7 +467,7 @@ class AppliedCompanyTests(_Base):
         self.assertTrue(whys[0].startswith(blocklist.APPLIED_NOTE), whys[0])
         self.assertNotIn(blocklist.APPLIED_NOTE, whys[1])
         # Remembered after the Notion row is deleted
-        self.assertEqual(set(load_json(blocklist.APPLIED_COMPANIES_PATH)), {"upstart", "quo"})
+        self.assertEqual(set(load_json(blocklist.APPLIED_COMPANIES_PATH)), {"vandelay", "initrode"})
 
     def test_ticks_are_read_even_with_nothing_to_sync(self):
         with patch.object(sync.session, "post", side_effect=[_Query(200, ["Acme"])]):
@@ -489,42 +489,42 @@ class AppliedCompanyTests(_Base):
         self.assertEqual(post.call_count, 2)
 
     def test_stored_companies_are_rekeyed_from_their_names(self):
-        stored = {"ycw24": "Beacons (YC W24)", "quo": "Quo"}  # the first key predates bracketed notes being ignored
+        stored = {"ycw24": "Beacons (YC W24)", "initrode": "Initrode"}  # the first key predates bracketed notes being ignored
         atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, stored)
-        self.assertEqual(blocklist.load_applied_companies(), {"beacons": "Beacons (YC W24)", "quo": "Quo"})
+        self.assertEqual(blocklist.load_applied_companies(), {"beacons": "Beacons (YC W24)", "initrode": "Initrode"})
         self.assertEqual(blocklist.record_applied_companies(["Beacons"]), 0)
         self.assertEqual(blocklist.forget_applied_companies(["Beacons (YC W24)"]), 1)
-        self.assertEqual(blocklist.load_applied_companies(), {"quo": "Quo"})
+        self.assertEqual(blocklist.load_applied_companies(), {"initrode": "Initrode"})
 
     def test_config_list_tags_and_short_keys_match_exactly(self):
-        with patch.dict(blocklist.CFG["companies"], {"applied_companies": ["Box", "Toast", "North"]}):
+        with patch.dict(blocklist.CFG["companies"], {"applied_companies": ["Box", "Hooli", "North"]}):
             applied = blocklist.load_applied_companies()
-        self.assertEqual(blocklist.applied_company({"company": "Toast, Inc."}, applied), "Toast")
+        self.assertEqual(blocklist.applied_company({"company": "Hooli, Inc."}, applied), "Hooli")
         self.assertEqual(blocklist.applied_company({"company": "Boxed"}, applied), "")
         self.assertEqual(blocklist.applied_company({"company": "Northwind Traders"}, applied), "")
         self.assertEqual(blocklist.applied_company({"company": "Box"}, applied), "Box")
-        self.assertTrue(self.why(match(1, applied_company="Toast")).startswith(blocklist.APPLIED_NOTE))
+        self.assertTrue(self.why(match(1, applied_company="Hooli")).startswith(blocklist.APPLIED_NOTE))
 
     def test_company_match_levels(self):
         def level(company, *known):
             return blocklist.company_match(company, {blocklist.company_key(n): n for n in known})
-        self.assertEqual(level("Toast, Inc.", "Toast"), ("toast", "exact"))
-        self.assertEqual(level("Rally Uxr", "Rally"), ("rally", "possible"))
-        self.assertEqual(level("Rally", "Rally UXR"), ("rallyuxr", "possible"))
-        self.assertEqual(level("Upstart Network, Inc.", "Upstart"), ("upstart", "possible"))
+        self.assertEqual(level("Hooli, Inc.", "Hooli"), ("hooli", "exact"))
+        self.assertEqual(level("Hooli Uxr", "Hooli"), ("hooli", "possible"))
+        self.assertEqual(level("Hooli", "Hooli UXR"), ("hooliuxr", "possible"))
+        self.assertEqual(level("Vandelay Network, Inc.", "Vandelay"), ("vandelay", "possible"))
         # A short name matches whole words only, from the first word
-        for company, known in (("Northwind Traders", "North"), ("Boxed", "Box"), ("Big Rally", "Rally"),
-                               ("Lowe's", "Lowe"), ("Go Daddy", "Go"), ("", "Rally"), (None, "Rally")):
+        for company, known in (("Northwind Traders", "North"), ("Boxed", "Box"), ("Big Hooli", "Hooli"),
+                               ("Lowe's", "Lowe"), ("Go Daddy", "Go"), ("", "Hooli"), (None, "Hooli")):
             self.assertEqual(level(company, known), ("", ""), (company, known))
         # An exact match wins over a possible one, then the longest name does
-        self.assertEqual(level("Rally Uxr", "Rally", "Rally UXR"), ("rallyuxr", "exact"))
+        self.assertEqual(level("Hooli Uxr", "Hooli", "Hooli UXR"), ("hooliuxr", "exact"))
         self.assertEqual(level("Blue River Health", "Blue", "Blue River"), ("blueriver", "possible"))
 
     def test_a_possible_match_is_tagged_with_the_name_it_matched(self):
-        self.assertEqual(blocklist.applied_company({"company": "Rally Uxr"}, {"rally": "Rally"}), "Rally")
-        possible = self.why({**match(1, applied_company="Rally"), "company": "Rally Uxr"})
-        self.assertTrue(possible.startswith(f"{blocklist.APPLIED_NOTE} (possible match: Rally) "), possible)
-        self.assertNotIn("possible match", self.why({**match(1, applied_company="Rally"), "company": "Rally, Inc."}))
+        self.assertEqual(blocklist.applied_company({"company": "Hooli Uxr"}, {"hooli": "Hooli"}), "Hooli")
+        possible = self.why({**match(1, applied_company="Hooli"), "company": "Hooli Uxr"})
+        self.assertTrue(possible.startswith(f"{blocklist.APPLIED_NOTE} (possible match: Hooli) "), possible)
+        self.assertNotIn("possible match", self.why({**match(1, applied_company="Hooli"), "company": "Hooli, Inc."}))
 
 
 def role(company, title, score, n):
@@ -535,9 +535,9 @@ def role(company, title, score, n):
 class PerCompanyCapTests(_Base):
     """companies.max_roles_per_run: one company's batch of roles becomes one row that names the rest."""
 
-    BATCH = [role("Bask Health", "Frontend Engineer, Sites", 92, 1), role("Globex", "Frontend Engineer", 90, 2),
-             role("Bask Health, Inc.", "Senior Frontend Engineer, EMR", 100, 3),
-             role("Bask Health", "Product Engineer, Merchant", 83, 4)]
+    BATCH = [role("Umbrella Health", "Frontend Engineer, Sites", 92, 1), role("Globex", "Frontend Engineer", 90, 2),
+             role("Umbrella Health, Inc.", "Senior Frontend Engineer, EMR", 100, 3),
+             role("Umbrella Health", "Product Engineer, Merchant", 83, 4)]
 
     def select(self, cap):
         return blocklist.select_new_matches(self.BATCH, 80, verbose=False, max_per_company=cap)

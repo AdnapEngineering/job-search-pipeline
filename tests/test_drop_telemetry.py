@@ -201,7 +201,7 @@ class ExplainTests(unittest.TestCase):
     def test_company_from_url(self):
         self.assertEqual(ex.company_from_url("https://job-boards.greenhouse.io/creativex/jobs/1"), "creativex")
         self.assertEqual(ex.company_from_url("https://acme.wd5.myworkdayjobs.com/en-US/x"), "acme")
-        self.assertEqual(ex.company_from_url("https://careers.upstart.com/jobs?gh_jid=1"), "upstart")
+        self.assertEqual(ex.company_from_url("https://careers.vandelay.example/jobs?gh_jid=1"), "vandelay")
 
 
 REPLY = """Here you go:

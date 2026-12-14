@@ -71,7 +71,7 @@ Every AI review is cached with its grades, so the reviews you have already paid 
 uv run job-search --calibrate
 ```
 
-It matches each cached review to the saved posting (reviews whose posting has aged out of `data/` are left out) and prints:
+It matches each cached review to its posting, which is kept in `data/reviewed_postings.json` after it leaves the fetch window (a review whose posting wasn't kept is left out), and prints:
 
 - **Keyword score vs. verdict:** APPLY / STRETCH / SKIP counts per 10-point band. If the verdicts don't improve as the score rises, the keyword score is a poor review floor; the lowest score of any APPLY or STRETCH says how low `min_review_score` can go without losing them. Reviews only exist above the floor in use when they ran, so to learn about the band below it, lower `secondary_floor` and `min_review_score` for a while.
 - **Hard rules that would drop reviewed postings today:** a rule that drops a role the reviewer rated APPLY or STRETCH is too strict (useful after editing `config.json`).
@@ -105,7 +105,12 @@ The database isn't shared with your integration: open it, choose **••• →
 Failed means the reviewer timed out, crashed or returned an unusable reply; deferred means a `budget` cap was reached. Either way the job is held back from Notion, Obsidian and the `.txt` export and reviewed first on the next run. See [AI reviewer](configuration.md#ai-reviewer) and [AI review spend and caps](configuration.md#ai-review-spend-and-caps).
 
 **How do I re-sync or re-export everything from scratch?**
-Delete `data/blocklist.json` and `data/blocklist_roles.json`. Every open match is then treated as new on the next run. Existing Obsidian notes are kept, not duplicated.
+Delete `data/blocklist.json` and `data/blocklist_roles.json`. Every open match is then treated as new on the next run. Keep a copy of both files first, because this also:
+
+- brings back every role you dismissed or marked applied, since those are stored in the same two files;
+- adds a second Notion row for each open match that still has one, and writes it to the `.txt` export again. Existing Obsidian notes are kept, not duplicated.
+
+To bring back a single role, use `dismiss --undo` (below).
 
 **How do I stop a role from coming back, or mark it applied?**
 `uv run job-search dismiss 'URL'` blocklists the role by URL and by `company|title` and description key, so it and its reposts are skipped from then on, whatever outputs you use. `uv run job-search applied 'URL'` does the same and remembers the company, so its later roles are tagged. The HTML digest lists these commands for the roles you marked there ([HTML digest](outputs.md#html-digest)).
@@ -126,6 +131,9 @@ Almost all of it is the jobspy board searches (one per search term per entry in 
 Run `uv run job-search --explain 'URL'`: it names the rule that dropped it, the phrase that matched, and what it would have scored otherwise. See [Why was a posting dropped?](#why-was-a-posting-dropped).
 
 **I changed `config.json`; do I have to fetch again?**
-No: `--skip-fetch --skip-scrape` re-evaluates the jobs already in `data/enriched_jobs.json`, and cached AI reviews are rescored under the new settings for free.
+It depends on the setting:
+
+- **Skills, scoring and the Stage 3 drop rules:** no. `uv run job-search rescore` applies them to the postings already fetched, in seconds. To include the AI review, use `--skip-fetch --skip-scrape` instead; cached reviews are rescored under the new settings for free.
+- **Titles, locations, companies, the pay floor and `sources`:** yes, run a full search. These rules run during the fetch, so a posting they dropped was never saved, and a re-score can't bring it back.
 
 ---

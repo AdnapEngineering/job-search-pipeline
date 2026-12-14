@@ -3,9 +3,9 @@
 
 Finds job postings that fit you and sends the best ones to Notion, Obsidian, a text file or a web page, with an optional phone notification.
 
-Each run pulls about 1.3 million postings from some 27,000 companies' job boards (through [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator)), Indeed, Glassdoor (optional), Remote OK, Jobicy, Himalayas, We Work Remotely and Hacker News's monthly "Who is hiring?" thread. It drops the ones that break your location, title, pay and experience rules, fetches the full description for the rest, scores them against your skills, and has an AI command-line tool (agy, Claude Code or Codex) grade the best of them against a profile you write.
+Each run searches over a million postings from more than 20,000 companies' job boards (through [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator)), Indeed, Glassdoor (optional), Remote OK, Jobicy, Himalayas, We Work Remotely and Hacker News's monthly "Who is hiring?" thread. It drops the ones that break your location, title, pay and experience rules, fetches the full description for the rest, scores them against your skills, and has an AI command-line tool (agy, Claude Code or Codex) grade the best of them against a profile you write.
 
-> **Credit:** the ATS listings, come from Riley Dorrington's [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator) (MIT). It indexes 1M+ active postings from 20,000+ companies' Greenhouse, Lever, Ashby, Workday and other boards, refreshed daily by GitHub Actions and published to [job-board-data](https://github.com/Riley-Dorrington/job-board-data). If this pipeline helps you, give that project a star.
+> **Credit:** the ATS listings come from Riley Dorrington's [job-board-aggregator](https://github.com/Riley-Dorrington/job-board-aggregator) (MIT). It indexes 1M+ active postings from 20,000+ companies' Greenhouse, Lever, Ashby, Workday and other boards, refreshed daily by GitHub Actions and published to [job-board-data](https://github.com/Riley-Dorrington/job-board-data). If this pipeline helps you, give that project a star.
 
 Your search settings live in `config.json`, which guided setup creates for you. An optional `candidate_profile.md` describes your background for AI review. Both files stay on your computer and are ignored by git. None of the Python code is tied to one career.
 
@@ -76,7 +76,7 @@ uv run job-search --check
 uv run job-search first-run     # a search with Notion, the AI review and notifications off
 ```
 
-The check may warn that optional AI features are missing; that is fine for this first search. The search streams about 1.3 million job-board rows and usually takes **several minutes**: leave it running until it prints `Pipeline complete.` Then open `data/digest.html` in your browser: `open data/digest.html` on macOS, `explorer.exe "$(wslpath -w data/digest.html)"` on Windows (WSL), `xdg-open data/digest.html` on Linux.
+The check may warn that optional AI features are missing; that is fine for this first search. The search streams over a million job-board rows and usually takes **several minutes**: leave it running until it prints `Pipeline complete.` Then open `data/digest.html` in your browser: `open data/digest.html` on macOS, `explorer.exe "$(wslpath -w data/digest.html)"` on Windows (WSL), `xdg-open data/digest.html` on Linux.
 
 ### What to expect, and if you get few matches
 
@@ -143,14 +143,14 @@ Your settings live in `config.json` and your background in `candidate_profile.md
 
 ### Install options
 
-The Quickstart's `uv sync` is all a run needs ([install uv](https://docs.astral.sh/uv/getting-started/installation/) first); a first `uv run` would do the same. It installs the exact versions pinned in `uv.lock` into `.venv`, the same ones CI tests, plus ruff for development (`uv sync --no-dev` leaves it out) and the `job-search` command (`uv run job-search`, or plain `job-search` with `.venv` activated), same as `python3 -m job_search_pipeline`. `run_job_search.sh` uses `.venv`'s Python automatically when it exists, even from cron, and runs `uv sync --locked` first when uv is installed, so a pull that changes `uv.lock` reaches cron on its next run.
+The Quickstart's `uv sync` is all a run needs ([install uv](https://docs.astral.sh/uv/getting-started/installation/) first); a first `uv run` would do the same. It installs the exact versions pinned in `uv.lock` into `.venv`, the same ones CI tests, plus ruff and mypy for development (`uv sync --no-dev` leaves them out) and the `job-search` command (`uv run job-search`, or plain `job-search` with `.venv` activated), same as `python3 -m job_search_pipeline`. `run_job_search.sh` uses `.venv`'s Python automatically when it exists, even from cron, and runs `uv sync --locked` first when uv is installed, so a pull that changes `uv.lock` reaches cron on its next run.
 
 Without uv, install into a virtualenv with pip. This resolves the version ranges in `pyproject.toml` instead of the lockfile, so it can pick newer releases than CI has tested:
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .              # runtime dependencies and the `job-search` command
-pip install ruff==0.17.6      # for development (see Tests)
+pip install ruff==0.17.6 mypy==2.4.1 types-requests      # for development (see Tests)
 ```
 
 ### Your config and profile
@@ -233,10 +233,10 @@ The wrapper runs every configured output and, once `candidate_profile.md` exists
 Or run the package directly with flags:
 
 ```bash
-# Dry run: evaluate and generate Markdown without syncing to Notion or sending notifications
-uv run job-search --no-notion --no-notify --md-output data/latest_job_summary.md
+# Preview: fetch and score, with no AI review, nothing sent and no role marked as output (still writes the digest)
+uv run job-search --no-llm-review --no-notion --no-obsidian --no-txt-export --no-notify --md-output data/latest_job_summary.md
 
-# Re-evaluate already-scraped jobs in data/enriched_jobs.json after tweaking config.json
+# Re-evaluate already-scraped jobs after tweaking config.json, with the AI review (`rescore` is the same without it)
 uv run job-search --skip-fetch --skip-scrape --no-notion --no-notify --md-output data/latest_job_summary.md
 
 # Skip the LLM review step (use Stage 3 keyword scores only)

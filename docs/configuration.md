@@ -16,7 +16,7 @@ Alternatively, copy `config.example.json` and edit it, or use `--init-config` to
 
 | Section | What to set |
 | :--- | :--- |
-| `paths` | Where data files (`filtered_jobs`, `enriched_jobs`, `blocklist`, `review_cache`, `reviewed_postings`, `llm_spend`, `text_export`, `html_digest`, `digest_store`, ...) and `candidate_profile` live. Relative paths resolve from the repository directory; `~` is expanded. |
+| `paths` | Where data files (`filtered_jobs`, `enriched_jobs`, `evaluated_jobs`, `blocklist`, `role_blocklist`, `review_cache`, `reviewed_postings`, `run_history`, `source_stats`, `llm_spend`, `text_export`, `html_digest`, `digest_store`, ...) and `candidate_profile` live. Relative paths resolve from the repository directory; `~` is expanded. |
 | `sources` | `lookback_days`, Indeed/Glassdoor `search_terms` and `searches` (`[site, location, suffix, count]`, site one of `indeed`, `glassdoor`, `zip_recruiter`, `google`, or `linkedin`, which is not recommended; see [Data sources](data-sources.md#indeed-glassdoor-and-other-jobspy-boards)), the `*_enabled` switches, the `jobicy_url` industry parameter, `himalayas_max_pages`, and the We Work Remotely `wwr_feeds` RSS list. |
 | `location` | `allow_remote`, your metro (`local_metro_patterns`, `local_metro_exclude_patterns`), `home_states` / `home_timezones` for state- or zone-limited remote roles, and the foreign-place lists. See [Location rules](#location-rules). |
 | `compensation` | `min_salary` (annual USD floor; `min_salary: 0` disables pay filtering), `pay_midpoint_max_cap` and `pay_midpoint_penalty`, and `pay_floor_taper_from` to soften the floor's cap.<sup>1</sup> |
@@ -25,7 +25,7 @@ Alternatively, copy `config.example.json` and edit it, or use `--init-config` to
 | `companies` | `exclude_companies`, `exclude_recruiters` (staffing agencies/aggregators), `allow_recruiters`, `company_aliases` (parent company → brand), and `max_roles_per_run`, the most roles from one company output in a run (default `0`, no limit). It applies to Notion, Obsidian and the text export; the HTML digest still lists every role. With `1`, a company posting nine matching roles at once gives one row, its highest scored; the others are named on that row ("Also open at this company: …") and blocklisted with it. `applied_companies` lists companies you already applied to; a new role at one of them is tagged `[Applied at this company before]` in Notion rather than dropped (rows ticked in the Notion database's optional `Applied` checkbox, and roles marked with `job-search applied`, are added automatically; see [Outputs](outputs.md#notion)). |
 | `skills_and_scoring` | `core_strengths` (with optional per-skill `core_strength_weights`), `focus_keywords` (with `focus_keyword_groups` for synonyms), `hard_exclude_skills`, `hard_ask_penalties`, `off_center_role_check`, and the score floors and caps in [How scores are calculated](how-it-works.md#how-scores-are-calculated). |
 | `llm_review` | `provider`, `model` and optional `triage_model` (Pass-1 blocker triage model), `rubric_descriptions` and 3–8 `calibration_examples` for your career, score caps and verdict thresholds, `hide_third_party`, spending limits in `budget` and prices in `pricing`.<sup>4</sup> |
-| `url_normalization` | `aggregator_hosts` (job boards whose links are re-pointed to the employer's posting) `extra_tracking_params`, and `resolve_direct_hosts` (job boards, Glassdoor by default, whose links on roles about to be synced are looked up on the company's own Greenhouse, Lever or Ashby board and swapped for that posting; a role missing from the company's board, or listed there only in another country, keeps its link and gets a note instead, shown in Notion only). When the AI review is on, the same lookup first gives the reviewer the location the employer's own posting lists, ahead of the job board's label, and a cached review graded without that location is redone. The defaults suit most searches. |
+| `url_normalization` | `aggregator_hosts` (job boards whose links are re-pointed to the employer's posting), `extra_tracking_params`, and `resolve_direct_hosts` (job boards, Glassdoor by default, whose links on roles about to be synced are looked up on the company's own Greenhouse, Lever or Ashby board and swapped for that posting; a role missing from the company's board, or listed there only in another country, keeps its link and gets a note instead, shown in Notion only). When the AI review is on, the same lookup first gives the reviewer the location the employer's own posting lists, ahead of the job board's label, and a cached review graded without that location is redone. The defaults suit most searches. |
 | `notion` | `database_id` (or `NOTION_DATABASE_ID`), and optionally `summary_page_id` for the run-summary Callout. `summary_block_id` is filled in automatically. See [Notion](outputs.md). |
 | `obsidian` | `enabled`, `vault_path` (or `OBSIDIAN_VAULT`), `folder`, `summary_note` and `tag`. See [Obsidian](outputs.md#obsidian). |
 | `text_export` | `enabled: true` appends new qualified matches to `paths.text_export` (`data/job_matches.txt`). |
@@ -39,13 +39,36 @@ Alternatively, copy `config.example.json` and edit it, or use `--init-config` to
 
 <sup>4</sup> `apply_min_score` is the Match % at which the verdict reads APPLY; leave it out to follow `skills_and_scoring.min_sync_score`, so APPLY always means "will be synced". `level_mismatch_cap` caps a role graded level 0 (under- or over-leveled), so strong skill overlap cannot lift a junior or executive role to APPLY; it defaults to 65, and 100 turns it off. `core_work_caps` does the same per core_work grade, so mostly-backend or off-target work cannot reach APPLY on requirement and domain overlap alone; it defaults to `{"0": 30, "1": 65}`, and `{}` turns it off. `hide_third_party: true` drops postings flagged as coming from a staffing agency, recruiter or aggregator, as if skipped; the default `false` only labels them. Tune `repost_similarity` too; see [AI review spend and caps](#ai-review-spend-and-caps).
 
+### Less common settings
+
+Most searches never need these. The defaults are in [`config.example.json`](../config.example.json) or, for career-specific ones, in [`core/defaults.py`](../job_search_pipeline/core/defaults.py).
+
+| Setting | What it does |
+| :--- | :--- |
+| `sources.github_feed_enabled`, `jobspy_enabled`, `job_boards_enabled` | Turn off the ATS feed, the jobspy boards (Indeed, Glassdoor, ...) or all the public job boards at once. `remoteok_enabled`, `jobicy_enabled`, `himalayas_enabled`, `wwr_enabled` and `hn_enabled` turn off one board each. |
+| `sources.hn_thread_max_age_days` | Ignore a "Who is hiring?" thread older than this many days (40). |
+| `sources.chunk_concurrency` | How many ATS feed files download at once (20). |
+| `sources.github_feed_manifest_url`, `github_feed_base_chunk_url`, `remoteok_url`, `hn_search_url`, `hn_item_url` | The addresses each source is read from. Change one only if the source moves. |
+| `location.local_display_name` | Your city as shown on local roles, "Denver, CO". `setup --add-nearby` also reads your state from it. |
+| `location.local_state_only_pattern` | Counts a feed location that names only your state ("Colorado, US") as local. |
+| `location.global_eligible_pattern` | Regions that include your country ("worldwide", "North America"), so a remote role open to them is kept. |
+| `experience.secondary_yoe_context_pattern`, `primary_yoe_context_pattern` | A years requirement whose text matches the secondary pattern and not the primary one ("5+ years of backend") is held to `max_min_secondary_yoe` instead of `max_min_yoe`. |
+| `experience.yoe_field_terms_pattern` | The field words that make "8+ years in software" count as an experience requirement when it doesn't say "experience". Set it to your field's words. |
+| `titles.generic_role_patterns`, `generic_role_required_skills` | Titles too general to earn the full title bonus ("Software Engineer"). They earn 10 points when the posting names one of the required skills (or when you list none). |
+| `titles.generic_body_signal_patterns`, `generic_body_signal_min` | Phrases that show a generic title is really your target role. With at least the minimum number of mentions (2), it earns 20 points instead. |
+| `skills_and_scoring.accepted_alternative_skills` | Skills you have that make an excluded one optional when offered beside it ("Ruby or TypeScript"). Empty means your `core_strengths`. |
+| `llm_review.quote_match_ratio` | How much of the reviewer's evidence quote must appear word for word in the posting (0.85) for the top evidence grade. |
+| `llm_review.review_version` | Change it to any new value to have every cached review redone. |
+| `notion.notion_version` | The Notion API version sent with each request. |
+
 ### Which settings let more or fewer jobs through
 
 A small config does not simply mean more jobs. Some lists only remove jobs, others are what jobs must match:
 
 | Setting | When it is empty or short |
 | :--- | :--- |
-| `exclude_*` title lists, `hard_exclude_skills`, `avoid_keywords`, `exclude_companies`, `exclude_recruiters` | More jobs: nothing is dropped for them. They start empty. |
+| `exclude_role_patterns`, `soft_exclude_role_patterns`, `exclude_tech_patterns`, `hard_exclude_skills`, `avoid_keywords`, `exclude_companies`, `exclude_recruiters` | More jobs: nothing is dropped for them. They start empty. |
+| `exclude_seniority_patterns` (titles) | More jobs when it is `[]`, which setup writes. **Left out, it is not empty:** it drops titles with staff, principal, director, manager, managing, VP, head, architect or lead. If you write `config.json` yourself and want one of those ("Product Manager"), set this list. |
 | `min_salary`, `max_min_yoe`, `home_states`, `home_timezones` | More jobs: no pay floor, no limit on years, and roles limited to other states or zones are kept. |
 | `target_patterns` (titles) | Fewer jobs: only matching titles are kept. Left out, it matches "engineer" and "developer", which is wrong for most careers. |
 | `core_strengths`, `focus_keywords` (skills) | Fewer jobs: they add points, so a short list leaves good jobs under `secondary_floor` (55). |

@@ -52,15 +52,15 @@ class BoardFromUrl(unittest.TestCase):
         self.assertEqual(board_from_url("https://jobs.lever.co/acme/abc-123"), ("lever", "acme"))
         self.assertEqual(board_from_url("https://jobs.ashbyhq.com/netboxlabs/b3d5"), ("ashby", "netboxlabs"))
         self.assertIsNone(board_from_url(GD))
-        self.assertIsNone(board_from_url("https://careers.upstart.com/jobs?gh_jid=1"))
+        self.assertIsNone(board_from_url("https://careers.vandelay.example/jobs?gh_jid=1"))
 
 
 class SlugGuesses(unittest.TestCase):
     def test_name_suffix_and_website(self):
-        slugs = dict(slug_guesses("Upstart Network, Inc.", "https://www.upstart.com"))
-        self.assertTrue(slugs["upstartnetwork"])
-        self.assertTrue(slugs["upstart"])  # the website's label is trusted
-        self.assertFalse(slugs["upstartinc"])
+        slugs = dict(slug_guesses("Vandelay Network, Inc.", "https://www.vandelay.example"))
+        self.assertTrue(slugs["vandelaynetwork"])
+        self.assertTrue(slugs["vandelay"])  # the website's label is trusted
+        self.assertFalse(slugs["vandelayinc"])
 
     def test_first_word_alone_is_untrusted(self):
         self.assertFalse(dict(slug_guesses("Acme Robotics"))["acme"])
