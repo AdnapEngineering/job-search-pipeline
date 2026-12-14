@@ -151,6 +151,15 @@ def company_key(company: str | None) -> str:
     return role_key(company, "x").partition("|")[0]
 
 
+def display_company(company: str | None) -> str:
+    """A company's name as the outputs show it. One written all in lower case (an ATS board's slug: "zetaglobal") is
+    capitalized; any other keeps its own capitals ("CoreWeave", "onX", "AECOM")."""
+    name = (company or "").strip() or "Unknown"
+    if name != name.lower():
+        return name
+    return re.sub(r"(?<=['\u2019])S\b", "s", name.title())  # "Mcdonald's", not "Mcdonald'S"
+
+
 def select_new_matches(jobs: list[Job], min_score: int, verbose: bool = True,
                        max_per_company: int | None = None, sink: str | None = None) -> list[Job]:
     """Jobs scoring >= min_score that are not blocklisted, keeping only the first of any same-role reposts.

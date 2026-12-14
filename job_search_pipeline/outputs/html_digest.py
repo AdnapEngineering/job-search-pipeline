@@ -340,7 +340,11 @@ summary { cursor: pointer; font-weight: 600; }
     var d = new Date(iso); if (isNaN(d)) return iso || "";
     return d.toLocaleString(undefined, {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
   }
-  function title(s) { return String(s || "Unknown").replace(/\b\w/g, function (c) { return c.toUpperCase(); }); }
+  // Like display_company: only a name written all in lower case is capitalized
+  function title(s) {
+    s = String(s || "Unknown");
+    return s !== s.toLowerCase() ? s : s.replace(/(^|[^\w'\u2019])\w/g, function (c) { return c.toUpperCase(); });
+  }
   function tier(s) { return s >= D.min_score ? "s-strong" : s >= 65 ? "s-mid" : "s-low"; }
 
   document.getElementById("meta").textContent = "Updated " + when(D.generated) +

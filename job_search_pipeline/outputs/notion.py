@@ -13,6 +13,7 @@ from job_search_pipeline.core.blocklist import (
     also_open_text,
     applied_company,
     applied_note,
+    display_company,
     job_keys,
     load_applied_companies,
     record_applied_companies,
@@ -99,7 +100,7 @@ def _build_notion_payload(job: dict, database_id: str, optional: bool = True) ->
                                  job.get("direct_link_note")]))
 
     properties = {
-        "Company & Stage": {"title": [{"text": {"content": (job.get("company") or "Unknown").title()}}]},
+        "Company & Stage": {"title": [{"text": {"content": display_company(job.get("company"))}}]},
         "Role Title & Compensation": _rich_text(job.get("title") or "Unknown Role"),
         "Location": _rich_text(job.get("location") or "Remote"),
         "Why It Matches": _rich_text(why[:RICH_TEXT_MAX]),
@@ -284,7 +285,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
     optional = True  # dropped for the rest of the run once the database turns out not to have them
 
     for idx, job in enumerate(candidates, 1):
-        company = (job.get("company") or "Unknown").title()
+        company = display_company(job.get("company"))
         title = job.get("title") or "Unknown Role"
         prefix = f"[{idx}/{total}]"
         if key := _pending_key(job, pending):
@@ -365,7 +366,7 @@ def _role_line(entry: dict, suffix: str) -> list[dict]:
     """'• Company — Title' (linked when the entry has an http URL) followed by `suffix`."""
     url = entry.get("url", "")
     link = {"url": url} if url and url.startswith("http") else None
-    company = (entry.get("company") or "Unknown").title()
+    company = display_company(entry.get("company"))
     label = _text(f"{company} — {entry.get('title') or 'Role'}", bold=True, underline=bool(link))
     label["text"]["link"] = link
     return [_text("• "), label, _text(suffix)]
@@ -423,7 +424,7 @@ def _build_summary_rich_text(eval_results, synced_urls, min_score=65, history=No
         shown = ai_skipped[:4]
         rich_text.append(_text(f"🚫 Filtered by AI Review ({len(ai_skipped)}):\n", bold=True, color="gray"))
         for sk in shown:
-            company = (sk.get("company") or "Unknown").title()
+            company = display_company(sk.get("company"))
             why = truncate_text(skip_reason(sk), 110)
             rich_text.append(_text(f"• {company} ({sk.get('title') or 'Role'}): {why}\n", color="gray"))
         if len(ai_skipped) > len(shown):

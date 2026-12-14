@@ -11,7 +11,7 @@ import re
 import sys
 from typing import NamedTuple
 
-from job_search_pipeline.core.blocklist import role_key
+from job_search_pipeline.core.blocklist import display_company, role_key
 from job_search_pipeline.core.config import (
     CFG,
     atomic_write_json,
@@ -1238,7 +1238,7 @@ def evaluate_jobs(input_path, output_path=None):
             record_drop(drops, j, rejection)
             if rejection["rejected_by"] == "jd_logistics":
                 location_filtered.append({
-                    "company": str(j.get("company") or "Unknown").strip().title(),
+                    "company": display_company(j.get("company")),
                     "title": j.get("title") or "Unknown Role",
                     "score": rejection["score"],
                     "url": j.get("url", "#"),
@@ -1249,7 +1249,7 @@ def evaluate_jobs(input_path, output_path=None):
                 score, _ = score_breakdown(j)
                 if score >= STRONG_FLOOR:
                     title_near_misses.append({
-                        "company": str(j.get("company") or "Unknown").strip().title(),
+                        "company": display_company(j.get("company")),
                         "title": j.get("title") or "Unknown Role",
                         "score": score,
                         "url": j.get("url", "#"),
@@ -1261,7 +1261,7 @@ def evaluate_jobs(input_path, output_path=None):
         if company.lower() in _MISSING_COMPANY_VALUES:
             company = "Unknown"
         entry = {
-            "company": company.title(),
+            "company": display_company(company),
             "title": j.get("title") or "Unknown Role",
             "location": j.get("location") or "Not specified",
             "employer_location": j.get("employer_location") or "",

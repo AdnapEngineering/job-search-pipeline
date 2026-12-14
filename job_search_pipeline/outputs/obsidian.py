@@ -9,7 +9,11 @@ import os
 import re
 from datetime import UTC, datetime
 
-from job_search_pipeline.core.blocklist import record_delivered, select_new_matches
+from job_search_pipeline.core.blocklist import (
+    display_company,
+    record_delivered,
+    select_new_matches,
+)
 from job_search_pipeline.core.config import CFG, atomic_write_text
 from job_search_pipeline.outputs.markdown import skip_reason
 
@@ -34,8 +38,7 @@ def notes_dir(vault_path: str) -> str:
 
 def note_name(job: dict) -> str:
     """'Company - Title', stripped of characters a note name cannot hold."""
-    company = (job.get("company") or "Unknown").title()
-    name = f"{company} - {job.get('title') or 'Unknown Role'}"
+    name = f"{display_company(job.get('company'))} - {job.get('title') or 'Unknown Role'}"
     name = re.sub(r"\s+", " ", _UNSAFE_NAME_RE.sub(" ", name)).strip(" .")
     return name[:MAX_NAME_LEN].rstrip(" .") or "Untitled Role"
 
@@ -52,7 +55,7 @@ def build_note(job: dict) -> str:
     added = first_seen[:10] if first_seen else datetime.now(UTC).strftime("%Y-%m-%d")
     lines = [
         "---",
-        f"company: {_yaml_str((job.get('company') or 'Unknown').title())}",
+        f"company: {_yaml_str(display_company(job.get('company')))}",
         f"role: {_yaml_str(job.get('title') or 'Unknown Role')}",
         f"location: {_yaml_str(job.get('location') or 'Remote')}",
         f"match: {int(job.get('score', 0))}",
@@ -130,7 +133,7 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, a
 
 def _link(entry: dict) -> str:
     """'**Company — Title**', linked to the posting when it has an http URL."""
-    label = f"{(entry.get('company') or 'Unknown').title()} — {entry.get('title') or 'Role'}"
+    label = f"{display_company(entry.get('company'))} — {entry.get('title') or 'Role'}"
     label = label.replace("[", "(").replace("]", ")")
     url = entry.get("url", "")
     return f"**[{label}]({url})**" if url.startswith("http") else f"**{label}**"
@@ -177,7 +180,7 @@ def build_summary(eval_results, written_urls, min_score=65, history=None) -> str
 
     if ai_skipped:
         out += [f"## 🚫 Filtered by AI Review ({len(ai_skipped)})", ""]
-        out += [f"- {(sk.get('company') or 'Unknown').title()} ({sk.get('title') or 'Role'}): "
+        out += [f"- {display_company(sk.get('company'))} ({sk.get('title') or 'Role'}): "
                 f"{truncate_text(skip_reason(sk), 110)}" for sk in ai_skipped[:4]]
         if len(ai_skipped) > 4:
             out.append(f"- *...and {len(ai_skipped) - 4} more filtered roles*")

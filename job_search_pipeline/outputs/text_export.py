@@ -9,6 +9,7 @@ from datetime import datetime
 
 from job_search_pipeline.core.blocklist import (
     BLOCKLIST_PATH,
+    display_company,
     record_delivered,
     select_new_matches,
 )
@@ -20,7 +21,7 @@ TEXT_EXPORT_PATH = get_path("text_export")
 
 def format_job(job: dict) -> str:
     """One match as a headline plus indented detail lines (empty fields are omitted)."""
-    lines = [f"[{job.get('score', 0)}%] {(job.get('company') or 'Unknown').title()} — {job.get('title') or 'Unknown Role'}"]
+    lines = [f"[{job.get('score', 0)}%] {display_company(job.get('company'))} — {job.get('title') or 'Unknown Role'}"]
     details = (
         ("Location", job.get("location")),
         ("Posted", job.get("posted")),

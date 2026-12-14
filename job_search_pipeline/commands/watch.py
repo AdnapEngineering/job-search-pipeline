@@ -3,6 +3,7 @@ import argparse
 import sys
 from datetime import UTC, datetime
 
+from job_search_pipeline.core.blocklist import display_company
 from job_search_pipeline.core.http import get_text
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.sources.filter import filter_reason
@@ -60,7 +61,7 @@ def add(url, name=None):
         raise ValueError(f"could not read the {ATS_NAMES[ats]} board \"{slug}\" ({e})") from e
     # Greenhouse gives the company's name; the others only have the board's
     given = next((r["company"] for r in roles if r.get("company")), "")
-    entry = {"ats": ats, "slug": slug, "name": name or given.strip() or slug.replace("-", " ").title()}
+    entry = {"ats": ats, "slug": slug, "name": name or given.strip() or display_company(slug.replace("-", " "))}
     with state_lock():
         entries = load_watchlist()
         old = next((e for e in entries if entry_key(e) == entry_key(entry)), None)
