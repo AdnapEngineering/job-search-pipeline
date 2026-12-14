@@ -71,5 +71,26 @@ class MalformedUrlTests(unittest.TestCase):
             self.assertEqual([j["url"] for j in ff.merge_with_existing(rows, {}, set())], ["https://a.test/1"])
 
 
+class MergeTests(unittest.TestCase):
+    def merge(self, saved, index=None):
+        from job_search_pipeline.sources import filter as ff
+        now = datetime.now(UTC).isoformat()
+        saved = [{"company": "Acme", "title": "Frontend Engineer", "first_seen": now, **j} for j in saved]
+        with patch.object(ff, "load_json", return_value=saved), patch.object(ff, "MIN_SALARY", 100000.0), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return [j["url"] for j in ff.merge_with_existing([], index or {}, set())]
+
+    def test_a_saved_row_repointed_at_another_saved_posting_is_merged_with_it(self):
+        from job_search_pipeline.core.blocklist import role_key
+        ats = "https://jobs.lever.co/acme/1"
+        index = {role_key("Acme", "Frontend Engineer"): {"url": ats, "posted": "2026-01-01"}}
+        self.assertEqual(self.merge([{"url": ats}, {"url": "https://www.indeed.com/viewjob?jk=1"}], index), [ats])
+
+    def test_a_raised_pay_floor_applies_to_saved_rows_too(self):
+        rows = [{"url": "https://a.test/low", "salary": {"min": 70000, "max": 90000}},
+                {"url": "https://a.test/ok", "salary": {"min": 90000, "max": 120000}}, {"url": "https://a.test/none"}]
+        self.assertEqual(self.merge(rows), ["https://a.test/ok", "https://a.test/none"])
+
+
 if __name__ == "__main__":
     unittest.main()

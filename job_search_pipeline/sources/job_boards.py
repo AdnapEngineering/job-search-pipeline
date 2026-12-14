@@ -104,6 +104,11 @@ def _to_number(num, k_suffix):
     return v * 1000 if k_suffix else v
 
 
+def _is_thousands(num):
+    """True for a figure short enough to be in thousands ("210"), not one written out ("150,000")."""
+    return (_to_number(num, None) or 0) < 1000
+
+
 def parse_usd_salary(text):
     """Pull a USD range like '$150 - 210K' or '$120-160/hr' out of free text.
     Hourly rates are annualized at 2080 hours. Returns {'min','max'} or None."""
@@ -115,9 +120,10 @@ def parse_usd_salary(text):
     if m.group(5):
         lo = hi = _to_number(m.group(5), m.group(6))
     else:
-        lo_k, hi_k = m.group(2), m.group(4)
-        lo = _to_number(m.group(1), lo_k or hi_k)
-        hi = _to_number(m.group(3), hi_k)
+        # One "k" covers both ends: "$150-210k", "$150k-210"
+        either_k = m.group(2) or m.group(4)
+        lo, hi = (_to_number(n, k or (either_k and _is_thousands(n)))
+                  for n, k in ((m.group(1), m.group(2)), (m.group(3), m.group(4))))
     if lo is None or hi is None:
         return None
     if _HOURLY_RE.search(text[m.end():m.end() + 12]) or hi < 1000:
@@ -138,35 +144,51 @@ def _passes_filters(job):
             and is_valid_salary(job))
 
 
-def fetch_remoteok():
-    data = get_json(REMOTEOK_URL)
-    jobs = []
-    for item in data:
-        if not isinstance(item, dict) or 'position' not in item:
-            continue
-        posted = _parse_date(item.get('date'))
-        if not _is_recent(posted):
-            continue
-        loc = (item.get('location') or '').strip()
-        if not _is_us_eligible(loc.lower()):
-            continue
-        sal_min, sal_max = int(item.get('salary_min') or 0), int(item.get('salary_max') or 0)
-        desc = clean_html(item.get('description', ''))
-        job = {
-            "title": (item.get('position') or '').strip(),
-            "company": (item.get('company') or '').strip(),
-            "location": f"Remote - {loc}" if loc else "Remote",
-            "remote": True,
-            "salary": {"min": sal_min, "max": sal_max} if sal_max else None,
-            "url": item.get('url') or item.get('apply_url'),
-            "first_seen": posted.isoformat(),
-            "description_ai": desc,
-            "description_full": desc,
-            "ats": "RemoteOK",
-        }
-        if job['url'] and _passes_filters(job):
-            jobs.append(job)
+def _jobs_from(items, to_job, board):
+    """The jobs `to_job` makes of a board's items that have a URL and pass the filters. An odd item is skipped, so it
+    doesn't cost the board's others; when most can't be read the board has changed, which raises PartialFetch."""
+    items, jobs, errors = list(items), [], []
+    for item in items:
+        try:
+            job = to_job(item)
+            if job and job['url'] and _passes_filters(job):
+                jobs.append(job)
+        except Exception as e:
+            errors.append(e)
+    if len(errors) * 2 > len(items):
+        raise PartialFetch(jobs, errors[:1])
+    if errors:
+        log_failure(log, f"{board}: skipped {len(errors)} of {len(items)} postings it could not read; the first", errors[0])
     return jobs
+
+
+def _remoteok_job(item):
+    """One Remote OK posting as a pipeline job, or None when it is stale or not US-eligible."""
+    if not isinstance(item, dict) or 'position' not in item:  # the first item is the API's legal notice
+        return None
+    posted = _parse_date(item.get('date'))
+    if not _is_recent(posted):
+        return None
+    loc = (item.get('location') or '').strip()
+    if not _is_us_eligible(loc.lower()):
+        return None
+    desc = clean_html(item.get('description'))
+    return {
+        "title": (item.get('position') or '').strip(),
+        "company": (item.get('company') or '').strip(),
+        "location": f"Remote - {loc}" if loc else "Remote",
+        "remote": True,
+        "salary": _structured_usd_salary('USD', item.get('salary_min'), item.get('salary_max'), 'year'),
+        "url": item.get('url') or item.get('apply_url'),
+        "first_seen": posted.isoformat(),
+        "description_ai": desc,
+        "description_full": desc,
+        "ats": "RemoteOK",
+    }
+
+
+def fetch_remoteok():
+    return _jobs_from(get_json(REMOTEOK_URL), _remoteok_job, "Remote OK")
 
 
 def _structured_usd_salary(currency, raw_min, raw_max, period):
@@ -176,41 +198,41 @@ def _structured_usd_salary(currency, raw_min, raw_max, period):
         lo, hi = float(raw_min or raw_max), float(raw_max)
     except (TypeError, ValueError):
         return None
+    if hi <= 0:
+        return None
     if str(period or '').lower().startswith('hour'):
         lo, hi = lo * 2080, hi * 2080
     return {"min": int(lo), "max": int(hi)}
 
 
+def _jobicy_job(item):
+    """One Jobicy posting as a pipeline job, or None when it is stale, not full time or not US-eligible."""
+    posted = _parse_date(item.get('pubDate'))
+    if not _is_recent(posted):
+        return None
+    if not any('full' in str(t).lower() for t in (item.get('jobType') or ['Full-Time'])):
+        return None
+    loc = (item.get('jobGeo') or '').strip()
+    if not _is_us_eligible(loc.lower()):
+        return None
+    desc = clean_html(html.unescape(item.get('jobDescription') or ''))
+    return {
+        "title": html.unescape(item.get('jobTitle') or '').strip(),
+        "company": html.unescape(item.get('companyName') or '').strip(),
+        "location": f"Remote - {loc}" if loc else "Remote",
+        "remote": True,
+        "salary": _structured_usd_salary(item.get('salaryCurrency'), item.get('salaryMin'), item.get('salaryMax'),
+                                         item.get('salaryPeriod')),
+        "url": item.get('url'),
+        "first_seen": posted.isoformat(),
+        "description_ai": desc,
+        "description_full": desc,
+        "ats": "Jobicy",
+    }
+
+
 def fetch_jobicy():
-    data = get_json(JOBICY_URL)
-    jobs = []
-    for item in data.get('jobs', []):
-        posted = _parse_date(item.get('pubDate'))
-        if not _is_recent(posted):
-            continue
-        if not any('full' in str(t).lower() for t in (item.get('jobType') or ['Full-Time'])):
-            continue
-        loc = (item.get('jobGeo') or '').strip()
-        if not _is_us_eligible(loc.lower()):
-            continue
-        salary = _structured_usd_salary(item.get('salaryCurrency'), item.get('salaryMin'), item.get('salaryMax'),
-                                        item.get('salaryPeriod'))
-        desc = clean_html(html.unescape(item.get('jobDescription') or ''))
-        job = {
-            "title": html.unescape(item.get('jobTitle') or '').strip(),
-            "company": html.unescape(item.get('companyName') or '').strip(),
-            "location": f"Remote - {loc}" if loc else "Remote",
-            "remote": True,
-            "salary": salary,
-            "url": item.get('url'),
-            "first_seen": posted.isoformat(),
-            "description_ai": desc,
-            "description_full": desc,
-            "ats": "Jobicy",
-        }
-        if job['url'] and _passes_filters(job):
-            jobs.append(job)
-    return jobs
+    return _jobs_from(get_json(JOBICY_URL).get('jobs') or [], _jobicy_job, "Jobicy")
 
 
 def _himalayas_job(item):
@@ -255,9 +277,8 @@ def fetch_himalayas(terms=None):
             try:
                 items = get_json(f"{HIMALAYAS_SEARCH_URL}?{query}").get('jobs') or []
                 time.sleep(HIMALAYAS_PAUSE_SECONDS)
-                for item in items:
-                    job = _himalayas_job(item)
-                    if job and job['url'] and job['url'] not in seen and _passes_filters(job):
+                for job in _jobs_from(items, _himalayas_job, "Himalayas"):
+                    if job['url'] not in seen:
                         seen.add(job['url'])
                         jobs.append(job)
                 oldest = min((int(i.get('pubDate') or 0) for i in items), default=0)
@@ -310,9 +331,8 @@ def fetch_wwr():
     jobs, seen, errors = [], set(), []
     for feed in WWR_FEEDS:
         try:
-            for item in ET.fromstring(get_text(feed)).iter('item'):
-                job = _wwr_job(item)
-                if job and job['url'] and job['url'] not in seen and _passes_filters(job):
+            for job in _jobs_from(ET.fromstring(get_text(feed)).iter('item'), _wwr_job, "We Work Remotely"):
+                if job['url'] not in seen:
                     seen.add(job['url'])
                     jobs.append(job)
         except Exception as e:
@@ -367,6 +387,36 @@ def hn_empty_reason():
     return _hn_last_run["empty_reason"]
 
 
+def _hn_job(comment):
+    """One recent "Who is hiring?" comment as a pipeline job, or None when its header doesn't describe a full-time,
+    eligible role with a target title."""
+    text = comment['text']
+    body = clean_html(html.unescape(text))
+    header = clean_html(html.unescape(text.split('<p>', 1)[0])).strip()
+    segments = [s.strip() for s in header.split('|') if s.strip()]
+    if len(segments) < 2:
+        return None
+    header_lower = header.lower()
+    if _HN_NON_FULLTIME_RE.search(header_lower) and not _HN_FULLTIME_RE.search(header_lower):
+        return None
+    location = _hn_location(header, segments)
+    title = _hn_title(segments, body) if location else None
+    if not title:
+        return None
+    return {
+        "title": title,
+        "company": _hn_company(segments[0]),
+        "location": location,
+        "remote": 'remote' in location.lower(),
+        "salary": parse_usd_salary(header),
+        "url": f"https://news.ycombinator.com/item?id={comment['id']}",
+        "first_seen": _parse_date(comment['created_at']).isoformat(),
+        "description_ai": body,
+        "description_full": body,
+        "ats": "HN Who's Hiring",
+    }
+
+
 def fetch_hn_whos_hiring():
     _hn_last_run["empty_reason"] = ""
     hits = get_json(HN_SEARCH_URL).get('hits', [])
@@ -375,51 +425,11 @@ def fetch_hn_whos_hiring():
         _hn_last_run["empty_reason"] = f"no hiring thread from the last {HN_THREAD_MAX_AGE_DAYS} days"
         return []
 
-    item = get_json(HN_ITEM_URL.format(thread['objectID']), timeout=60)
-    jobs = []
-    recent = 0
-    for c in item.get('children', []):
-        text = c.get('text')
-        if not text:
-            continue
-        posted = _parse_date(c.get('created_at'))
-        if not _is_recent(posted):
-            continue
-        recent += 1
-        body = clean_html(html.unescape(text))
-        header = clean_html(html.unescape(text.split('<p>', 1)[0])).strip()
-        segments = [s.strip() for s in header.split('|') if s.strip()]
-        if len(segments) < 2:
-            continue
-
-        header_lower = header.lower()
-        if _HN_NON_FULLTIME_RE.search(header_lower) and not _HN_FULLTIME_RE.search(header_lower):
-            continue
-        location = _hn_location(header, segments)
-        if not location:
-            continue
-        title = _hn_title(segments, body)
-        if not title:
-            continue
-
-        company = _hn_company(segments[0])
-        job = {
-            "title": title,
-            "company": company,
-            "location": location,
-            "remote": 'remote' in location.lower(),
-            "salary": parse_usd_salary(header),
-            "url": f"https://news.ycombinator.com/item?id={c['id']}",
-            "first_seen": posted.isoformat() if posted else thread['created_at'],
-            "description_ai": body,
-            "description_full": body,
-            "ats": "HN Who's Hiring",
-        }
-        if company and _passes_filters(job):
-            jobs.append(job)
+    comments = get_json(HN_ITEM_URL.format(thread['objectID']), timeout=60).get('children') or []
+    recent = [c for c in comments if c.get('text') and _is_recent(_parse_date(c.get('created_at')))]
     if not recent:
         _hn_last_run["empty_reason"] = f"no comments in this month's thread from the last {LOOKBACK_DAYS} days"
-    return jobs
+    return _jobs_from(recent, _hn_job, "HN Who's Hiring")
 
 
 def enabled_boards():

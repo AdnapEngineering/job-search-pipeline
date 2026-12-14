@@ -317,7 +317,7 @@ class EmployerLinkTests(unittest.TestCase):
                  "company": "Acme", "location": loc, "first_seen": seen} for i, (loc, seen) in enumerate(postings, 1)]
         job = {"url": "https://www.glassdoor.com/job-listing/x", "title": "Senior Frontend Engineer (Remote)",
                "company": "Acme", "location": "Remote, USA"}
-        ff.link_ats_postings([job], ff.build_ats_index(ff._ats_index_rows(rows)))
+        ff.link_ats_postings([job], ff.build_ats_index(filter(None, map(ff._ats_index_row, rows))))
         return job["url"].rsplit("/", 1)[-1], job.get("posted")
 
     def test_an_eligible_posting_wins_over_a_newer_one_elsewhere(self):
