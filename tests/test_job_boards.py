@@ -53,12 +53,18 @@ class RemoteBoardLocationTests(unittest.TestCase):
         self.assertFalse(jb._is_us_eligible("berlin, germany"))
 
 
-def _iso(days_ago):
-    return (datetime.now(UTC) - timedelta(days=days_ago)).isoformat().replace("+00:00", "Z")
+def _iso(days_ago=0):
+    """A timestamp with an offset, as Remote OK and Jobicy send it."""
+    return (datetime.now(UTC) - timedelta(days=days_ago)).isoformat()
+
+
+def _iso_z(days_ago=0):
+    """A timestamp ending in Z, as Hacker News sends it."""
+    return _iso(days_ago).replace("+00:00", "Z")
 
 
 def comment(cid, text, days_ago=0):
-    return {"id": cid, "created_at": _iso(days_ago), "text": text}
+    return {"id": cid, "created_at": _iso_z(days_ago), "text": text}
 
 
 class HackerNewsTests(unittest.TestCase):
@@ -69,9 +75,9 @@ class HackerNewsTests(unittest.TestCase):
             if url == jb.HN_SEARCH_URL:
                 return {"hits": [
                     {"title": "Ask HN: Who wants to be hired? (November 2026)", "objectID": "1",
-                     "created_at": _iso(1)},
+                     "created_at": _iso_z(1)},
                     {"title": "Ask HN: Who is hiring? (November 2026)", "objectID": "99",
-                     "created_at": _iso(thread_age_days)},
+                     "created_at": _iso_z(thread_age_days)},
                 ]}
             self.assertEqual(url, jb.HN_ITEM_URL.format("99"))  # the hiring thread, not the first hit
             return {"children": comments}
@@ -111,7 +117,7 @@ class HackerNewsTests(unittest.TestCase):
             comment(4, "Old Co | Frontend Engineer | Remote (US)<p>React.", days_ago=30),
             comment(5, "Massive Dynamic | Frontend Engineer | NYC, onsite<p>React."),
             comment(6, "No header separators at all<p>Frontend Engineer, remote."),
-            {"id": 7, "created_at": _iso(0)},  # deleted comment
+            {"id": 7, "created_at": _iso_z()},  # deleted comment
         ])
         self.assertEqual(jobs, {})
 
@@ -218,11 +224,6 @@ class WeWorkRemotelyTests(unittest.TestCase):
                            wwr_item("Initech: Frontend Engineer")])
         self.assertEqual(set(jobs), {"Acme", "Hooli", "Initech"})
         self.assertIsNotNone(datetime.fromisoformat(jobs["Acme"]["first_seen"]).tzinfo)
-
-
-
-def _iso(days_ago=0):
-    return (datetime.now(UTC) - timedelta(days=days_ago)).isoformat()
 
 
 class RemoteOkTests(unittest.TestCase):

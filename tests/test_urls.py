@@ -52,6 +52,7 @@ class NormalizeUrlTests(unittest.TestCase):
 class AggregatorTests(unittest.TestCase):
     def test_aggregators_versus_company_ats(self):
         self.assertTrue(is_aggregator_url("https://www.linkedin.com/jobs/view/1"))
+        self.assertTrue(is_aggregator_url("https://www.glassdoor.com/job-listing/j?jl=1010329103280"))
         self.assertFalse(is_aggregator_url("https://jobs.lever.co/acme/1"))
         self.assertFalse(is_aggregator_url(None))
 

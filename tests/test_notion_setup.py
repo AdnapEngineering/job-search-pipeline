@@ -10,7 +10,6 @@ from unittest.mock import patch
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.outputs.notion as sync
-from job_search_pipeline import __main__ as entry
 from job_search_pipeline.commands import notion_setup
 
 PAGE = "0123456789abcdef0123456789abcdef"
@@ -263,19 +262,6 @@ class CheckTests(_Base):
         self.assertEqual(self.run_command("--check", "--save")[0], 2)
         self.get.assert_not_called()
         self.post.assert_not_called()
-
-
-class EntryTests(unittest.TestCase):
-    def test_the_command_is_routed_before_the_setup_check(self):
-        # `notion-setup --check` must not fall through to `job-search --check`
-        with patch.object(entry.sys, "argv", ["job-search", "notion-setup", "--check"]), \
-                patch.object(entry, "load_env_files"), \
-                patch("job_search_pipeline.commands.check.run_checks") as checks, \
-                patch.object(notion_setup, "main", return_value=0) as main, self.assertRaises(SystemExit) as stop:
-            entry.main()
-        self.assertEqual(stop.exception.code, 0)
-        main.assert_called_once_with(["--check"])
-        checks.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -912,10 +912,6 @@ class PromptTemplateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class EmployerLocationTests(unittest.TestCase):
     """A job board can mislabel the location (Glassdoor filed an Israel-only role as "Illinois, USA"):
     the employer's own posting location reaches the prompt and invalidates a review graded without it."""
@@ -947,3 +943,7 @@ class EmployerLocationTests(unittest.TestCase):
         run_review([located], provider="agy", cache_seed=cache)  # same location: the review is reused
         run_review([board_job], provider="agy", cache_seed=cache)  # no lookup this run: still reused
         self.assertEqual(run.call_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

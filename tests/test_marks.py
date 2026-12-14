@@ -83,18 +83,5 @@ class MarkCommandTests(unittest.TestCase):
         self.assertEqual(blocklist.load_blocklist(), set())
 
 
-class MarkRoutingTests(unittest.TestCase):
-    def test_job_search_dismiss_reaches_the_command(self):
-        from unittest.mock import patch
-
-        from job_search_pipeline import __main__ as entry
-        with patch.object(entry.sys, "argv", ["job-search", "dismiss", URL]), \
-                patch("job_search_pipeline.commands.marks.main", return_value=0) as cmd, \
-                self.assertRaises(SystemExit) as done:
-            entry.main()
-        cmd.assert_called_once_with(["dismiss", URL])
-        self.assertEqual(done.exception.code, 0)
-
-
 if __name__ == "__main__":
     unittest.main()

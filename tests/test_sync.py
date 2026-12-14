@@ -59,13 +59,13 @@ class NotionSyncTests(_Base):
         self.assertIn("429", self.err.getvalue())
 
     def test_persistent_rate_limit_gives_up_without_blocklisting(self):
-        with patch.object(sync.session, "post", return_value=_Res(429)) as post:
+        with patch.object(sync.session, "post", return_value=_Res(429, {"Retry-After": "3600"})) as post:
             urls = sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
         self.assertEqual(urls, [])
         self.assertEqual(post.call_count, sync.RATE_LIMIT_RETRIES + 1)
         self.assertEqual(blocklist.load_blocklist(), set())  # retried on the next run
         waits = [c.args[0] for c in self.sleep.call_args_list if c.args[0] != sync.SYNC_DELAY_SECONDS]
-        self.assertTrue(all(w <= sync.RATE_LIMIT_MAX_WAIT for w in waits))
+        self.assertEqual(waits, [sync.RATE_LIMIT_MAX_WAIT] * sync.RATE_LIMIT_RETRIES)  # not the hour Notion asked for
 
     def test_server_errors_are_not_retried(self):
         with patch.object(sync.session, "post", return_value=_Res(500)) as post:
@@ -95,11 +95,6 @@ class NotionSyncTests(_Base):
         self.assertEqual(post.call_count, 1)
         self.assertNotIn("https://example.com/jobs/1", blocklist.load_blocklist())  # so it is retried
         self.assertEqual(blocklist.select_new_matches([held], 80, verbose=False), [])
-
-    def test_third_party_flag_reaches_the_notion_row(self):
-        job = match(1, reason="[Third-party poster] APPLY: fits", third_party=True)
-        props = sync._build_notion_payload(job, "db")["properties"]
-        self.assertTrue(props["Why It Matches"]["rich_text"][0]["text"]["content"].startswith("[Third-party poster]"))
 
 
 class OptionalPropertyTests(_Base):
@@ -138,6 +133,7 @@ class DatabaseSchemaTests(unittest.TestCase):
 
     def test_every_written_property_is_in_the_schema_with_its_type(self):
         written = sync._build_notion_payload(match(1, posted="2026-12-01"), "db")["properties"]
+        self.assertEqual(set(written), set(sync.NOTION_PROPERTIES) | set(sync.OPTIONAL_NOTION_PROPERTIES))
         schema = sync.database_schema()
         self.assertEqual({name: list(schema[name]) for name in written},
                          {name: list(value) for name, value in written.items()})

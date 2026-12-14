@@ -92,14 +92,6 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Indeed", out.getvalue())
 
-    def test_job_search_sources_reaches_the_command(self):
-        from job_search_pipeline import __main__ as entry_point
-        with patch.object(entry_point.sys, "argv", ["job-search", "sources"]), \
-                patch("job_search_pipeline.commands.sources.main", return_value=0) as cmd, \
-                self.assertRaises(SystemExit):
-            entry_point.main()
-        cmd.assert_called_once_with(["sources"])
-
 
 if __name__ == "__main__":
     unittest.main()

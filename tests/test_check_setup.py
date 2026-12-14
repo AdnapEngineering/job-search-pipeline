@@ -1,12 +1,18 @@
-"""Setup check: config typos and placeholders, env-file loading, and the Notion property list."""
+"""Setup check: config typos and placeholders, env-file loading, and what it says about Notion, the AI CLI and the profile."""
+import contextlib
+import io
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
+import requests
 
 import job_search_pipeline.commands.check as cs
 import job_search_pipeline.outputs.notion as sync
+from job_search_pipeline import review
 from job_search_pipeline.core.env import (
     ROOT_DIR,
     effective_env,
@@ -84,14 +90,102 @@ class EnvFileTest(unittest.TestCase):
         self.assertEqual(effective_env({}, [os.path.join(self.dir, "nope.env")]), {})
 
 
-class NotionPropertiesTest(unittest.TestCase):
-    def test_check_list_matches_what_the_sync_writes(self):
-        job = {"company": "Acme", "title": "Role", "url": "https://x", "score": 90, "posted": "2026-11-01"}
-        written = sync._build_notion_payload(job, "db")["properties"]
-        expected = {**sync.NOTION_PROPERTIES, **sync.OPTIONAL_NOTION_PROPERTIES}
-        self.assertEqual(set(written), set(expected))
-        for name, kind in expected.items():
-            self.assertIn(kind, written[name], name)
+def results(check, *args):
+    """What one check reported: [(status, message)]."""
+    report = cs.Report()
+    with contextlib.redirect_stdout(io.StringIO()):
+        check(report, *args)
+    return [(status, message) for status, _, message in report.results]
+
+
+class NotionCheckTest(unittest.TestCase):
+    ENV = {"NOTION_TOKEN": "ntn_x", "NOTION_DATABASE_ID": "db"}
+
+    def check(self, reply, env=ENV):
+        with patch.object(requests, "get", side_effect=[reply]) as get:
+            [(status, message)] = results(cs.check_notion, {}, env)
+        return status, message, get
+
+    def database(self, **changes):
+        kinds = {**sync.NOTION_PROPERTIES, **changes}
+        return SimpleNamespace(status_code=200, text="", json=lambda: {
+            "title": [{"plain_text": "Jobs"}], "properties": {n: {"type": k} for n, k in kinds.items() if k}})
+
+    def test_a_matching_database_passes_without_the_optional_column(self):
+        status, message, get = self.check(self.database())
+        self.assertEqual((status, "'Jobs'" in message), (cs.OK, True), message)
+        self.assertEqual(get.call_args.args[0], f"{sync.NOTION_API}/databases/db")
+        self.assertEqual(get.call_args.kwargs["headers"]["Authorization"], "Bearer ntn_x")
+
+    def test_missing_and_mistyped_properties_fail_by_name(self):
+        status, message, _ = self.check(self.database(**{"Link": None, "Match %": "number"}))
+        self.assertEqual(status, cs.FAIL)
+        self.assertIn("missing property 'Link' (url)", message)
+        self.assertIn("property 'Match %' is number, needs rich_text", message)
+
+    def test_each_refusal_names_its_fix(self):
+        for reply, want in ((SimpleNamespace(status_code=401), "token was rejected"),
+                            (SimpleNamespace(status_code=404), "share the database"),
+                            (SimpleNamespace(status_code=500, text="oops"), "HTTP 500"),
+                            (requests.ConnectionError("down"), "could not reach")):
+            with self.subTest(want=want):
+                status, message, _ = self.check(reply)
+                self.assertEqual(status, cs.FAIL)
+                self.assertIn(want, message)
+
+    def test_half_a_setup_fails_and_none_is_off_without_asking_notion(self):
+        with patch.object(requests, "get", side_effect=AssertionError("asked Notion")):
+            for env, want, named in (({}, cs.OFF, "off"), ({"NOTION_TOKEN": "x"}, cs.FAIL, "NOTION_DATABASE_ID"),
+                                     ({"NOTION_DATABASE_ID": "db"}, cs.FAIL, "NOTION_TOKEN")):
+                with self.subTest(env=env):
+                    [(status, message)] = results(cs.check_notion, {}, env)
+                    self.assertEqual(status, want)
+                    self.assertIn(named, message)
+
+
+class AiReviewCheckTest(unittest.TestCase):
+    def check(self, llm, cli, has_profile=True):
+        with patch.object(review, "cli_path", return_value=cli), \
+                patch.object(cs, "missing_under_cron", return_value=False):
+            return results(cs.check_ai_review, {"llm_review": llm}, has_profile)
+
+    def test_a_found_cli_is_ok_only_with_a_profile_to_grade_against(self):
+        [(status, message)] = self.check({"provider": "anthropic"}, "/bin/claude")
+        self.assertEqual(status, cs.OK)
+        self.assertIn("anthropic via /bin/claude", message)
+        [(status, message)] = self.check({"provider": "anthropic"}, "/bin/claude", has_profile=False)
+        self.assertEqual(status, cs.WARN)
+        self.assertIn("candidate_profile.md", message)
+
+    def test_a_missing_cli_is_a_warning_not_a_failure(self):
+        for llm, want in (({}, "no supported CLI"), ({"provider": "openai"}, "provider 'openai' is set")):
+            with self.subTest(llm=llm):
+                [(status, message)] = self.check(llm, None)
+                self.assertEqual(status, cs.WARN)
+                self.assertIn(want, message)
+
+    def test_an_unknown_provider_fails(self):
+        [(status, message)] = results(cs.check_ai_review, {"llm_review": {"provider": "nope"}}, True)
+        self.assertEqual(status, cs.FAIL)
+        self.assertIn("nope", message)
+
+
+class ProfileCheckTest(unittest.TestCase):
+    def test_missing_unedited_and_edited_profiles(self):
+        with open(os.path.join(ROOT_DIR, "candidate_profile.example.md"), encoding="utf-8") as f:
+            example = f.read()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "candidate_profile.md")
+            config = SimpleNamespace(get_path=lambda _: path)
+            for text, want, says in ((None, cs.WARN, "not found"), (example + "\n", cs.WARN, "unedited example"),
+                                     ("Senior PM.", cs.OK, "candidate_profile.md")):
+                with self.subTest(says=says):
+                    if text is not None:
+                        with open(path, "w", encoding="utf-8") as f:
+                            f.write(text)
+                    [(status, message)] = results(cs.check_profile, config)
+                    self.assertEqual(status, want)
+                    self.assertIn(says, message)
 
 
 if __name__ == "__main__":

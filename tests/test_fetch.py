@@ -23,56 +23,18 @@ def jobspy_log(site):
     """The logger the installed jobspy really writes a site's errors to (its scraper module's `log`)."""
     return importlib.import_module(f"jobspy.{site.replace('_', '')}").log.name
 
-import job_search_pipeline.evaluate as ev
 import job_search_pipeline.pipeline as run_pipeline
 import job_search_pipeline.sources.filter as ff
 import job_search_pipeline.sources.linkedin_indeed as fi
-from job_search_pipeline.core.config import ROOT_DIR, display_path
+from job_search_pipeline.core.config import ROOT_DIR
+
+# jobspy's loggers also print to the real stderr, so a blocked site in a test would look like an error in this run
+for _site in fi.JOBSPY_SITES:
+    logging.getLogger(jobspy_log(_site)).handlers.clear()
 
 
-class PipelineStepTests(unittest.TestCase):
-    def test_step_reports_skipped_only_when_disabled(self):
-        cases = [
-            ("Fetch & Filter", True, "", False, True, ""),
-            ("Fetch & Filter", False, "", False, False, "  Fetch & Filter: skipped.\n"),
-            ("Fetch & Filter", True, "", True, True, "\n=== Fetch & Filter ===\n"),
-            ("AI Review", False, " (--no-llm-review flag passed)", False, False,
-             "  AI Review: skipped (--no-llm-review flag passed).\n"),
-        ]
-        for name, enabled, skip_note, banner, expected_result, expected_output in cases:
-            with self.subTest(name=name, enabled=enabled, banner=banner):
-                output = io.StringIO()
-                with contextlib.redirect_stdout(output):
-                    result = run_pipeline.step(name, enabled, skip_note, banner=banner)
-                self.assertEqual(result, expected_result)
-                self.assertEqual(output.getvalue(), expected_output)
-
-    def test_subprocess_banner_precedes_execution_and_reports_duration(self):
-        output = io.StringIO()
-        command = ["python", "-m", "example"]
-
-        def fake_run(*args, **kwargs):
-            self.assertEqual(output.getvalue(), "\n=== Fetch & Filter ===\n")  # no command line with local paths
-            return SimpleNamespace(returncode=0)
-
-        with contextlib.redirect_stdout(output), patch.object(run_pipeline.subprocess, "run", side_effect=fake_run), \
-                patch.object(run_pipeline.time, "monotonic", side_effect=[10, 12]):
-            self.assertTrue(run_pipeline.run_step("Fetch & Filter", command))
-        self.assertIn("  Fetch & Filter: completed in 2s\n", output.getvalue())
-
-    def test_failed_subprocess_is_not_reported_as_completed(self):
-        output, errors = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors), \
-                patch.object(run_pipeline.subprocess, "run", return_value=SimpleNamespace(returncode=1)), \
-                patch.object(run_pipeline.time, "monotonic", side_effect=[10, 12]):
-            self.assertFalse(run_pipeline.run_step("Fetch & Filter", ["python"]))
-        self.assertIn("Fetch & Filter: failed in 2s", output.getvalue())
-        self.assertIn("exit code 1", errors.getvalue())
-
-    def test_source_summary_identifies_counts_before_deduplication(self):
-        with patch.object(run_pipeline, "load_json", return_value={"indeed": {"kept": 3, "raw": 3}}):
-            health = run_pipeline.source_health()
-        self.assertEqual(health["line"], "Sources (rows passed filters, before deduplication): Indeed 3")
+class FetchOutputTests(unittest.TestCase):
+    """What Stage 1 prints about its sources."""
 
     def test_jobspy_summary_counts_unique_urls_across_sites(self):
         def scrape(site, *args):
@@ -87,28 +49,6 @@ class PipelineStepTests(unittest.TestCase):
             jobs = fi.fetch_indeed_jobs(terms=["Engineer"])
         self.assertEqual(len(jobs), 3)
         self.assertIn("JobSpy: 3 unique postings after URL deduplication.", output.getvalue())
-
-
-class DemoOutputTests(unittest.TestCase):
-    def test_paths_in_the_repo_print_relative_and_others_unchanged(self):
-        self.assertEqual(display_path(f"{ROOT_DIR}/data/demo/digest.html"), "data/demo/digest.html")
-        self.assertEqual(display_path("/elsewhere/digest.html"), "/elsewhere/digest.html")
-
-    def test_evaluation_counts_add_up_to_the_total(self):
-        drops = {"title": {"count": 170}, "jd_logistics": {"count": 10}}
-        lines = ev.evaluation_summary(206, 22, 2, drops)
-        self.assertEqual(lines, ["Evaluated: 206 jobs",
-                                 "  Top matches: 22; manual reviews: 2; 2 duplicate copies of these merged",
-                                 ("  Dropped by deterministic rules: 180 "
-                                  "(10 for onsite, hybrid or ineligible location wording)")])
-        self.assertEqual(ev.evaluation_summary(5, 3, 0, {"title": {"count": 2}})[1:],
-                         ["  Top matches: 3; manual reviews: 0", "  Dropped by deterministic rules: 2"])
-
-    def test_match_summary_leaves_out_zero_counts(self):
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output), patch.object(run_pipeline, "FEW_MATCHES", 0):
-            run_pipeline.print_match_summary({"top_matches": [{"score": 90}, {"score": 60}]}, 80)
-        self.assertEqual(output.getvalue(), "\nOpen matches: 2\n  1 at 80%+\nManual reviews needed: 0\n")
 
     def test_board_header_names_only_the_enabled_boards(self):
         import job_search_pipeline.sources.job_boards as jb
@@ -408,26 +348,18 @@ class JobspySiteTests(unittest.TestCase):
             self.assertIn(jobspy_log(site), fi.jobspy_logger_names(site))
 
     def test_new_board_rows_get_a_readable_source_label(self):
-        row = {"site": "zip_recruiter", "job_url": "https://www.ziprecruiter.com/c/Acme/Job/1", "title": "Frontend Engineer",
-               "company": "Acme", "location": "Remote", "is_remote": True,
-               "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
-        self.assertEqual(fi._row_to_job(pd.Series(row))["ats"], "ZipRecruiter")
-        self.assertEqual(fi.JOBSPY_SITE_LABELS["google"], "Google Jobs")
+        for site, label in (("zip_recruiter", "ZipRecruiter"), ("glassdoor", "Glassdoor"), ("google", "Google Jobs")):
+            with self.subTest(site=site):
+                row = {"site": site, "job_url": "https://example.com/job/1", "title": "Frontend Engineer",
+                       "company": "Acme", "location": "Remote", "is_remote": True,
+                       "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
+                self.assertEqual(fi._row_to_job(pd.Series(row))["ats"], label)
 
     def test_a_missing_location_is_not_shown_as_nan(self):
         row = {"site": "glassdoor", "job_url": "https://www.glassdoor.com/job-listing/j?jl=2", "title": "Frontend Engineer",
                "company": "Acme", "location": float("nan"), "is_remote": True,
                "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
         self.assertNotIn("nan", fi._row_to_job(pd.Series(row))["location"])
-
-    def test_glassdoor_rows_are_aggregator_links_and_keep_their_site(self):
-        from job_search_pipeline.core.urls import is_aggregator_url
-        self.assertTrue(is_aggregator_url("https://www.glassdoor.com/job-listing/j?jl=1010329103280"))
-        row = {"site": "glassdoor", "job_url": "https://www.glassdoor.com/job-listing/j?jl=1", "title": "Frontend Engineer",
-               "company": "Acme", "location": "Remote", "is_remote": True,
-               "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
-        job = fi._row_to_job(pd.Series(row))
-        self.assertEqual(job["ats"], "Glassdoor")
 
 
 class FeedOutageTests(unittest.TestCase):

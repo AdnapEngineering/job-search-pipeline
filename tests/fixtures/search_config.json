@@ -14,6 +14,7 @@
   "compensation": {"min_salary": 130000, "pay_midpoint_max_cap": 145000},
   "experience": {
     "max_min_yoe": 7,
+    "max_senior_role_years": 6,
     "max_min_secondary_yoe": 2,
     "secondary_yoe_context_pattern": "backend|back-end|distributed systems|java\\b|golang",
     "primary_yoe_context_pattern": "front[- ]?end|full[- ]?stack|react|typescript|javascript"
@@ -63,6 +64,23 @@
     "core_strengths": ["typescript", "javascript", "react", "node", "graphql", "aws", "java", "python", "sql"],
     "focus_keywords": {"design system": 10, "accessibility": 10, "payments": 10, "saas": 5},
     "hard_exclude_skills": ["c++", "rust", "golang", "c#", ".net", "ruby"],
+    "avoid_keywords": ["soap", "wordpress"],
+    "conditional_require_any": {"if_present": ["kotlin"], "require_any_of": ["react", "typescript"]},
+    "specialty_reject_rules": [
+      {"title_pattern": "\\bgame\\b"},
+      {"jd_yoe_pattern": "\\d+\\+? years[^.\\n]{0,30}\\bunreal\\b"},
+      {"jd_term_pattern": "\\bmainframe\\b", "min_mentions": 3}
+    ],
+    "off_center_role_check": {
+      "role_statement_pattern": "\\bas an? (?:qa|support) engineer\\b",
+      "off_center_words_pattern": "\\b(?:firmware|kernel)\\b",
+      "target_words_pattern": "\\b(?:react|frontend)\\b",
+      "min_mentions": 4,
+      "ratio": 2
+    },
+    "hard_ask_penalties": [
+      {"label": "Figma prototyping", "pattern": "\\bfigma\\b", "penalty": 12, "ignore_multi_level": true}
+    ],
     "accepted_alternative_skills": ["node", "typescript", "javascript", "java", "python", "react"]
   },
   "llm_review": {
