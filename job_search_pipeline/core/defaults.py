@@ -210,6 +210,7 @@ DEFAULTS: dict[str, Any] = {
         "secondary_floor": 55,
         "min_sync_score": 80,
         "min_review_score": 55,
+        "priority_signals": {"label": "Priority", "patterns": [], "min_hits": 3},
         "detect_stack_keywords": [],
         "core_strengths": [],
         "core_strength_weights": {},

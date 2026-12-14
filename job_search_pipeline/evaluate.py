@@ -600,6 +600,10 @@ CORE_STRENGTHS_CAP = int(_SKILLS_CFG["core_strengths_cap"])
 DOMAIN_SCORE_CAP = int(_SKILLS_CFG["domain_score_cap"])
 STRONG_FLOOR = int(_SKILLS_CFG["strong_floor"])
 SECONDARY_FLOOR = int(_SKILLS_CFG["secondary_floor"])
+_PRIORITY_CFG = _SKILLS_CFG["priority_signals"]
+PRIORITY_LABEL = _PRIORITY_CFG.get("label") or "Priority"
+PRIORITY_RES = [re.compile(p, re.IGNORECASE) for p in _PRIORITY_CFG.get("patterns") or []]
+PRIORITY_MIN_HITS = max(1, int(_PRIORITY_CFG.get("min_hits") or 3))
 
 _SECONDARY_YOE_CTX = _EXP_CFG["secondary_yoe_context_pattern"]
 _SECONDARY_YOE_CONTEXT_RE = re.compile(_SECONDARY_YOE_CTX, re.IGNORECASE) if _SECONDARY_YOE_CTX else None
@@ -994,6 +998,13 @@ def _keyword_score(title, desc, full_desc, stack, strong_title, optional_skills,
     return score, reasons, matched_strengths
 
 
+def priority_note(title, full_desc):
+    """"Growth: a/b testing, funnel, signup" when enough different skills_and_scoring.priority_signals patterns match
+    the posting, else ''. Some roles describe the work you want most without naming the skills the score counts."""
+    hits = [m.group(0).strip().lower() for m in (p.search(f"{title}\n{full_desc}") for p in PRIORITY_RES) if m]
+    return f"{PRIORITY_LABEL}: {', '.join(dict.fromkeys(hits))}" if len(hits) >= PRIORITY_MIN_HITS else ""
+
+
 # Why Stage 3 drops a posting: rule key -> what it means and the config behind it
 DROP_RULES = {
     "expired": "Posting expired",
@@ -1025,7 +1036,7 @@ class _Rejected(Exception):
 
 
 def evaluate_job_traced(job, trace=None, breakdown=None):
-    """(result, rejection). result is {'category', 'score', 'reason'} or None when rejected; rejection is
+    """(result, rejection). result is {'category', 'score', 'reason', 'priority'} or None when rejected; rejection is
     {"rejected_by": a DROP_RULES key, "detail": what matched}, plus "score" for a gate checked after scoring.
     With a `trace` list, every gate checked is appended as {"rule", "passed", "detail"}; with a `breakdown`
     list, the score's parts as (label, points)."""
@@ -1109,7 +1120,9 @@ def _evaluate(job, gate, breakdown):
     score, reasons, matched_strengths = _keyword_score(
         title, desc, full_desc, stack, strong_title, [skill for skill, _ in excluded], breakdown)
     match_pct = min(100, score)
-    gate("secondary_floor", f"score {match_pct}% < {SECONDARY_FLOOR}%" if match_pct < SECONDARY_FLOOR else '')
+    priority = priority_note(title, full_desc)  # the AI review grades these whatever the keywords add up to
+    gate("secondary_floor", f"score {match_pct}% < {SECONDARY_FLOOR}%"
+         if match_pct < SECONDARY_FLOOR and not priority else '')
     category = "Strong" if match_pct >= STRONG_FLOOR else "Secondary"
 
     # 5. Onsite, hybrid or residency wording in the JD (checked last: it reads the most text)
@@ -1117,7 +1130,7 @@ def _evaluate(job, gate, breakdown):
 
     unique_reasons = list(dict.fromkeys(reasons))
     reason_str = ", ".join(unique_reasons) if unique_reasons else f"Matches skills: {', '.join(matched_strengths[:3])}"
-    return {"category": category, "score": match_pct, "reason": reason_str}
+    return {"category": category, "score": match_pct, "reason": reason_str, "priority": priority}
 
 
 def _dedupe_key(entry):
@@ -1175,6 +1188,7 @@ def _dedupe_by_role(entries):
         direct = [e for e in dupes if not is_aggregator_url(e["url"])]
         if direct:
             best["url"] = max(direct, key=lambda e: e["score"])["url"]
+        best["priority"] = next((e["priority"] for e in [best, *dupes] if e.get("priority")), "")
         posted = [e["posted"] for e in dupes if e.get("posted")]
         if posted:
             best["posted"] = min(posted)
@@ -1270,6 +1284,7 @@ def evaluate_jobs(input_path, output_path=None):
             "reason": res["reason"],
             "score": res["score"],
             "category": res["category"],
+            "priority": res.get("priority", ""),
             "url": j.get("url", "#"),
             "first_seen": j.get("first_seen", ""),
             "posted": j.get("posted") or (j.get("first_seen") or "")[:10],

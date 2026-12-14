@@ -174,9 +174,10 @@ def analyze(labeled):
     for job, result in labeled:
         verdict = result["verdict"]
         score, parts = score_breakdown(job)
-        scores[verdict].append(score)
         bands[score // BAND * BAND].append(verdict)
-        _, rejection = evaluate_job_traced(job)
+        match, rejection = evaluate_job_traced(job)
+        if not (match and match.get("priority")):  # reviewed whatever its score, so it says nothing about the floor
+            scores[verdict].append(score)
         if rejection:
             gates[rejection["rejected_by"]].append((verdict, job, rejection["detail"]))
         fired = [label for label, points in parts if points < 0]

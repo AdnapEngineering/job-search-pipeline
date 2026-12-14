@@ -37,6 +37,7 @@ from job_search_pipeline.core.config import (
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.descriptions import OK, description_of
 from job_search_pipeline.core.log import setup_logging
+from job_search_pipeline.core.types import due_for_review
 from job_search_pipeline.core.urls import normalize_url
 
 log = logging.getLogger("job_search_pipeline.review")
@@ -1220,7 +1221,7 @@ def apply_results(matches, results, deferred, min_score):
                 job["keyword_score"], job["score"] = job.get("score", 0), out["score"]
         elif key in deferred:
             job = dict(job, review_failed=True, review_deferred=True)
-        elif job.get("score", 0) >= min_score:
+        elif due_for_review(job, min_score):
             job = dict(job, review_failed=True)
             failed += 1
         hide = bool(out) and HIDE_THIRD_PARTY and job["third_party"] and out["verdict"] != "skip"
@@ -1235,7 +1236,7 @@ def apply_results(matches, results, deferred, min_score):
 class ReviewPlan:
     """What a review pass has to do: the matches due one, the answers already paid for, and the jobs left."""
     due: list
-    todo: list  # no usable review yet, best keyword score first
+    todo: list  # no usable review yet, roles with priority signals first, then by keyword score
     results: dict  # url key -> result reused from the cache
     cache: dict
     cache_dirty: bool  # the cache differs from the file even if nothing new is reviewed
@@ -1260,10 +1261,10 @@ def _load_cache(phash, triage_model):
 
 
 def plan_reviews(matches, enriched_path, min_score, phash, triage_model=""):
-    """The ReviewPlan for every match scoring >= min_score, reusing cached reviews of it or of a repost."""
+    """The ReviewPlan for every match due a review (see due_for_review), reusing cached reviews of it or of a repost."""
     cache, dirty = _load_cache(phash, triage_model)
-    due = sorted((j for j in matches if j.get("score", 0) >= min_score),
-                 key=lambda j: j.get("score", 0), reverse=True)
+    due = sorted((j for j in matches if due_for_review(j, min_score)),
+                 key=lambda j: (bool(j.get("priority")), j.get("score", 0)), reverse=True)
     jd_by_url, salary_by_url = _load_review_inputs(due, enriched_path)
     results, misses = _split_cached(due, cache, phash, triage_model, jd_by_url)
     for job in misses:
@@ -1300,7 +1301,8 @@ def _print_plan(plan, budget, model, triage_model):
 
 
 def review_matches(matches, enriched_path, min_score=55, stats=None, triage_model=None):
-    """Review every match scoring >= min_score, best keyword score first. Returns (kept, skipped).
+    """Review every match scoring >= min_score or with enough priority signals (these first, then by keyword score).
+    Returns (kept, skipped).
 
     A match that was due a review and did not get one (timeout, CLI failure, unparseable reply, JD too
     short, or a budget cap reached) is kept with review_failed=True: it is shown but not synced or

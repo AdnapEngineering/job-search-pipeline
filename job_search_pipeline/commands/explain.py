@@ -16,6 +16,7 @@ from job_search_pipeline.core.blocklist import (
 )
 from job_search_pipeline.core.config import CFG, get_path, load_json
 from job_search_pipeline.core.descriptions import description_of
+from job_search_pipeline.core.types import due_for_review
 from job_search_pipeline.core.urls import is_web_url, normalize_url, parse_url
 from job_search_pipeline.evaluate import (
     DROP_RULES,
@@ -168,6 +169,8 @@ def explain(url, title=None, company=None, location=None, rescrape=False, out=pr
                 else "below the Secondary floor")
         out(f"  = {raw}" + (f" (capped at {score})" if raw != score else "")
             + f" → {tier} (Strong ≥ {STRONG_FLOOR}, Secondary ≥ {SECONDARY_FLOOR})")
+    if result and result["priority"]:
+        out(f"  Priority signals · {result['priority']}. The AI review grades it whatever its keyword score.")
 
     if not result:
         return 0
@@ -176,9 +179,10 @@ def explain(url, title=None, company=None, location=None, rescrape=False, out=pr
     out(f"\nBlocklist: {'already synced, exported or dismissed' if blocked else 'not blocked'}")
     if blocked:
         return 0
-    if result["score"] >= REVIEW_MIN_SCORE:
+    if due_for_review(result, REVIEW_MIN_SCORE):
         out(f"\nResult: {result['category']} match at {result['score']}%; goes to the AI review "
-            f"(min_review_score {REVIEW_MIN_SCORE}). Reason: {result['reason']}")
+            f"({'priority signals' if result['score'] < REVIEW_MIN_SCORE else f'min_review_score {REVIEW_MIN_SCORE}'}). "
+            f"Reason: {result['reason']}")
     else:
         out(f"\nResult: {result['category']} match at {result['score']}%, under min_review_score {REVIEW_MIN_SCORE}, "
             f"so it is kept on its keyword score without an AI review. Reason: {result['reason']}")

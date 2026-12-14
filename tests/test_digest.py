@@ -81,6 +81,11 @@ class DigestTests(unittest.TestCase):
             store = digest.update_store({"top_matches": [MATCH]}, now="2026-11-02T10:00:00+00:00")
         self.assertEqual((store[MATCH["url"]]["status"], store[MATCH["url"]]["applied_company"]), ("dismissed", "Acme"))
 
+    def test_priority_signals_reach_the_page(self):
+        store = digest.update_store({"top_matches": [dict(MATCH, priority="Growth: funnel, signup")]}, now="2026-11-01T10:00:00+00:00")
+        self.assertEqual(store[MATCH["url"]]["priority"], "Growth: funnel, signup")
+        self.assertIn("m.priority ?", digest.render_html(digest.page_data({}, store, "now", 80)))
+
     def test_held_reviews_are_labelled(self):
         store = digest.update_store({"top_matches": [dict(MATCH, ai_reason="", keyword_reason="kw", reason="[label] kw", review_failed=True,
                                                           review_deferred=True)]}, now="2026-11-01T10:00:00+00:00")

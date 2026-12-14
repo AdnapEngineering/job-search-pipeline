@@ -22,6 +22,7 @@ import urllib.parse
 from job_search_pipeline.core.blocklist import company_key, load_blocklist
 from job_search_pipeline.core.config import CFG, get_path, load_json
 from job_search_pipeline.core.http import get_json, log_failure
+from job_search_pipeline.core.types import due_for_review
 from job_search_pipeline.core.urls import normalize_url, parse_url
 from job_search_pipeline.sources.filter import is_abroad
 
@@ -237,10 +238,10 @@ def _run_resolver():
     return Resolver(known_boards(_enriched_jobs(), load_blocklist()))
 
 
-def _probes(jobs, min_score, enriched):
-    """[(job, probe)] for job-board roles at or above min_score. Match entries carry no JD or company
-    website, so the probe adds those from the enriched jobs by URL."""
-    targets = [j for j in jobs if j.get('score', 0) >= min_score and needs_resolving(j.get('url'))]
+def _probes(jobs, enriched):
+    """[(job, probe)] for the job-board roles in `jobs`. Match entries carry no JD or company website, so the
+    probe adds those from the enriched jobs by URL."""
+    targets = [j for j in jobs if needs_resolving(j.get('url'))]
     if not targets:
         return []
     enriched = _enriched_jobs() if enriched is None else enriched
@@ -249,10 +250,10 @@ def _probes(jobs, min_score, enriched):
 
 
 def annotate_employer_locations(jobs, min_score, resolver=None, enriched=None):
-    """Set `employer_location` on job-board roles at or above min_score whose employer posting is found
+    """Set `employer_location` on job-board roles due a review at min_score whose employer posting is found
     (links are left as they are); returns how many. Run before the AI review so it grades logistics
     against the employer's own location rather than only the job board's label."""
-    pairs = _probes(jobs, min_score, enriched)
+    pairs = _probes([j for j in jobs if due_for_review(j, min_score)], enriched)
     if pairs and resolver is None:
         resolver = _run_resolver()
     found = 0
@@ -270,7 +271,7 @@ def annotate_employer_locations(jobs, min_score, resolver=None, enriched=None):
 
 def resolve_direct_links(jobs, min_score, resolver=None, enriched=None):
     """Swap job-board links for the employer's posting on roles at or above min_score; returns how many."""
-    pairs = _probes(jobs, min_score, enriched)
+    pairs = _probes([j for j in jobs if j.get('score', 0) >= min_score], enriched)
     if pairs and resolver is None:
         resolver = _run_resolver()
     swapped = 0

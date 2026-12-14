@@ -188,6 +188,15 @@ class ExplainTests(unittest.TestCase):
         self.assertIn("✓ jd_logistics", text)
         self.assertIn("Result: Secondary match at 55%; goes to the AI review", text)
 
+    def test_priority_signals_are_named_and_go_to_the_review(self):
+        desc = "Fully remote in the US. Own A/B testing, our funnel and signup for members. " * 5
+        res = [ev.re.compile(p) for p in ("a/b testing", "funnel", "signup")]
+        with patch.multiple(ev, PRIORITY_RES=res, PRIORITY_MIN_HITS=3, PRIORITY_LABEL="Growth"):
+            posting = job(title="Software Engineer", desc=desc)
+            _code, text = self.run_explain([posting], posting["url"])
+        self.assertIn("Growth: a/b testing, funnel, signup", text)
+        self.assertIn("goes to the AI review (priority signals)", text)
+
     def test_a_market_estimate_is_not_shown_as_the_postings_pay(self):
         posting = job(salary={"p75": 90000, "p90": 99000})  # Stage 1 leaves these out, so the trace does too
         self.assertIn("no pay band in the feed", self.run_explain([posting], posting["url"])[1])
