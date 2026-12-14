@@ -21,6 +21,7 @@ from job_search_pipeline.core.config import (
 )
 from job_search_pipeline.core.descriptions import EXPIRED, OK, description_of
 from job_search_pipeline.core.places import US_STATES
+from job_search_pipeline.core.posting_age import earliest, posted_on
 from job_search_pipeline.core.urls import is_aggregator_url, parse_url
 from job_search_pipeline.sources.filter import (
     FOREIGN_CITY_RE,
@@ -1189,9 +1190,9 @@ def _dedupe_by_role(entries):
         if direct:
             best["url"] = max(direct, key=lambda e: e["score"])["url"]
         best["priority"] = next((e["priority"] for e in [best, *dupes] if e.get("priority")), "")
-        posted = [e["posted"] for e in dupes if e.get("posted")]
-        if posted:
-            best["posted"] = min(posted)
+        if posted := earliest(*(e.get("posted") for e in dupes)):
+            # One copy's date can be later than the day another copy was already seen
+            best["posted"] = earliest(posted, *(e.get("first_seen") for e in dupes))
         deduped.append(best)
     return deduped
 
@@ -1287,7 +1288,7 @@ def evaluate_jobs(input_path, output_path=None):
             "priority": res.get("priority", ""),
             "url": j.get("url", "#"),
             "first_seen": j.get("first_seen", ""),
-            "posted": j.get("posted") or (j.get("first_seen") or "")[:10],
+            "posted": posted_on(j),
             "jd_key": jd_key(j),
         }
 

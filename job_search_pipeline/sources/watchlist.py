@@ -85,7 +85,7 @@ def _ashby_jobs(slug):
 
 def _greenhouse_jobs(slug):
     return [{"id": str(j["id"]), "title": j.get("title"), "url": j.get("absolute_url"),
-             "posted": j.get("first_published") or j.get("updated_at"), "company": j.get("company_name"),
+             "posted": j.get("first_published"), "company": j.get("company_name"),
              "location": (j.get("location") or {}).get("name") or "", "remote": False,
              "description": j.get("content") or ""}
             for j in get_json(f"https://boards-api.greenhouse.io/v1/boards/{quote(slug)}/jobs?content=true").get("jobs") or []]

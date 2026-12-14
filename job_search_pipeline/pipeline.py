@@ -29,6 +29,7 @@ from job_search_pipeline.core.config import (
 from job_search_pipeline.core.errors import DamagedStateFile, OutputFailed
 from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.locks import AlreadyRunning, run_lock
+from job_search_pipeline.core.posting_age import days_open, long_open_text
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.direct_links import (
     annotate_employer_locations,
@@ -422,6 +423,8 @@ def _match_lines(eval_results):
     lines = ["", "Top Matches:" if len(new) == len(eval_results["top_matches"]) else "New Matches:"]
     for job in new[:NOTIFY_TOP_MATCHES]:
         flag = " [third-party]" if job.get("third_party") else ""
+        if open_for := long_open_text(days_open(job.get("posted"), datetime.now(UTC).isoformat())):
+            flag += f" [open {open_for}]"
         lines.append(f"• {job.get('company', 'Unknown')} — {job.get('title', 'Role')} ({job.get('score', 0)}%){flag}")
     return lines
 

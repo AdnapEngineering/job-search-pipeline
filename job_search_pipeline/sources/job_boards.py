@@ -152,6 +152,7 @@ def _jobs_from(items, to_job, board):
         try:
             job = to_job(item)
             if job and job['url'] and _passes_filters(job):
+                job['posted'] = job['first_seen'][:10]  # these boards date each posting, and first_seen is that date
                 jobs.append(job)
         except Exception as e:
             errors.append(e)

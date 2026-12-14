@@ -29,7 +29,7 @@ class Job(TypedDict, total=False):
     ats: str
     via: str  # "watchlist" for a role read from a watched company's own board
     first_seen: str  # ISO time the pipeline (or feed) first saw it
-    posted: str | None  # ISO date the employer published it
+    posted: str | None  # ISO day the employer posted it; left out when no source says (see core/posting_age.py)
     company_site: str
     # Stage 2: the description (see core/descriptions.py)
     description_full: str
