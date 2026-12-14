@@ -43,6 +43,8 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | `data/text_export_pending.json` | Roles a run was about to append to the `.txt` export, there only if it stopped before recording them, so the next run does not write them twice. |
 | `data/watchlist.json` | Companies added with `job-search watch`, and when each of their open roles was first seen. |
 | `data/source_history.json` | One entry per fetching run (the last 90): each source's rows, rows kept, blocks and cooldowns, and the open matches, matches at the score bar and APPLY verdicts it brought. `job-search sources` reports on it. |
+| `data/synced_roles.jsonl` | Every role sent to Notion, Obsidian or the text file, one per line, with what was known about it then: scores, grades, posting date, source and text. `job-search outcomes` reads it. |
+| `data/tracker_stages.json` | The furthest interview stage each row of your application tracker has been seen at. |
 | `data/digest_matches.json` | The match store (`paths.digest_store`): every open match of the last `html_digest.keep_days` days with when it was first and last seen, so the digest and the push notification know what is new. Kept even with the HTML page off. |
 | `data/throttle_state.json` | When LinkedIn, Glassdoor, ZipRecruiter or Google Jobs last blocked the pipeline and when its cooldown ends (`sources.block_cooldown_hours`); delete it to query a cooling site again on the next run. |
 | `config.calibrated.json` | Written by `--auto-calibrate` after replay verification against cached AI reviews, ignored by git; copy to `config.json` or pass `--auto-calibrate --apply`, which keeps the previous version in `config.json.bak` and stops if the rules were edited meanwhile. |
@@ -87,6 +89,8 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`core/errors.py`](../job_search_pipeline/core/errors.py) | The errors for a damaged saved state file, which ends a command with a message, and for an output that could not be written, which the run reports. |
 | [`core/locks.py`](../job_search_pipeline/core/locks.py) | File locks for every way the pipeline is started: a run lock, so a second run (cron, `uv run job-search`, a side script) exits quietly while one is going, and a state lock around each write to the blocklists, applied companies, the match store, `data/notion_pending.json` and `config.json`'s `summary_block_id`. Both live next to the blocklist (`data/.pipeline_run.lock`, `data/.state.lock`). |
 | [`core/source_history.py`](../job_search_pipeline/core/source_history.py) | The per-run source history (`data/source_history.json`): each fetching run's rows, blocks and matches per source, and the report `job-search sources` prints. |
+| [`core/synced_roles.py`](../job_search_pipeline/core/synced_roles.py) | The record of every role an output took (`data/synced_roles.jsonl`). |
+| [`tracker.py`](../job_search_pipeline/tracker.py) | Reads your application tracker in Notion, remembers interview stages and decides what became of each application. |
 | [`commands/setup.py`](../job_search_pipeline/commands/setup.py) | Dependency-free first-run setup (`uv run job-search setup`): asks a few questions and confirms a summary, or takes the answers as flags (`--titles`, `--skills`, ..., `--dry-run`), and writes a starter `config.json`. `--add-titles`, `--add-skills` and `--add-nearby` extend an existing config, keeping every derived field in step. |
 | [`commands/check.py`](../job_search_pipeline/commands/check.py) | Setup check (`--check`): dependencies, config typos and placeholders, profile, AI reviewer CLI, Notion database properties, Obsidian vault, outputs. |
 | [`commands/notion_setup.py`](../job_search_pipeline/commands/notion_setup.py) | `job-search notion-setup`: creates the Notion database from the property names in `outputs/notion.py` and saves its ID; `--check` audits an existing one. |
@@ -96,5 +100,6 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`commands/marks.py`](../job_search_pipeline/commands/marks.py) | `job-search dismiss` / `job-search applied` (and `--undo`): blocklist roles by URL and role keys, record applied companies, and save the choice in the digest's match store. |
 | [`commands/watch.py`](../job_search_pipeline/commands/watch.py) | `job-search watch`: add, list and remove watched companies, finding the job board behind a link or careers page. |
 | [`commands/sources.py`](../job_search_pipeline/commands/sources.py) | `job-search sources`: prints the per-source report from `core/source_history.py`. |
+| [`commands/outcomes.py`](../job_search_pipeline/commands/outcomes.py) | `job-search outcomes`: matches applications to the roles that were sent and prints the report. |
 
 ---

@@ -180,6 +180,14 @@ def profile_hash(profile, model, provider):
     return hashlib.sha256(cache_input.encode()).hexdigest()[:16]
 
 
+def scoring_version():
+    """Identifies the rubric, profile and model behind a Match %, or '' when the AI review can't run."""
+    try:
+        return profile_hash(profile_text(), DEFAULT_MODEL, PROVIDER)
+    except OSError:
+        return ""
+
+
 def _usable(hit, phash, triage_model=""):
     """True if a cache entry can stand in for a review now: same profile/prompt/model/provider, and for a
     Pass-1 triage skip, made by the triage model in use and still blocked by the current triage rules

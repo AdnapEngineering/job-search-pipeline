@@ -516,6 +516,38 @@
     "summary_page_id": "",
     "summary_block_id": ""
   },
+  "outcomes": {
+    "tracker_database_id": "",
+    "properties": {
+      "company": "Company",
+      "role": "Role",
+      "stage": "Stage",
+      "source": "Source",
+      "applied_on": "Applied on",
+      "referral": "Referral"
+    },
+    "interview_stages": [
+      "Recruiter screen",
+      "Technical screen",
+      "Onsite",
+      "Offer"
+    ],
+    "rejected_stages": [
+      "Rejected"
+    ],
+    "no_reply_stages": [
+      "Ghosted"
+    ],
+    "ignored_stages": [
+      "To apply",
+      "Withdrawn"
+    ],
+    "cold_sources": [
+      "Cold apply"
+    ],
+    "no_reply_days": 21,
+    "min_group": 10
+  },
   "obsidian": {
     "enabled": false,
     "vault_path": "",

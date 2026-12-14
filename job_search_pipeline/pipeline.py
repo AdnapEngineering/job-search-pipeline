@@ -10,7 +10,8 @@ from typing import NamedTuple
 
 import requests
 
-from job_search_pipeline.core import source_history
+from job_search_pipeline import tracker
+from job_search_pipeline.core import source_history, synced_roles
 from job_search_pipeline.core.blocklist import (
     check_state_files,
     is_blocked,
@@ -69,6 +70,7 @@ from job_search_pipeline.review import (
     Budget,
     reason_for_notion,
     review_matches,
+    scoring_version,
     spend_line,
 )
 from job_search_pipeline.sources.filter import PREFILTER_RULES
@@ -229,6 +231,7 @@ COMMANDS_HELP = """commands (before any flags):
   applied URL ...          dismiss them and remember the company as applied to; --undo reverses
   watch URL ...            check a company's own job board on every run; no URL lists them, --remove NAME stops
   sources [--runs N]       rows, matches and blocks per source over the last runs (default 14)
+  outcomes [--since DATE]  which kinds of application led to interviews, from your Notion tracker
   notion-setup             create the Notion database (--parent PAGE) or check the one you have (--check)
 
 first-run and rescore accept the flags below too, e.g. `job-search rescore --min-score 70`."""
@@ -500,6 +503,28 @@ def record_source_history(eval_results, min_score):
     source_history.record(entry)
 
 
+def record_synced_roles(matches, delivered):
+    """Keep what is known now about each role an output took this run: `job-search outcomes` needs it long after the
+    fetch files have forgotten the role. A failure here never costs the run."""
+    if not any(delivered):
+        return
+    enriched = load_json(ENRICHED_JOBS, default=[])
+    try:
+        synced_roles.record(matches, delivered._asdict(), enriched if isinstance(enriched, list) else [],
+                            datetime.now(UTC).isoformat(timespec="seconds"), scoring=scoring_version())
+    except OSError as e:
+        log.warning(f"Could not record the synced roles: {e}")
+
+
+def record_application_stages():
+    """Note the interview stages the application tracker shows today, before a rejection replaces them."""
+    try:
+        if changed := tracker.remember_stages(tracker.read_applications()):
+            print(f"Noted {changed} application(s) at a new interview stage.")
+    except Exception as e:  # the tracker only feeds `job-search outcomes`
+        log_failure(log, "Could not read the application tracker", e)
+
+
 FEW_MATCHES = 5
 
 
@@ -654,6 +679,9 @@ def run(args):
     vault = obsidian_vault(args)
     failures = eval_results["output_failures"] = []  # the same list, so the digest and the alert show them
     delivered = deliver(args, matches, text_export_path(args), vault, notion_active, failures)
+    record_synced_roles(matches, delivered)
+    if notion_active and tracker.TRACKER_DB_ID:
+        record_application_stages()
     digest_path = write_reports(args, eval_results, delivered, vault, notion_active, failures)
     if not args.no_notify:
         notify_results(eval_results, delivered.notion, delivered.txt, health, notion_enabled=notion_active,

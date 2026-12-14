@@ -918,6 +918,11 @@ def _requirements_gates(title, desc, full_desc, stack, strong_title):
     )
 
 
+def role_group(title):
+    """The label of the first titles.primary_role_groups entry `title` matches, or ''."""
+    return next((grp["label"] for grp in _PRIMARY_ROLE_GROUPS if grp["re"].search(title or "")), "")
+
+
 def _title_credit(title, strong_title, stack, full_desc):
     """Points for how directly the title (or, for generic titles, the JD body) names the target role."""
     for grp in _PRIMARY_ROLE_GROUPS:
