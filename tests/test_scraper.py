@@ -154,6 +154,15 @@ class WorkdayTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(len(urls), 3)
 
+    def test_any_language_prefix_is_skipped_to_find_the_site(self):
+        for prefix, site in (("en-US/", "careers_site"), ("fr-CA/", "careers_site"), ("de/", "careers_site"),
+                             ("", "careers_site")):
+            with self.subTest(prefix=prefix), \
+                    patch.object(self, "URL", f"https://acme.wd5.myworkdayjobs.com/{prefix}careers_site/job/Remote/Engineer_R1"):
+                self.assertIn(f"/wday/cxs/acme/{site}/job/", self.fetch(404)[1][0])
+        with patch.object(self, "URL", "https://acme.wd5.myworkdayjobs.com/us/job/Remote/Engineer_R1"):
+            self.assertIn("/wday/cxs/acme/us/job/", self.fetch(404)[1][0])  # a site that only looks like a language
+
 
 LONG_JD = "<p>Build accessible product features in React and TypeScript with our design team.</p>" * 4
 
@@ -381,6 +390,12 @@ class FetchJdTests(unittest.TestCase):
                     self.assertTrue(desc.endswith(expected), desc[-60:])
                 if absent:
                     self.assertNotIn(absent, desc)
+
+    def test_eu_lever_postings_are_read_from_the_eu_api(self):
+        api = "https://api.eu.lever.co/v0/postings/acme/1"
+        desc, _ = self.fetch("https://jobs.eu.lever.co/acme/1", {
+            api: _RoutedResponse(payload={"description": LONG_JD, "workplaceType": "remote"})})
+        self.assertIn("Workplace: Remote", desc)
 
     def test_ashby_and_lever_workplace_types_are_kept(self):
         ashby = {"id": "123-abc", "descriptionHtml": LONG_JD}

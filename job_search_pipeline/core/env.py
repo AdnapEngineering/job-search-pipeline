@@ -14,6 +14,8 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 # NOTIFY_URL would post matches to a public ntfy topic, and a dummy Notion id would turn the Notion sync on
 PLACEHOLDER_CHECKED_KEYS = {"NOTION_TOKEN", "NOTION_API_KEY", "NOTION_DATABASE_ID", "NOTIFY_URL", "OBSIDIAN_VAULT",
                             "JOB_PIPELINE_CONFIG"}
+_QUOTED_RE = re.compile(r"""(["'])(.*?)\1\s*(?:#.*)?$""")
+_COMMENT_RE = re.compile(r"(?:^|\s+)#.*$")  # a "#" inside a word is part of the value
 _PLACEHOLDER_RE = re.compile(r"your[-_ ]|^[0-]+$|/path/to/", re.IGNORECASE)
 
 
@@ -28,6 +30,14 @@ def env_files(environ: Mapping[str, str] | None = None) -> list[str]:
     return ([os.path.expanduser(extra)] if extra else []) + [os.path.join(ROOT_DIR, ".env")]
 
 
+def _env_value(text: str) -> str:
+    """The value of a KEY=VALUE line as a shell reads it: quotes taken off, and a comment after it left out."""
+    text = text.strip()
+    if quoted := _QUOTED_RE.match(text):
+        return quoted.group(2)
+    return _COMMENT_RE.sub("", text)
+
+
 def read_env_file(path: str) -> dict[str, str]:
     """KEY=VALUE pairs from a shell-style env file (comments, `export` and quotes allowed)."""
     values = {}
@@ -38,10 +48,7 @@ def read_env_file(path: str) -> dict[str, str]:
                 if not line or line.startswith("#") or "=" not in line:
                     continue
                 key, _, value = line.removeprefix("export ").partition("=")
-                value = value.strip()
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                    value = value[1:-1]
-                values[key.strip()] = value
+                values[key.strip()] = _env_value(value)
     except OSError:
         pass
     return values

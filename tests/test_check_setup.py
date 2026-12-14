@@ -73,6 +73,11 @@ class EnvFileTest(unittest.TestCase):
         self.assertEqual(read_env_file(path),
                          {"NOTION_TOKEN": "ntn_abc", "NOTIFY_URL": "https://ntfy.sh/t", "BARE": "1"})
 
+    def test_a_comment_after_a_value_is_left_out_as_a_shell_would(self):
+        path = self._write(".env", 'A=abc # mine\nB="q # r" # mine\nC=https://x.test/a#b\nD= # none\nE="it\'s"\n')
+        self.assertEqual(read_env_file(path),
+                         {"A": "abc", "B": "q # r", "C": "https://x.test/a#b", "D": "", "E": "it's"})
+
     def test_env_file_variable_is_read_before_dot_env(self):
         dot_env = os.path.join(ROOT_DIR, ".env")
         self.assertEqual(env_files({}), [dot_env])

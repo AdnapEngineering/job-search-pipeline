@@ -39,7 +39,7 @@ def parse_args(argv):
 
 def find_role(url, store, enriched):
     """(store key or None, the role's record) for a URL: its match-store record (also under a repost's old URL),
-    else the fetched posting; ({}, None) when neither knows it."""
+    else the fetched posting; (None, {}) when neither knows it."""
     key = normalize_url(url)
     if isinstance(store.get(key), dict):
         return key, store[key]

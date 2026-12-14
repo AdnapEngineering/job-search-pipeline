@@ -235,13 +235,19 @@ def lever_description(data):
     return clean_html(data.get('description') or '') + lists_text + '\n\n' + clean_html(data.get('additional') or '')
 
 
+def _lever_posting_api(parsed, parts):
+    """The API address of a Lever posting. EU customers' boards (jobs.eu.lever.co) have an API host of their own."""
+    host = 'api.eu.lever.co' if '.eu.lever.co' in parsed.netloc.lower() else 'api.lever.co'
+    return f'https://{host}/v0/postings/{parts[0]}/{parts[1]}'
+
+
 async def _fetch_lever(session, url, parsed, company):
     if 'lever.co' not in parsed.netloc.lower():
         return None
     parts = _path_parts(parsed.path)
     if len(parts) < 2:
         return None
-    data = await _get_json(session, f'https://api.lever.co/v0/postings/{parts[0]}/{parts[1]}')
+    data = await _get_json(session, _lever_posting_api(parsed, parts))
     if not data:
         return None
     full_desc = lever_description(data)
@@ -311,6 +317,9 @@ def _bamboohr_location_note(opening):
     return f"\n\nWorkplace: {kind}" + (f" ({', '.join(place)})" if place else '')
 
 
+_LOCALE_RE = re.compile(r'[a-z]{2}(?:-[A-Z]{2})?')  # the first part of a Workday URL's path, in some links
+
+
 async def _fetch_workday(session, url, parsed, company):
     """Workday CXS API; the site segment is not always in the public URL, so try up to 3 patterns."""
     netloc = parsed.netloc.lower()
@@ -318,10 +327,8 @@ async def _fetch_workday(session, url, parsed, company):
         return None
     parts = _path_parts(parsed.path)
     tenant = netloc.split('.')[0]
-    if parts[0] not in ('en-US', 'en'):
-        site = parts[0]
-    else:
-        site = parts[1] if len(parts) > 1 else tenant
+    has_locale = len(parts) > 1 and parts[1] != 'job' and _LOCALE_RE.fullmatch(parts[0])
+    site = parts[1] if has_locale else parts[0]
     job_slug = parts[-1]
     for cxs_site in (site, tenant, 'careers'):
         cxs_url = f'https://{netloc}/wday/cxs/{tenant}/{cxs_site}/job/{job_slug}'
@@ -478,7 +485,7 @@ async def _employer_location(session, job):
                 return ashby_location(item)
         return None
     if 'lever.co' in host and len(parts) >= 2:
-        data = await _get_json(session, f'https://api.lever.co/v0/postings/{parts[0]}/{parts[1]}')
+        data = await _get_json(session, _lever_posting_api(parsed, parts))
         return lever_location(data) if data else None
     board, job_id = _greenhouse_board_and_job(url, parsed, '')
     job_id = job_id or parse_qs(parsed.query).get('gh_jid', [None])[0]

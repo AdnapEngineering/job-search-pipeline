@@ -36,10 +36,12 @@ class MarkdownTests(unittest.TestCase):
         self.assertEqual(headings, ["## Evaluated Job Matches"])
 
     def test_pipes_and_line_breaks_stay_inside_their_cell(self):
-        text = generate_markdown({"top_matches": [row(1, title="Engineer | Growth\nTeam")]})
-        [line] = [line for line in text.splitlines() if "Acme 1" in line]
+        text = generate_markdown({"top_matches": [row(1, title="Engineer | Growth\nTeam")],
+                                  "location_filtered": [row(2, phrase="based\nin Canada")]})
+        [line, dropped] = [line for line in text.splitlines() if "Acme " in line]
         self.assertIn("| Engineer / Growth Team |", line)
         self.assertEqual(line.count("|"), 8)
+        self.assertIn('"based in Canada"', dropped)
 
     def test_a_skip_reason_leads_with_pay_and_names_three_blockers_at_most(self):
         self.assertEqual(skip_reason({"ai_reason": "No", "blockers": ["a", "b", "c", "pay low"]}), "No [pay low; a; b]")

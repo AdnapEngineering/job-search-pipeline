@@ -286,11 +286,11 @@ def metrics_for_analysis(analysis):
     """Summary metrics for comparing baseline vs proposed rules on the same labeled set."""
     apply_drops = sum(1 for hits in analysis["gates"].values() for v, _, _ in hits if v == "apply")
     stretch_drops = sum(1 for hits in analysis["gates"].values() for v, _, _ in hits if v == "stretch")
-    skip_Gate_catches = sum(1 for hits in analysis["gates"].values() for v, _, _ in hits if v == "skip")
+    skip_gate_catches = sum(1 for hits in analysis["gates"].values() for v, _, _ in hits if v == "skip")
     return {
         "apply_drops": apply_drops,
         "stretch_drops": stretch_drops,
-        "skip_gate_catches": skip_Gate_catches,
+        "skip_gate_catches": skip_gate_catches,
         "uncaught_skips": len(analysis["uncaught"]),
         "lowest_apply": analysis["lowest_apply"],
     }
