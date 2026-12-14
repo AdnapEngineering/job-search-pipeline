@@ -15,6 +15,7 @@ A command goes first, before any flags (`uv run job-search --help` lists them to
 | `applied URL ...` | The same as `dismiss`, and remember each company as applied to; `--undo` reverses both. |
 | `watch URL ...` | Check a company's own job board (Ashby, Greenhouse or Lever) on every run; with no URL, list the watched companies; `--remove NAME` stops. See [Company watchlist](data-sources.md#company-watchlist). |
 | `sources [--runs N]` | What each source brought over the last N runs (default 14): rows, rows kept, matches, matches at your score bar, APPLY verdicts, and runs it was blocked or cooling down, with a note on any source that returns nothing, is nearly always blocked, or brings rows but no matches. Read from `data/source_history.json`, which every run that fetches adds to. |
+| `outcomes [--since DATE]` | Which kinds of application led to interviews, from your own Notion tracker; `--reached COMPANY STAGE` notes a stage the tracker no longer shows. See [What came of your applications](#what-came-of-your-applications). |
 
 `first-run` and `rescore` take the flags below as well, for example `uv run job-search rescore --min-score 70`.
 
@@ -62,6 +63,33 @@ uv run job-search --explain 'https://jobs.lever.co/acme/123'
 ```
 
 It shows when the role was posted and first seen, then prints each Stage 1 filter and Stage 3 rule with ✓ or ✗ and what matched, then the score line by line (base, title credit, each core strength and domain term with its points, each penalty), the tier it lands in, and any [priority signals](configuration.md#priority-signals) that send it to the AI review anyway. For a dropped posting it also shows what it would have scored without the rule that dropped it, which tells you whether loosening that rule would let a good match through. A posting that passes goes on to the blocklist and review-floor checks. The posting's company, title and location come from `data/enriched_jobs.json` or `data/filtered_jobs.json` when the pipeline has seen it; for a new one the company is guessed from the URL and `--title` / `--location` fill in the rest. Quote the URL, since shells treat `?` and `&` specially. It reads your current `config.json`, so you can edit a rule and run it again to see the effect.
+
+## What came of your applications
+
+A high Match % only says a role fits. To see which kinds of role get you interviews, keep a Notion database with one row per application, and let the pipeline compare it with the roles it sent you:
+
+1. Give the tracker a title property for the company and a select property for the stage. A role title, an applied date, how the application started and a referral checkbox are optional.
+2. Share it with the same integration as the results database (database **••• → Connections**).
+3. Put its ID in `config.json`, with your own property and stage names where they differ from the defaults:
+
+```json
+"outcomes": {
+  "tracker_database_id": "0123456789abcdef0123456789abcdef",
+  "properties": {"role": "Position"},
+  "interview_stages": ["Phone screen", "Onsite", "Offer"]
+}
+```
+
+```bash
+uv run job-search outcomes                      # every application
+uv run job-search outcomes --since 2026-10-01   # from a day on
+```
+
+It counts interviews, rejections and applications without a reply after `no_reply_days` (21), by how the application started, role type (your `titles.primary_role_groups`) and referral. For applications that match a role the pipeline sent you, it also groups by Match %, how old the posting was, [priority signals](configuration.md#priority-signals) and source. A group with fewer than `min_group` (10) decided applications shows its counts but no rate: one answer would change it too much to mean anything.
+
+- **The tracker is only read, never changed.** With Notion on, every run also notes each application's interview stage in `data/tracker_stages.json`, so a later "Rejected" doesn't hide that you got a screen. For one that was rejected before you set this up, note it yourself: `uv run job-search outcomes --reached "Acme" "Phone screen"` (add `--role "growth"` when the company has several rows).
+- **Roles sent** are recorded from now on in `data/synced_roles.jsonl` with their scores, grades, posting date, source and text, whether or not you use a tracker. An application is matched to one by company and title, so one you found elsewhere is only counted in the first tables.
+- `cold_sources` names the values of the source property that mean you applied without a contact. The breakdowns after the first use only those, because someone who was contacted by a recruiter has already passed the first step.
 
 ## Tuning the rules against past reviews
 

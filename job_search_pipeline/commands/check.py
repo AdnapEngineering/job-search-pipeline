@@ -292,6 +292,28 @@ def check_notion(report, cfg, env):
         report.add(OK, "Notion", f"database {title!r} reachable with all required properties")
 
 
+def check_tracker(report, cfg, env):
+    """The application tracker `job-search outcomes` reads, when one is set."""
+    if not (cfg.get("outcomes") or {}).get("tracker_database_id"):
+        return
+    try:
+        from job_search_pipeline import tracker
+    except re.error:
+        report.add(WARN, "Outcomes", "not checked until the invalid config pattern above is fixed")
+        return
+    try:
+        rows = tracker.read_applications()
+    except (tracker.TrackerError, RuntimeError, OSError) as e:
+        report.add(WARN, "Outcomes", str(e))
+        return
+    stages = {r["stage"] for r in rows if r["stage"]}
+    known = {*tracker.INTERVIEW_STAGES, *tracker.REJECTED_STAGES, *tracker.NO_REPLY_STAGES, *tracker.IGNORED_STAGES, "Applied"}
+    unknown = sorted(stages - known)
+    report.add(OK, "Outcomes", f"{len(rows)} applications in the tracker"
+               + (f"; not in any outcomes.*_stages list, so counted as waiting, then no reply: {', '.join(unknown)}"
+                  if unknown else ""))
+
+
 def check_obsidian(report, cfg, env):
     obsidian = cfg.get("obsidian") or {}
     if not obsidian.get("enabled", False):
@@ -353,6 +375,7 @@ def run_checks():
             has_profile = check_profile(report, config)
             ai_active = check_ai_review(report, cfg, has_profile)
             check_notion(report, cfg, env)
+            check_tracker(report, cfg, env)
             check_obsidian(report, cfg, env)
             check_outputs(report, cfg, env, config)
     errors, warnings = report.count(FAIL), report.count(WARN)

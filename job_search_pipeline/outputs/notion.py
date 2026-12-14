@@ -122,7 +122,7 @@ def _retry_after_seconds(res, attempt):
     return max(0.0, min(wait, RATE_LIMIT_MAX_WAIT))
 
 
-def _post(path, payload, headers):
+def notion_post(path, payload, headers):
     """POST to the API, waiting out HTTP 429. The session's own retries skip POST (not idempotent), but a
     rate-limited request was never processed, so repeating it cannot create a duplicate page."""
     for attempt in range(RATE_LIMIT_RETRIES + 1):
@@ -136,7 +136,7 @@ def _post(path, payload, headers):
 
 
 def _create_page(payload, headers):
-    return _post("pages", payload, headers)
+    return notion_post("pages", payload, headers)
 
 
 def _find_page_by_link(url, database_id, headers):
@@ -144,7 +144,7 @@ def _find_page_by_link(url, database_id, headers):
     gave no usable answer."""
     body = {"filter": {"property": "Link", "url": {"equals": url}}, "page_size": 1}
     try:
-        res = _post(f"databases/{database_id}/query", body, headers)
+        res = notion_post(f"databases/{database_id}/query", body, headers)
         data = res.json() if res.status_code == 200 else None
     except (requests.RequestException, ValueError):
         return None
@@ -230,7 +230,7 @@ def harvest_applied_companies(database_id, headers):
         for _ in range(APPLIED_QUERY_PAGES):
             body = {"filter": {"property": APPLIED_PROPERTY, "checkbox": {"equals": True}}, "page_size": 100,
                     **({"start_cursor": cursor} if cursor else {})}
-            res = _post(f"databases/{database_id}/query", body, headers)
+            res = notion_post(f"databases/{database_id}/query", body, headers)
             if res.status_code != 200:
                 break
             data = res.json()

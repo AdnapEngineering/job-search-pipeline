@@ -228,6 +228,14 @@ class OutputWiringTests(unittest.TestCase):
             with self.subTest(flag=flag):
                 self.assertEqual(self.written(flag), (set(self.WRITERS) - off, 1))
 
+    def test_the_application_tracker_is_read_when_one_is_set_and_notion_is_on(self):
+        for tracker_id, flags, read in (("t", (), 1), ("", (), 0), ("t", ("--no-notion",), 0)):
+            with self.subTest(tracker_id=tracker_id, flags=flags), \
+                    patch.object(run_pipeline.tracker, "TRACKER_DB_ID", tracker_id), \
+                    patch.object(run_pipeline, "record_application_stages") as record:
+                self.written(*flags)
+                self.assertEqual(record.call_count, read)
+
     def test_one_failing_output_does_not_cost_the_others(self):
         outputs = ("export_jobs_to_text", "sync_jobs_to_obsidian", "sync_jobs_to_notion", "write_digest",
                    "write_markdown", "log_run_summary_to_notion", "log_run_summary_to_obsidian")
