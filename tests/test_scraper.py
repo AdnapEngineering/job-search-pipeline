@@ -175,7 +175,7 @@ class HtmlTests(unittest.TestCase):
                 "<div class='job-description'>" + LONG_JD + "</div></body></html>")
         desc = bs._description_from_html(page)
         self.assertIn("design team", desc.text)
-        self.assertNotIn("Other openings", desc)
+        self.assertNotIn("Other openings", desc.text)
 
     def test_closed_posting_page_is_marked_expired(self):
         page = "<html><body><h1>This job is no longer accepting applications</h1>" + LONG_JD + "</body></html>"

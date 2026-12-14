@@ -178,6 +178,8 @@ class TitleTests(unittest.TestCase):
         self.assertTrue(ff.is_valid_title("Frontend Security Engineer"))
         self.assertFalse(ff.is_valid_title("Senior Frontend DevOps Engineer"))  # a hard exclusion ignores strong titles
 
+
+class WorkArrangementTests(unittest.TestCase):
     def test_jd_work_arrangement_wording(self):
         cases = [
             ("This role requires you to be onsite. Remote and/or hybrid work will not be considered", True),
@@ -343,6 +345,7 @@ class ClearanceTests(unittest.TestCase):
         cases = {
             "no security clearance required": False,
             "ability to obtain a secret clearance": True,
+            "willingness to pursue security clearance in the future": True,
             "must hold an active ts/sci with polygraph": True,
             "must be able to obtain a public trust": True,
         }
@@ -375,9 +378,6 @@ class ClearanceTests(unittest.TestCase):
             for text, want in cases.items():
                 with self.subTest(text=text):
                     self.assertEqual(bool(ev._clearance_hit(text)), want)
-
-    def test_obtainable_clearances_still_reject_by_default(self):
-        self.assertTrue(ev._clearance_hit("willingness to pursue security clearance in the future"))
 
 
 if __name__ == "__main__":

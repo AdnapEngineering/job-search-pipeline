@@ -153,6 +153,79 @@ class EmployerLocationTests(unittest.TestCase):
                 self.assertNotEqual(self.rejected_by("Remote, USA", employer), "location")
 
 
+class OptionalRuleTests(unittest.TestCase):
+    """The drop rules that are off until config.json sets them. The fixture config turns each one on, so these run
+    the settings as they are read, through the same gates as a real posting."""
+    # Long enough to be graded, and names none of the words the rules look for
+    SHARED = "Fully remote in the US. Our SaaS payments product runs on JavaScript, Node, GraphQL, Python, SQL and AWS"
+    BASE = f"{SHARED}, with React and TypeScript in front and an accessibility-first design system. " * 3
+    NO_REACT = f"{SHARED}, with an accessibility-first design system. " * 3
+
+    def rejection(self, text, title="Frontend Engineer", base=BASE):
+        _, rejected = ev.evaluate_job_traced(job("Acme", title, f"{base}\n{text}"))
+        return rejected or {}
+
+    def check(self, rule, cases, **kwargs):
+        for text, dropped in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(self.rejection(text, **kwargs).get("rejected_by"), rule if dropped else None)
+
+    def test_the_base_postings_pass(self):
+        self.assertEqual(self.rejection(""), {})
+        self.assertEqual(self.rejection("", base=self.NO_REACT), {})
+
+    def test_avoid_keywords_drop_only_an_outright_ask(self):
+        self.check("avoid_keywords", {
+            "You will maintain our WordPress sites.": True,
+            "WordPress experience is a plus.": False,
+            "Integrate partner SOAP services.": True,
+            "Build REST or SOAP services.": False,  # offered beside REST
+        })
+
+    def test_a_trigger_skill_needs_one_of_its_companions(self):
+        self.check("conditional_require_any", {"We write Kotlin.": True}, base=self.NO_REACT)
+        self.check("conditional_require_any", {"We write Kotlin.": False})  # the base names React
+
+    def test_specialty_rules_read_the_title_the_years_and_the_mentions(self):
+        self.assertEqual(self.rejection("", title="Frontend Game Engineer")["rejected_by"], "specialty_reject_rules")
+        self.check("specialty_reject_rules", {
+            "3+ years with Unreal.": True,
+            "Some of us use Unreal.": False,
+            "Mainframe data, mainframe jobs, mainframe reports.": True,
+            "Mainframe data, mainframe jobs.": False,  # min_mentions is 3
+        })
+        self.assertIn("rule 3", self.rejection("Mainframe, mainframe, mainframe.")["detail"])
+
+    def test_an_off_center_role_is_dropped_by_statement_or_by_word_count(self):
+        generic = {"title": "Software Engineer"}
+        self.check("off_center_role_check", {
+            "As a QA engineer you will write test plans.": True,
+            "You will work with a QA engineer.": False,
+            "Firmware and kernel work: firmware, kernel, firmware, kernel.": True,  # 6 against 3 of React
+            "Firmware and kernel work: firmware, kernel, firmware.": False,         # 5 is under twice 3
+        }, **generic)
+        self.check("off_center_role_check", {"Firmware, kernel, firmware.": False}, base=self.NO_REACT, **generic)  # min 4
+        self.check("off_center_role_check", {"Firmware, kernel, firmware, kernel.": True}, base=self.NO_REACT, **generic)
+        # A title that names the target role outright is believed over the text
+        self.check("off_center_role_check", {"As a QA engineer you will write test plans.": False})
+
+    def test_years_at_senior_level_have_their_own_ceiling(self):
+        self.check("max_senior_role_years", {
+            "7 years of senior-level experience": True,  # under max_min_yoe, over max_senior_role_years
+            "6 years of senior-level experience": False,
+            "7 years of product experience": False,
+        })
+
+    def test_a_hard_ask_costs_points_unless_it_is_optional_or_the_posting_covers_every_level(self):
+        def points(text, title="Frontend Engineer"):
+            _, parts = ev.score_breakdown(job("Acme", title, f"{self.BASE}\n{text}"))
+            return dict(parts).get("hard_ask_penalties: Figma prototyping", 0)
+        self.assertEqual(points("You will prototype in Figma."), -12)
+        self.assertEqual(points("Figma is a plus."), 0)
+        self.assertEqual(points("You will prototype in Figma. We are hiring at all levels."), 0)
+        self.assertEqual(points("You will prototype in Figma.", title="Frontend Engineer (Mid to Lead)"), 0)
+
+
 class StackCreditTests(unittest.TestCase):
     def test_stack_list_cannot_add_skills_the_jd_does_not_name(self):
         desc = "Senior frontend role. You will use JavaScript, React and PostgreSQL daily." + FILLER
@@ -185,6 +258,12 @@ class KeywordWeightTests(unittest.TestCase):
                 self.assertEqual(self.score(desc), ungrouped - 10)
                 reasons = ev._keyword_score("software engineer", desc, desc, [], False, [])[1]
                 self.assertEqual([r for r in reasons if r in ("Accessibility", "Wcag")], ["Accessibility"])
+
+    def test_asking_for_the_most_years_allowed_costs_points(self):
+        with unittest.mock.patch.object(ev, "TOP_YOE_PENALTY", 6):
+            asks = {n: self.score(f"we use react. {n}+ years of experience.") for n in (ev.MAX_MIN_YOE - 1, ev.MAX_MIN_YOE)}
+        self.assertEqual(asks[ev.MAX_MIN_YOE - 1], self.score("we use react."))
+        self.assertEqual(asks[ev.MAX_MIN_YOE], self.score("we use react.") - 6)
 
     def test_optional_excluded_skills_are_penalized_per_skill_up_to_the_cap(self):
         desc = "we use react."

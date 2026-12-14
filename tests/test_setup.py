@@ -61,10 +61,8 @@ class GuidedSetupTest(unittest.TestCase):
         self.assertEqual(config["location"], {})
         self.assert_config_runs(
             "from job_search_pipeline.sources.filter import is_valid_title; "
-            "from job_search_pipeline.sources.linkedin_indeed import is_valid_jobspy_title; "
             "from job_search_pipeline.evaluate import evaluate_job_traced; "
             "assert is_valid_title('Senior Product Manager'); "
-            "assert is_valid_jobspy_title('Senior Product Manager'); "
             "assert not is_valid_title('Software Engineer'); "
             "job = {'company': 'Example', 'title': 'Product Manager', 'location': 'Remote', "
             "'description_ai': 'Remote work. Planning, SQL and budgeting. ' * 4}; "

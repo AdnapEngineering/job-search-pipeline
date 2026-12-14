@@ -168,10 +168,6 @@ class PostingAbroadTests(unittest.TestCase):
                 self.assertEqual(self.swap(location)[0], 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class EmployerLocation(unittest.TestCase):
     """Before the AI review, the employer posting's location is recorded without swapping the link."""
 
@@ -197,3 +193,7 @@ class EmployerLocation(unittest.TestCase):
         self.assertEqual(ashby_location({"location": "Tel Aviv", "secondaryLocations": [{"location": "Haifa"}],
                                          "isRemote": True}), "Tel Aviv; Haifa (remote)")
         self.assertEqual(lever_location({}), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

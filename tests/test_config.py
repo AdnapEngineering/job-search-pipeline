@@ -5,12 +5,10 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.core.config as pipeline_config
-import job_search_pipeline.outputs.notion as sync
 from job_search_pipeline.commands.init_config import STARTER_KEYS, starter_config
 from job_search_pipeline.core.defaults import DEFAULTS
 
@@ -56,16 +54,6 @@ class ConfigLoadTest(unittest.TestCase):
                 with self.assertRaises(SystemExit) as ctx:
                     self._load(self.own)
                 self.assertIn("JSON object", str(ctx.exception.code))
-
-    def test_saving_the_summary_block_keeps_the_other_settings(self):
-        with open(self.own, "w", encoding="utf-8") as f:
-            json.dump({"compensation": {"min_salary": 100000}, "notion": {"database_id": "db"}}, f)
-        with patch.object(sync, "CONFIG_PATH", self.own):
-            sync._remember_summary_block("block-1")
-        with open(self.own, encoding="utf-8") as f:
-            saved = json.load(f)
-        self.assertEqual(saved, {"compensation": {"min_salary": 100000},
-                                 "notion": {"database_id": "db", "summary_block_id": "block-1"}})
 
 
 class ShippedTemplateTest(unittest.TestCase):

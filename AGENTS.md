@@ -97,7 +97,7 @@ The first search doesn't need this file; the AI review does. It grades every pos
 
 ## Changing the code
 
-- Run `uv run python -m unittest discover -s tests`, `uv run ruff check .` and `uv run mypy` (which checks `core/`) before proposing a change. CI runs all three on Python 3.13 and 3.15.
+- Run `uv run python -m unittest discover -s tests -b`, `uv run ruff check .` and `uv run mypy` (which checks `core/`) before proposing a change. CI runs all three on Python 3.13 and 3.15.
 - A change that alters behavior comes with a test that fails without it.
 - Keep the docs in step with the code: the README, `docs/` and `config.example.json` (a test checks the template against `core/defaults.py`).
 - [`docs/files.md`](docs/files.md) says what each file does. In short: `sources/` fetches and pre-filters (Stage 1), `scrape.py` fetches descriptions (Stage 2), `evaluate.py` applies the drop rules and keyword score (Stage 3), `review.py` runs the AI review (Stage 4), `outputs/` writes the digest, Notion, Obsidian and text file, `pipeline.py` runs them in order, and `commands/` holds the side tools (setup, `--check`, `--explain`, `--init-config`, calibration). `__main__.py` routes `setup` and `--check` before importing `pipeline.py`.
