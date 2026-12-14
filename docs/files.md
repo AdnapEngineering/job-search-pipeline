@@ -80,6 +80,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`core/places.py`](../job_search_pipeline/core/places.py) | US state names and abbreviations, and large US cities, for the rules that read locations. |
 | [`core/blocklist.py`](../job_search_pipeline/core/blocklist.py) | Shared dedup state: `company\|title` role keys plus the URL and role blocklists used by every stage, and the delivery ledger (`data/delivered.json`) of roles written to some outputs but not yet all of them. |
 | [`core/types.py`](../job_search_pipeline/core/types.py) | The fields of a posting (`Job`), by the stage that adds them. |
+| [`core/posting_age.py`](../job_search_pipeline/core/posting_age.py) | When the employer posted a role and how long it has been open, kept apart from the day it was found. |
 | [`core/descriptions.py`](../job_search_pipeline/core/descriptions.py) | Whether a posting's description was fetched (`jd_status`: ok, expired or failed, with the reason in `jd_detail`), also for rows saved with the older text markers. |
 | [`core/http.py`](../job_search_pipeline/core/http.py) | Plain GETs of job-board APIs and feeds, the headers every fetcher sends, and `log_failure` (a network error is one line, anything else keeps its traceback). |
 | [`core/log.py`](../job_search_pipeline/core/log.py) | Sets up `logging` to stderr for diagnostics; a command's own output is printed to stdout. |

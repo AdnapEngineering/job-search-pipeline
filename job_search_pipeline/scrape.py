@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import sys
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 from weakref import WeakKeyDictionary
@@ -40,6 +41,7 @@ from job_search_pipeline.core.descriptions import (
 )
 from job_search_pipeline.core.http import HTML_HEADERS, JSON_HEADERS, log_failure
 from job_search_pipeline.core.log import setup_logging
+from job_search_pipeline.core.posting_age import earliest, iso_day
 from job_search_pipeline.direct_links import (
     ashby_location,
     greenhouse_location,
@@ -224,7 +226,8 @@ async def _fetch_ashby(session, url, parsed, company):
         if job_id in str(item.get('id') or '').lower() or job_id in str(item.get('jobUrl') or '').lower():
             desc = clean_html(item.get('descriptionHtml') or item.get('descriptionPlain') or '')
             if desc:
-                return desc + workplace_note(item.get('workplaceType') or ('remote' if item.get('isRemote') is True else None))
+                note = workplace_note(item.get('workplaceType') or ('remote' if item.get('isRemote') is True else None))
+                return Description(desc + note, posted=iso_day(item.get('publishedAt')))
     return None
 
 
@@ -251,7 +254,9 @@ async def _fetch_lever(session, url, parsed, company):
     if not data:
         return None
     full_desc = lever_description(data)
-    return full_desc + workplace_note(data.get('workplaceType')) if len(full_desc.strip()) > _MIN_API_DESC_LEN else None
+    if len(full_desc.strip()) <= _MIN_API_DESC_LEN:
+        return None
+    return Description(full_desc + workplace_note(data.get('workplaceType')), posted=iso_day(data.get('createdAt')))
 
 
 def _greenhouse_board_and_job(url, parsed, company):
@@ -279,7 +284,8 @@ async def _fetch_greenhouse(session, url, parsed, company):
         return None
     data = await _get_json(session, f'https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}')
     desc = clean_html((data or {}).get('content', ''))
-    return desc if len(desc) > _MIN_API_DESC_LEN else None
+    # Not updated_at, which moves with every edit
+    return Description(desc, posted=iso_day(data.get('first_published'))) if len(desc) > _MIN_API_DESC_LEN else None
 
 
 async def _fetch_bamboohr(session, url, parsed, company):
@@ -293,7 +299,7 @@ async def _fetch_bamboohr(session, url, parsed, company):
     desc = clean_html(opening.get('description') if isinstance(opening, dict) else '')
     if len(desc) <= _MIN_API_DESC_LEN:
         return None
-    return desc + _bamboohr_location_note(opening)
+    return Description(desc + _bamboohr_location_note(opening), posted=iso_day(opening.get('datePosted')))
 
 
 # BambooHR's jobOpening.locationType: '0' on-site, '1' remote, '2' hybrid
@@ -339,8 +345,30 @@ async def _fetch_workday(session, url, parsed, company):
         info = (data or {}).get('jobPostingInfo')
         desc = clean_html(info.get('jobDescription') if isinstance(info, dict) else '')
         if len(desc) > _MIN_API_DESC_LEN:
-            return desc
+            return Description(desc, posted=iso_day(info.get('startDate')))
     return None
+
+
+_DATE_POSTED_RE = re.compile(r'"datePosted"\s*:\s*"([^"]+)"')
+
+
+def _is_filler_date(value):
+    """True for the moment the page was made, minus two years: what iCIMS gives for a posting without a date. A real
+    one there is midnight."""
+    try:
+        age = datetime.now(UTC) - datetime.fromisoformat(value)
+    except (TypeError, ValueError):  # no time zone, or not a date
+        return False
+    days = round(age / timedelta(days=1))
+    return 729 <= days <= 732 and abs(age - timedelta(days=days)) < timedelta(minutes=5)
+
+
+def _posted_from_page(soup):
+    """The day in a career page's JobPosting markup (the JSON-LD that search engines read; iCIMS, Paylocity and most
+    career sites have it), or '' when it has none or lists roles with different dates."""
+    days = {iso_day(value) for script in soup.find_all('script', type='application/ld+json')
+            for value in _DATE_POSTED_RE.findall(script.string or '') if not _is_filler_date(value)}
+    return days.pop() if len(days) == 1 else ''
 
 
 def _description_from_html(html):
@@ -350,14 +378,15 @@ def _description_from_html(html):
         page_text = soup.get_text(' ', strip=True)[:3000]
         if _CLOSED_POSTING_RE.search(page_text):
             return expired("closed-posting page")
+        posted = _posted_from_page(soup)
         job_desc_div = soup.find('div', class_=_JOB_DESC_CLASS_RE)
         if job_desc_div:
             desc = clean_html(str(job_desc_div))
             if len(desc) > 100:
-                return Description(desc)
+                return Description(desc, posted=posted)
         desc = clean_html(html)
         if len(desc) > 200:
-            return Description(desc)
+            return Description(desc, posted=posted)
     except Exception as e:  # falls through to the next description source
         log_failure(log, "Could not parse a career page", e)
     return None
@@ -406,7 +435,7 @@ async def fetch_jd(session, job):
     for fetcher in _ATS_FETCHERS:
         desc = await fetcher(session, url, parsed, company)
         if desc:
-            return Description(desc)
+            return desc
     return await _fetch_html(session, url, parsed.path)
 
 
@@ -442,6 +471,8 @@ def save_description(job, desc):
     job['description_ai'] = extract_requirements(desc.text)
     job['stack_detected'] = detect_stack(desc.text)
     job['jd_status'] = desc.status
+    if desc.posted:
+        job['posted'] = earliest(job.get('posted'), desc.posted)
     if desc.detail:
         job['jd_detail'] = desc.detail
     else:
@@ -472,9 +503,9 @@ async def _process_job_safely(semaphore, session, job):
         return job
 
 
-async def _employer_location(session, job):
-    """The location on the employer's own Greenhouse, Lever or Ashby posting that the job links to ('' when it gives
-    none), or None when the link is to another site or the posting can't be read."""
+async def _employer_posting(session, job):
+    """(location, day posted) on the employer's own Greenhouse, Lever or Ashby posting that the job links to, '' for
+    either it doesn't give, or None when the link is to another site or the posting can't be read."""
     url = job.get('url') or ''
     parsed = urlparse(url)
     host, parts = parsed.netloc.lower(), _path_parts(parsed.path)
@@ -482,11 +513,11 @@ async def _employer_location(session, job):
         data = await _get_board_json(session, f'https://api.ashbyhq.com/posting-api/job-board/{parts[0]}')
         for item in (data or {}).get('jobs') or []:
             if isinstance(item, dict) and parts[1].lower() == str(item.get('id') or '').lower():
-                return ashby_location(item)
+                return ashby_location(item), iso_day(item.get('publishedAt'))
         return None
     if 'lever.co' in host and len(parts) >= 2:
         data = await _get_json(session, _lever_posting_api(parsed, parts))
-        return lever_location(data) if data else None
+        return (lever_location(data), iso_day(data.get('createdAt'))) if data else None
     board, job_id = _greenhouse_board_and_job(url, parsed, '')
     job_id = job_id or parse_qs(parsed.query).get('gh_jid', [None])[0]
     if not job_id:
@@ -497,23 +528,26 @@ async def _employer_location(session, job):
     for slug in boards:
         data = await _get_json(session, f'https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}')
         if data:
-            return greenhouse_location(data)
+            return greenhouse_location(data), iso_day(data.get('first_published'))
     return None
 
 
 async def add_employer_locations(semaphore, session, jobs):
-    """Set `employer_location` on job-board rows that link to the employer's own posting; returns how many were read.
+    """Set `employer_location`, and the employer's posting date when it is earlier than the board's, on job-board rows
+    that link to the employer's own posting; returns how many were read.
     A row that was read before is skipped, and one that could not be read is tried again next run."""
     async def add(job):
         try:
             async with semaphore:
-                location = await _employer_location(session, job)
+                posting = await _employer_posting(session, job)
         except Exception as e:  # one odd URL or API reply must not cost the run its descriptions
             log_failure(log, f"Could not read the employer's location for {job.get('url')}", e)
             return False
-        if location is None:
+        if posting is None:
             return False
-        job['employer_location'] = location
+        job['employer_location'], posted = posting
+        if posted:
+            job['posted'] = earliest(job.get('posted'), posted)
         return True
 
     targets = [j for j in jobs if (j.get('ats') or '').lower() in _PRESCRAPED_ATS and 'employer_location' not in j

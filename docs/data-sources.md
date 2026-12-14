@@ -215,6 +215,27 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 
 </details>
 
+## Posting dates
+
+Every role carries two dates. `first_seen` is when a source first noticed it, and `sources.lookback_days` goes by that one. `posted` is when the employer posted it, which can be months earlier: the ATS feed often lists a long-open role as just found.
+
+| Source | Where `posted` comes from |
+| :--- | :--- |
+| Greenhouse | `first_published` (not `updated_at`, which moves with every edit) |
+| Ashby | `publishedAt` |
+| Lever | `createdAt`, when the posting was created |
+| BambooHR | `datePosted` |
+| Workday | `startDate` |
+| iCIMS, Paylocity and other career pages | `datePosted` in the page's [JobPosting](https://schema.org/JobPosting) markup |
+| Indeed, Glassdoor | The board's date, or the employer's when the row links to an earlier Greenhouse, Lever or Ashby posting |
+| Remote OK, Jobicy, Himalayas, We Work Remotely, Hacker News | The post's own date |
+
+- The date comes with the description, so it costs no extra request. A role fetched before this was added gets one when it is next fetched.
+- iCIMS fills in a missing date with the current moment minus two years, so that value is ignored.
+- A role with no date is shown as "Posting date unknown", never as posted on the day it was found.
+- Some boards move the date forward when a posting is refreshed, so `posted` is never later than `first_seen`. A role that was closed and posted again starts over with a new date.
+- Age only labels and orders roles: nothing is dropped for being old.
+
 ## Notion and ntfy
 
 <details>

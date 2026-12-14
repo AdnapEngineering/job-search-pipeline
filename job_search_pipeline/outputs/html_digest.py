@@ -26,6 +26,7 @@ from job_search_pipeline.core.config import (
     load_json,
 )
 from job_search_pipeline.core.locks import state_lock
+from job_search_pipeline.core.posting_age import age_text, days_open, long_open_text
 from job_search_pipeline.core.urls import normalize_url
 
 _DIGEST_CFG = CFG["html_digest"]
@@ -117,16 +118,24 @@ def _rows(items, fields):
     return [{f: item.get(f) for f in fields if item.get(f) not in (None, "")} for item in items[:ROW_LIMIT]]
 
 
+def _with_age(rec, now):
+    """`rec` plus how long ago it was posted, and "3 months" when it has been open that long (see core/posting_age.py)."""
+    days = days_open(rec.get("posted"), now)
+    return rec if days is None else {**rec, "age": age_text(days), "long_open": long_open_text(days)}
+
+
 def page_data(eval_results, store, now, min_score, spend=None):
     """Everything the page renders, as one JSON-ready dict."""
     health = eval_results.get("source_health") or {}
-    matches = sorted(store.values(), key=lambda r: (r.get("last_seen") == now, r.get("score", 0)), reverse=True)
+    # The newest posting first among equal scores, and an unknown date last
+    matches = sorted(store.values(), reverse=True,
+                     key=lambda r: (r.get("last_seen") == now, r.get("score", 0), r.get("posted") or ""))
     return {
         "generated": now,
         "min_score": min_score,
         "keep_days": KEEP_DAYS,
         "evaluated": eval_results.get("total_evaluated"),
-        "matches": matches,
+        "matches": [_with_age(r, now) for r in matches],
         "ai_skipped": _rows(sorted(eval_results.get("ai_skipped", []), key=lambda j: j.get("score", 0), reverse=True),
                             ("company", "title", "score", "ai_reason", "blockers", "url")),
         "location_filtered": _rows(eval_results.get("location_filtered", []),
@@ -369,10 +378,11 @@ summary { cursor: pointer; font-weight: 600; }
     var mark = markOf(m);
     var sub = el("div", {cls: "sub"}, [
       m.location ? el("span", {text: m.location}) : null,
-      m.posted ? el("span", {text: "Posted " + m.posted}) : null,
+      el("span", {text: m.posted ? "Posted " + m.posted + (m.age ? " (" + m.age + ")" : "") : "Posting date unknown"}),
       el("span", {text: "First seen " + when(m.first_seen)}),
       m.keyword_score != null ? el("span", {text: "Keyword " + m.keyword_score + "%"}) : null,
       m.verdict ? el("span", {cls: "badge", text: m.verdict.toUpperCase()}) : null,
+      m.long_open ? el("span", {cls: "badge", text: "Open " + m.long_open}) : null,
       m.priority ? el("span", {cls: "badge", text: m.priority}) : null,
       m.third_party ? el("span", {cls: "badge", text: "Third-party poster"}) : null,
       m.synced ? el("span", {cls: "badge", text: "In Notion"}) : null,

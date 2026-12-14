@@ -244,6 +244,7 @@ class RemoteOkTests(unittest.TestCase):
         self.assertEqual(set(jobs), {"Acme", "Hooli"})
         self.assertEqual(jobs["Acme"]["salary"], {"min": 150000, "max": 190000})
         self.assertEqual(jobs["Acme"]["location"], "Remote - USA")
+        self.assertEqual(jobs["Acme"]["posted"], _iso()[:10])
         self.assertEqual((jobs["Hooli"]["salary"], jobs["Hooli"]["location"]), (None, "Remote"))
         self.assertIsNone(self.fetch([self.item("Zero", salary_min="0", salary_max="0")])["Zero"]["salary"])
         self.assertEqual(jobs["Acme"]["description_full"].strip(), "React and TypeScript.")

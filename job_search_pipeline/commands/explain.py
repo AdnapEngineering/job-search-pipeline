@@ -16,6 +16,7 @@ from job_search_pipeline.core.blocklist import (
 )
 from job_search_pipeline.core.config import CFG, get_path, load_json
 from job_search_pipeline.core.descriptions import description_of
+from job_search_pipeline.core.posting_age import posted_on
 from job_search_pipeline.core.types import due_for_review
 from job_search_pipeline.core.urls import is_web_url, normalize_url, parse_url
 from job_search_pipeline.evaluate import (
@@ -135,6 +136,8 @@ def explain(url, title=None, company=None, location=None, rescrape=False, out=pr
     out(f"  Company:  {job.get('company') or '?'}")
     out(f"  Title:    {job.get('title') or '? (pass --title to set it)'}")
     out(f"  Location: {job.get('location') or 'not specified'}" + (" · remote flag set" if job.get("remote") is True else ""))
+    out(f"  Posted:   {posted_on(job) or 'date unknown'}"
+        + (f" · first seen {job['first_seen'][:10]}" if job.get("first_seen") else ""))
     out(f"  Source:   {origin}")
     out(f"  JD:       {len(jd):,} characters" + (f" ({fetched.detail})" if fetched.detail else f" ({jd[:60]!r}...)" if len(jd) < 200 else ""))
 
