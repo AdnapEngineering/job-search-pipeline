@@ -272,7 +272,7 @@ class RoleKeyTests(unittest.TestCase):
         pairs = [
             (("Initech", "Senior Front-End Developer"), ("Initech Holdings (Globex)", "Senior Front-End Developer")),
             (("Globex Group", "Frontend Engineer"), ("Initech", "Frontend Engineer")),
-            (("Troveo Ai", "Front End Engineer"), ("Troveo", "Front End Engineer ")),
+            (("Vandelay Ai", "Front End Engineer"), ("Vandelay", "Front End Engineer ")),
             (("Hooli Labs", "Sr. Full-Stack Engineer (Remote)"), ("hoolilabs", "Senior FullStack Engineer | US | Remote")),
             (("Brave Software", "Web3 Core Engineer"), ("BRAVE", "Web3 Core Engineer")),
         ]

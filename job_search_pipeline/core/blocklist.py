@@ -346,7 +346,7 @@ def forget_applied_companies(names: Iterable[str]) -> int:
 
 
 def _leading_word_keys(company: str | None) -> set[str]:
-    """Company keys of the name cut short after each word but the last: "Rally UXR" -> {"rally"}."""
+    """Company keys of the name cut short after each word but the last: "Hooli UXR" -> {"hooli"}."""
     words = _WORD_BREAK_RE.split(_APOSTROPHE_RE.sub("", company or "").strip())
     return {company_key(" ".join(words[:n])) for n in range(1, len(words))} - {""}
 
@@ -355,8 +355,8 @@ def company_match(company: str | None, known: dict[str, str]) -> tuple[str, str]
     """(key, level) of the company in `known` ({company key: name}) that `company` is, or ("", "").
 
     "exact" means the same company key. "possible" means one name starts with the other, so it can be a different
-    employer: by prefix once the shorter key has _PREFIX_MIN characters ("upstartnetwork" for "upstart"), and by
-    whole words below that ("Rally UXR" for "Rally", never "Northwind" for "North"). The longest one wins."""
+    employer: by prefix once the shorter key has _PREFIX_MIN characters ("vandelaynetwork" for "vandelay"), and by
+    whole words below that ("Hooli UXR" for "Hooli", never "Northwind" for "North"). The longest one wins."""
     key = company_key(company)
     if not key:
         return "", ""
