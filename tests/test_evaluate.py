@@ -230,6 +230,49 @@ class OptionalRuleTests(unittest.TestCase):
         self.assertEqual(points("You will prototype in Figma.", title="Frontend Engineer (Mid to Lead)"), 0)
 
 
+class PrioritySignalTests(unittest.TestCase):
+    """skills_and_scoring.priority_signals: enough of them send a role to the AI review under the keyword floor."""
+    RES = [ev.re.compile(p, ev.re.IGNORECASE) for p in (r"a/b test(?:s|ing)?", r"\bfunnels?\b", r"sign[- ]?ups?\b")]
+    # No skill the score counts, so it lands under secondary_floor
+    GROWTH = "Fully remote in the US. Own A/B testing across our funnel and improve signup for members. " * 4
+
+    def setUp(self):
+        patcher = unittest.mock.patch.multiple(ev, PRIORITY_RES=self.RES, PRIORITY_MIN_HITS=3, PRIORITY_LABEL="Growth")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def evaluate(self, desc, title="Software Engineer, Patient Experience", **extra):
+        return ev.evaluate_job_traced(job("Acme", title, desc, **extra))
+
+    def test_enough_signals_pass_the_keyword_floor_and_name_what_matched(self):
+        result, rejection = self.evaluate(self.GROWTH)
+        self.assertIsNone(rejection)
+        self.assertLess(result["score"], ev.SECONDARY_FLOOR)
+        self.assertEqual(result["priority"], "Growth: a/b testing, funnel, signup")
+
+    def test_one_signal_repeated_is_not_enough(self):
+        _, rejection = self.evaluate("Fully remote in the US. We run A/B tests, A/B tests and more A/B tests. " * 5)
+        self.assertEqual(rejection["rejected_by"], "secondary_floor")
+
+    def test_every_other_rule_still_applies(self):
+        cases = {"hard_exclude_skills": {"desc": self.GROWTH + " Required: production Rust experience."},
+                 "seniority": {"desc": self.GROWTH, "title": "Staff Software Engineer"},
+                 "location": {"desc": self.GROWTH, "location": "Berlin, Germany", "remote": False}}
+        for rule, posting in cases.items():
+            with self.subTest(rule=rule):
+                self.assertEqual(self.evaluate(**posting)[1]["rejected_by"], rule)
+
+    def test_off_by_default(self):
+        with unittest.mock.patch.object(ev, "PRIORITY_RES", []):
+            self.assertEqual(self.evaluate(self.GROWTH)[1]["rejected_by"], "secondary_floor")
+
+    def test_the_flag_survives_merging_copies_of_a_role(self):
+        copies = [{"company": "Acme", "title": "Engineer", "score": score, "url": url, "priority": priority}
+                  for score, url, priority in ((60, "https://a/1", ""), (50, "https://a/2", "Growth: funnel"))]
+        [best] = ev._dedupe_by_role(copies)
+        self.assertEqual((best["score"], best["priority"]), (60, "Growth: funnel"))
+
+
 class StackCreditTests(unittest.TestCase):
     def test_stack_list_cannot_add_skills_the_jd_does_not_name(self):
         desc = "Senior frontend role. You will use JavaScript, React and PostgreSQL daily." + FILLER

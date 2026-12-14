@@ -1,6 +1,7 @@
 """--calibrate and --auto-calibrate: replaying and auto-tuning Stage 3 rules over cached AI reviews."""
 import json
 import os
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -39,6 +40,13 @@ class CalibrateTests(unittest.TestCase):
                          [("https://example.com/1", "apply"), ("https://example.com/2", "stretch"),
                           ("https://example.com/3", "skip")])
         self.assertEqual(self.missing, 1)
+
+    def test_a_role_reviewed_for_its_signals_says_nothing_about_the_floor(self):
+        low = job("Software Engineer", "https://example.com/low", "Fully remote in the US. Own our funnel and signup. " * 8)
+        labeled = [*self.labeled, (low, {"verdict": "apply"})]
+        res = [re.compile(p) for p in ("funnel", "signup")]
+        with patch("job_search_pipeline.evaluate.PRIORITY_RES", res), patch("job_search_pipeline.evaluate.PRIORITY_MIN_HITS", 2):
+            self.assertEqual(cal.analyze(labeled)["lowest_apply"], cal.analyze(self.labeled)["lowest_apply"])
 
     def test_triage_skips_are_not_calibration_labels(self):
         cache = dict(CACHE, **{"https://example.com/1": {"result": {"verdict": "skip", "triaged_out": True}}})

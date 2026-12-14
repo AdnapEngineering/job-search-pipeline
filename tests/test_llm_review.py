@@ -372,6 +372,23 @@ class CacheAndHoldTests(unittest.TestCase):
                         .startswith("[AI review failed, held for retry]"))
 
 
+    @patch("job_search_pipeline.review.subprocess.run")
+    def test_a_priority_role_is_reviewed_under_the_floor_and_before_the_others(self, run):
+        run.return_value = completed(AGY_OUTPUT)
+        low = dict(JOB, url="https://example.com/jobs/growth", company="Globex", score=40, priority="Growth: funnel, signup")
+        kept, skipped, _, cache, _, _ = run_review([JOB, low], budget={"max_reviews_per_run": 1})
+        self.assertIn(low["url"], cache)
+        self.assertNotIn(JOB["url"], cache)  # the cap left room for one
+        self.assertTrue(next(j for j in kept if j["url"] == JOB["url"])["review_deferred"])
+        self.assertNotIn("review_failed", next(j for j in kept + skipped if j["url"] == low["url"]))
+
+    @patch("job_search_pipeline.review.subprocess.run")
+    def test_a_priority_role_whose_review_fails_is_held(self, run):
+        run.return_value = completed("", 1)
+        kept, *_ = run_review([dict(JOB, score=40, priority="Growth: funnel, signup")])
+        self.assertTrue(kept[0]["review_failed"])
+
+
 class SpendAndRepostTests(unittest.TestCase):
     """Usage parsing, budget caps, the spend ledger, and reuse of cached reviews for reposts."""
 

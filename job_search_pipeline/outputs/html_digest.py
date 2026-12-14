@@ -38,7 +38,7 @@ ROW_LIMIT = 200
 PREVIOUS_URLS_KEEP = 5
 
 _MATCH_FIELDS = ("company", "title", "location", "posted", "score", "keyword_score", "verdict", "blockers",
-                 "third_party", "review_failed", "review_deferred")
+                 "third_party", "review_failed", "review_deferred", "priority")
 
 
 def _match_record(job, now, synced, exported):
@@ -373,6 +373,7 @@ summary { cursor: pointer; font-weight: 600; }
       el("span", {text: "First seen " + when(m.first_seen)}),
       m.keyword_score != null ? el("span", {text: "Keyword " + m.keyword_score + "%"}) : null,
       m.verdict ? el("span", {cls: "badge", text: m.verdict.toUpperCase()}) : null,
+      m.priority ? el("span", {cls: "badge", text: m.priority}) : null,
       m.third_party ? el("span", {cls: "badge", text: "Third-party poster"}) : null,
       m.synced ? el("span", {cls: "badge", text: "In Notion"}) : null,
       m.applied_company ? el("span", {cls: "badge", text: "Applied at " + title(m.applied_company) + " before"}) : null,

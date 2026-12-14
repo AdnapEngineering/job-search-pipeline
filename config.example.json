@@ -345,6 +345,11 @@
     "secondary_floor": 55,
     "min_sync_score": 80,
     "min_review_score": 55,
+    "priority_signals": {
+      "label": "Priority",
+      "patterns": [],
+      "min_hits": 3
+    },
     "detect_stack_keywords": [
       "Core_Skill_1",
       "Core_Skill_2",

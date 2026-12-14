@@ -41,6 +41,7 @@ class Job(TypedDict, total=False):
     score: int
     category: str
     reason: str
+    priority: str  # "Growth: a/b testing, funnel, signup" for a role with enough priority_signals
     jd_key: str
     dup_keys: list[str]
     # Stage 4: the AI review
@@ -59,3 +60,9 @@ class Job(TypedDict, total=False):
     direct_link_note: str
     applied_company: str
     also_open: list[AlsoOpen]
+
+
+def due_for_review(job: Job, min_score: int) -> bool:
+    """True when a match goes to the AI review: it scores at least min_score, or has enough priority signals.
+    Here, not in evaluate.py: review.py must load without compiling the config's patterns, so --check can report them."""
+    return job.get("score", 0) >= min_score or bool(job.get("priority"))

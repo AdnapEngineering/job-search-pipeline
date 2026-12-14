@@ -23,7 +23,7 @@ Alternatively, copy `config.example.json` and edit it, or use `--init-config` to
 | `experience` | `max_min_yoe` (most years a JD may ask), `max_min_secondary_yoe`, `reject_clearance` with `clearance_ignore_terms` (e.g. `["public trust"]`) and `clearance_obtainable_ok` (let through a clearance you would obtain later, such as "willingness to pursue security clearance", while one that must already be held still rejects), and `reject_foreign_language_req`.<sup>2</sup> |
 | `titles` | `target_patterns` (Stage 1 pre-filter), `strong_target_patterns`, `primary_role_groups` (title bonus), `primary_role_patterns`, and the lists that reject titles: `exclude_seniority_patterns`, `exclude_tech_patterns`, `exclude_role_patterns` and `soft_exclude_role_patterns`.<sup>3</sup> |
 | `companies` | `exclude_companies`, `exclude_recruiters` (staffing agencies/aggregators), `allow_recruiters`, `company_aliases` (parent company → brand), and `max_roles_per_run`, the most roles from one company output in a run (default `0`, no limit). It applies to Notion, Obsidian and the text export; the HTML digest still lists every role. With `1`, a company posting nine matching roles at once gives one row, its highest scored; the others are named on that row ("Also open at this company: …") and blocklisted with it. `applied_companies` lists companies you already applied to; a new role at one of them is tagged `[Applied at this company before]` in Notion rather than dropped (rows ticked in the Notion database's optional `Applied` checkbox, and roles marked with `job-search applied`, are added automatically; see [Outputs](outputs.md#notion)). |
-| `skills_and_scoring` | `core_strengths` (with optional per-skill `core_strength_weights`), `focus_keywords` (with `focus_keyword_groups` for synonyms), `hard_exclude_skills`, `hard_ask_penalties`, `off_center_role_check`, and the score floors and caps in [How scores are calculated](how-it-works.md#how-scores-are-calculated). |
+| `skills_and_scoring` | `core_strengths` (with optional per-skill `core_strength_weights`), `focus_keywords` (with `focus_keyword_groups` for synonyms), `hard_exclude_skills`, `hard_ask_penalties`, `off_center_role_check`, `priority_signals` ([below](#priority-signals)), and the score floors and caps in [How scores are calculated](how-it-works.md#how-scores-are-calculated). |
 | `llm_review` | `provider`, `model` and optional `triage_model` (Pass-1 blocker triage model), `rubric_descriptions` and 3–8 `calibration_examples` for your career, score caps and verdict thresholds, `hide_third_party`, spending limits in `budget` and prices in `pricing`.<sup>4</sup> |
 | `url_normalization` | `aggregator_hosts` (job boards whose links are re-pointed to the employer's posting), `extra_tracking_params`, and `resolve_direct_hosts` (job boards, Glassdoor by default, whose links on roles about to be synced are looked up on the company's own Greenhouse, Lever or Ashby board and swapped for that posting; a role missing from the company's board, or listed there only in another country, keeps its link and gets a note instead, shown in Notion only). When the AI review is on, the same lookup first gives the reviewer the location the employer's own posting lists, ahead of the job board's label, and a cached review graded without that location is redone. The defaults suit most searches. |
 | `notion` | `database_id` (or `NOTION_DATABASE_ID`), and optionally `summary_page_id` for the run-summary Callout. `summary_block_id` is filled in automatically. See [Notion](outputs.md). |
@@ -75,6 +75,20 @@ A small config does not simply mean more jobs. Some lists only remove jobs, othe
 | `local_metro_patterns` (your city) | Fewer jobs: only remote roles are kept. This matters most in careers that are mostly on-site. |
 
 Start with every form of your job title, including abbreviations ("RN", "Registered Nurse"), 6-10 skills as postings word them, and your city unless you only want remote work. Add exclusions after you see what comes through. The US-only location, security clearance and foreign language rules are on from the start.
+
+### Priority signals
+
+Some postings describe the work you want most without naming the skills the keyword score counts, so they fall under `secondary_floor` and you never see them. `skills_and_scoring.priority_signals` sends those to the AI review whatever their keyword score:
+
+```json
+"priority_signals": {
+  "label": "Growth",
+  "patterns": ["a/b test(?:s|ing)?", "\\bfunnels?\\b", "sign[- ]?ups?\\b", "\\bactivation\\b", "user onboarding"],
+  "min_hits": 3
+}
+```
+
+A posting counts when at least `min_hits` **different** patterns match its title or description (regular expressions, any case). Use phrases that belong to the work itself: "growth" alone also matches "career growth". Every other rule still applies (location, pay, years, excluded skills), these roles are reviewed first when a spending cap is on, and the HTML digest shows what matched. The list starts empty, which turns the rule off. Without the AI review, such a role stays in the digest at its keyword score.
 
 ### Location rules
 

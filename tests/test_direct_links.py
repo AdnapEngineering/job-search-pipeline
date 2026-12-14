@@ -172,14 +172,16 @@ class EmployerLocation(unittest.TestCase):
     """Before the AI review, the employer posting's location is recorded without swapping the link."""
 
     def test_annotates_location_and_keeps_board_link(self):
-        jobs = [job(), job(title="Staff Backend Engineer", url=GD + "2"), job(score=50, url=GD + "3")]
+        jobs = [job(), job(title="Staff Backend Engineer", url=GD + "2"), job(score=50, url=GD + "3"),
+                job(score=50, url=GD + "4", priority="Growth: funnel, signup")]
         fetch = boards({("lever", "acmerobotics"): [
             ("Senior Frontend Engineer", "https://jobs.lever.co/acmerobotics/1", "Israel (remote)"),
             ("Staff Backend Engineer", "https://jobs.lever.co/acmerobotics/2", ""),
         ]})
         found = annotate_employer_locations(jobs, 80, resolver=Resolver(None, fetch), enriched=[])
-        self.assertEqual(found, 1)
+        self.assertEqual(found, 2)
         self.assertEqual(jobs[0]["employer_location"], "Israel (remote)")
+        self.assertEqual(jobs[3]["employer_location"], "Israel (remote)")  # reviewed despite its score
         self.assertEqual(jobs[0]["url"], GD)
         self.assertNotIn("employer_location", jobs[1])  # the board gave no location
         self.assertNotIn("employer_location", jobs[2])  # below the score floor
