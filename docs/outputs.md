@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-When one output fails (a rejected token, a vault that can't be written), the others are still written. The failure is in the alert and at the top of the HTML digest, the run ends with exit code 1, and the roles it missed are tried again on the next run.
+When one output fails (a rejected token, a missing vault, or none of the new roles getting through), the others are still written. The failure is in the alert and at the top of the HTML digest, the run ends with exit code 1, and the roles it missed are tried again on the next run. When only some roles don't get through, they are in the log and are tried again too.
 
 ## Notion
 

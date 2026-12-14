@@ -15,6 +15,7 @@ from job_search_pipeline.core.blocklist import (
     select_new_matches,
 )
 from job_search_pipeline.core.config import CFG, atomic_write_text
+from job_search_pipeline.core.errors import OutputFailed
 from job_search_pipeline.outputs.markdown import skip_reason
 
 log = logging.getLogger("job_search_pipeline.outputs.obsidian")
@@ -94,13 +95,14 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, a
 
     A note that already exists (from an interrupted run, or a same-named role) is left untouched, so
     your edits to it (status, notes) are never lost. Each written role is recorded at once, so later runs only
-    add new ones; with other `active_sinks` (this run's outputs) it is blocklisted once they have it too."""
+    add new ones; with other `active_sinks` (this run's outputs) it is blocklisted once they have it too.
+
+    Raises OutputFailed when the vault is missing or none of the notes could be written."""
     if not vault_path:
         log.warning("Skipping Obsidian export: no obsidian.vault_path (or OBSIDIAN_VAULT) configured.")
         return []
     if not os.path.isdir(vault_path):
-        log.warning(f"Skipping Obsidian export: vault folder {vault_path} does not exist.")
-        return []
+        raise OutputFailed(f"vault folder {vault_path} does not exist")
 
     candidates = select_new_matches(evaluated_jobs, min_score, sink=SINK)
     print(f"Found {len(candidates)} jobs eligible for Obsidian export (Score >= {min_score}%, not blocked).")
@@ -111,10 +113,9 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, a
     try:
         os.makedirs(target, exist_ok=True)
     except OSError as e:
-        log.warning(f"Skipping Obsidian export: cannot create {target}: {e}")
-        return []
+        raise OutputFailed(f"cannot create {target}: {e}") from e
 
-    written = []
+    written, last_error = [], None
     for idx, job in enumerate(candidates, 1):
         prefix = f"[{idx}/{len(candidates)}]"
         name = note_name(job)
@@ -122,12 +123,15 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, a
             created = _write_new(os.path.join(target, f"{name}.md"), build_note(job))
         except OSError as e:
             log.warning(f"{prefix} Could not write note {name!r}: {e}")
+            last_error = e
             continue
         written.append(job)
         record_delivered([job], SINK, active_sinks)
         print(f"{prefix} {'Wrote' if created else 'Note already exists, kept'}: {name} ({job.get('score', 0)}%)")
 
     print(f"Obsidian export complete: {len(written)}/{len(candidates)} notes in {target}.")
+    if not written:
+        raise OutputFailed(f"none of the {len(candidates)} note(s) could be written; the last error: {last_error}")
     return [job["url"] for job in written]
 
 
@@ -195,14 +199,13 @@ def build_summary(eval_results, written_urls, min_score=65, history=None) -> str
 
 
 def log_run_summary_to_obsidian(eval_results, written_urls, min_score=65, history=None, vault_path=VAULT_PATH):
-    """Rewrite the run-summary note in the vault; returns its path, or None when it could not be written."""
+    """Rewrite the run-summary note in the vault; returns its path. Raises OutputFailed when it can't be written."""
     if not vault_path or not os.path.isdir(vault_path):
-        return None
+        return None  # sync_jobs_to_obsidian has reported it
     path = os.path.join(notes_dir(vault_path), f"{SUMMARY_NOTE}.md")
     try:
         atomic_write_text(path, build_summary(eval_results, written_urls, min_score=min_score, history=history))
     except OSError as e:
-        log.warning(f"[Obsidian Log] Could not write {path}: {e}")
-        return None
+        raise OutputFailed(f"could not write {path}: {e}") from e
     print(f"[Obsidian Log] Run summary written to {path}.")
     return path

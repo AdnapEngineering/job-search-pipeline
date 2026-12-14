@@ -26,7 +26,7 @@ from job_search_pipeline.core.config import (
     load_json,
     short_local_time,
 )
-from job_search_pipeline.core.errors import DamagedStateFile
+from job_search_pipeline.core.errors import DamagedStateFile, OutputFailed
 from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.locks import AlreadyRunning, run_lock
 from job_search_pipeline.core.urls import normalize_url
@@ -567,6 +567,10 @@ def attempt(name, failures, write, *args, **kwargs):
         return write(*args, **kwargs)
     except DamagedStateFile:
         raise
+    except OutputFailed as e:  # the message says it all: no traceback
+        log.warning(f"{name} failed: {e}")
+        failures.append(f"{name} failed: {e}")
+        return None
     except Exception as e:
         log_failure(log, f"{name} failed", e)
         failures.append(f"{name} failed: {type(e).__name__}: {e}")

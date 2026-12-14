@@ -678,6 +678,7 @@ class TieredTriageFleetTests(unittest.TestCase):
         self.assertEqual(review._salary_text({"min": 150000, "max": 180000}), "$150,000 - $180,000")
         self.assertEqual(review._salary_text({"max": "$150k"}), "$150,000 - $150,000")
         self.assertEqual(review._salary_text({"min": 50, "max": 70}), "$104,000 - $145,600")
+        self.assertEqual(review._salary_text({"min": 150000}), "from $150,000, no top given in the feed")
 
 
 class PostingArchiveTests(unittest.TestCase):

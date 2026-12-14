@@ -409,12 +409,12 @@ def _display_location(raw_loc, evidence):
 
 
 def _salary_from_row(sal_min, sal_max):
+    """The posting's pay as {"min", "max"}, {"min"} alone when it gives no top ("From $120,000"), or None."""
     try:
         if pd.notna(sal_min) and pd.notna(sal_max):
             return {"min": int(float(sal_min)), "max": int(float(sal_max))}
         if pd.notna(sal_min):
-            v = int(float(sal_min))
-            return {"min": v, "max": v}
+            return {"min": int(float(sal_min))}
     except (TypeError, ValueError):
         pass
     return None

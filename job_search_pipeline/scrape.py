@@ -327,7 +327,7 @@ async def _fetch_workday(session, url, parsed, company):
         return None
     parts = _path_parts(parsed.path)
     tenant = netloc.split('.')[0]
-    has_locale = len(parts) > 1 and parts[1] != 'job' and _LOCALE_RE.fullmatch(parts[0])
+    has_locale = len(parts) > 1 and parts[1] not in ('job', 'details') and _LOCALE_RE.fullmatch(parts[0])
     site = parts[1] if has_locale else parts[0]
     job_slug = parts[-1]
     for cxs_site in (site, tenant, 'careers'):

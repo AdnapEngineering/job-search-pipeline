@@ -356,6 +356,17 @@ class JobspySiteTests(unittest.TestCase):
                        "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
                 self.assertEqual(fi._row_to_job(pd.Series(row))["ats"], label)
 
+    def test_a_posting_with_only_a_minimum_keeps_no_made_up_top(self):
+        # "From $120,000" was saved as a 120-120k band, which the merge then dropped under a 150k floor
+        row = {"site": "indeed", "job_url": "https://www.indeed.com/viewjob?jk=3", "title": "Frontend Engineer",
+               "company": "Acme", "location": "Remote", "is_remote": True, "min_amount": 120000.0,
+               "max_amount": float("nan"), "description": "Fully remote in the US. Build React and TypeScript apps."}
+        with patch.object(fi, "MIN_SALARY", 150000.0), patch.object(ff, "MIN_SALARY", 150000.0), \
+                patch.object(ff, "load_json", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            job = fi._row_to_job(pd.Series(row))
+            self.assertEqual(job["salary"], {"min": 120000})
+            self.assertEqual(ff.merge_with_existing([job], {}, set()), [job])
+
     def test_a_missing_location_is_not_shown_as_nan(self):
         row = {"site": "glassdoor", "job_url": "https://www.glassdoor.com/job-listing/j?jl=2", "title": "Frontend Engineer",
                "company": "Acme", "location": float("nan"), "is_remote": True,
@@ -426,8 +437,8 @@ class OddDataTests(unittest.TestCase):
         return ff._filter_chunk(gzip.compress(json.dumps(rows).encode()))
 
     def test_an_unreadable_feed_row_is_counted_and_skipped(self):
-        for odd in (None, {**self.ROW, "company": 5}, {**self.ROW, "salary": "100k"}):
-            with self.subTest(odd=odd), patch.object(ff, "MIN_SALARY", 100000.0):
+        for odd in (None, {**self.ROW, "company": 5}):
+            with self.subTest(odd=odd):
                 fetched, kept, index_rows, dropped = self.chunk(self.ROW, odd, self.ROW)
                 self.assertEqual((fetched, len(kept), dropped["malformed"]), (3, 2, 1))
                 self.assertEqual(len(index_rows), 2)

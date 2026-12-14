@@ -502,9 +502,12 @@ def location_text(job):
 
 def _salary_text(salary):
     band = _pay_band({}, salary)
-    if not band:
-        return "not given in the feed; read it from the posting text"
-    return f"${int(band[0]):,} - ${int(band[1]):,}"
+    if band:
+        return f"${int(band[0]):,} - ${int(band[1]):,}"
+    low = _band_from_pair(None, salary.get("min")) if isinstance(salary, dict) else None
+    if low:
+        return f"from ${int(low[0]):,}, no top given in the feed"
+    return "not given in the feed; read it from the posting text"
 
 
 def build_prompt(template, profile, job, jd, salary=None):

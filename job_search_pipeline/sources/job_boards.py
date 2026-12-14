@@ -162,6 +162,14 @@ def _jobs_from(items, to_job, board):
     return jobs
 
 
+def _add_unseen(jobs, seen, found):
+    """Append the `found` jobs whose URL is not in `seen` yet."""
+    for job in found:
+        if job['url'] not in seen:
+            seen.add(job['url'])
+            jobs.append(job)
+
+
 def _remoteok_job(item):
     """One Remote OK posting as a pipeline job, or None when it is stale or not US-eligible."""
     if not isinstance(item, dict) or 'position' not in item:  # the first item is the API's legal notice
@@ -277,11 +285,11 @@ def fetch_himalayas(terms=None):
             try:
                 items = get_json(f"{HIMALAYAS_SEARCH_URL}?{query}").get('jobs') or []
                 time.sleep(HIMALAYAS_PAUSE_SECONDS)
-                for job in _jobs_from(items, _himalayas_job, "Himalayas"):
-                    if job['url'] not in seen:
-                        seen.add(job['url'])
-                        jobs.append(job)
+                _add_unseen(jobs, seen, _jobs_from(items, _himalayas_job, "Himalayas"))
                 oldest = min((int(i.get('pubDate') or 0) for i in items), default=0)
+            except PartialFetch as e:  # most of the page could not be read: keep what was
+                _add_unseen(jobs, seen, e.jobs)
+                raise PartialFetch(jobs, e.errors) from e
             except Exception as e:
                 raise PartialFetch(jobs, [e]) from e
             if len(items) < 20 or not _is_recent(datetime.fromtimestamp(oldest, UTC)):
@@ -331,10 +339,10 @@ def fetch_wwr():
     jobs, seen, errors = [], set(), []
     for feed in WWR_FEEDS:
         try:
-            for job in _jobs_from(ET.fromstring(get_text(feed)).iter('item'), _wwr_job, "We Work Remotely"):
-                if job['url'] not in seen:
-                    seen.add(job['url'])
-                    jobs.append(job)
+            _add_unseen(jobs, seen, _jobs_from(ET.fromstring(get_text(feed)).iter('item'), _wwr_job, "We Work Remotely"))
+        except PartialFetch as e:  # most of the feed could not be read: keep what was
+            _add_unseen(jobs, seen, e.jobs)
+            errors.extend(e.errors)
         except Exception as e:
             errors.append(e)
     if errors:

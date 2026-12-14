@@ -160,8 +160,9 @@ class WorkdayTests(unittest.TestCase):
             with self.subTest(prefix=prefix), \
                     patch.object(self, "URL", f"https://acme.wd5.myworkdayjobs.com/{prefix}careers_site/job/Remote/Engineer_R1"):
                 self.assertIn(f"/wday/cxs/acme/{site}/job/", self.fetch(404)[1][0])
-        with patch.object(self, "URL", "https://acme.wd5.myworkdayjobs.com/us/job/Remote/Engineer_R1"):
-            self.assertIn("/wday/cxs/acme/us/job/", self.fetch(404)[1][0])  # a site that only looks like a language
+        for path in ("us/job/Remote/Engineer_R1", "us/details/Engineer_R1"):  # a site that only looks like a language
+            with self.subTest(path=path), patch.object(self, "URL", f"https://acme.wd5.myworkdayjobs.com/{path}"):
+                self.assertIn("/wday/cxs/acme/us/job/", self.fetch(404)[1][0])
 
 
 LONG_JD = "<p>Build accessible product features in React and TypeScript with our design team.</p>" * 4

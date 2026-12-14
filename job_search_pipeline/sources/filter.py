@@ -230,7 +230,8 @@ def is_valid_salary(job):
         return True
     # Only a posting's own band counts. The feed's p25/median/p75/n figures are market estimates for the job title
     # (unrelated companies share the same numbers), so they say nothing about what this posting pays.
-    top_band = (job.get('salary') or {}).get('max')
+    salary = job.get('salary')
+    top_band = salary.get('max') if isinstance(salary, dict) else None
     if top_band is None:
         return True  # unverified is okay at this stage
 

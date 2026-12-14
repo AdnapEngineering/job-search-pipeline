@@ -302,6 +302,29 @@ class BoardIsolationTests(unittest.TestCase):
         self.assertEqual([j["title"] for j in jobs], ["Senior Frontend Engineer"])
         self.assertEqual(stats, {"kept": 1, "error": "HTTP Error 429"})
 
+    def test_a_mostly_unreadable_himalayas_page_keeps_the_postings_it_could_read(self):
+        odd = {**hima("Senior Frontend Engineer"), "title": {"text": "Senior Frontend Engineer"}}
+        with self.assertLogs(jb.log, "WARNING"):
+            jobs, stats = self.fetch_one("himalayas", lambda: jb.fetch_himalayas(["a"]), HIMALAYAS_PAUSE_SECONDS=0,
+                                         get_json=lambda url: {"jobs": [hima("Senior Frontend Engineer"), odd, odd]})
+        self.assertEqual([j["title"] for j in jobs], ["Senior Frontend Engineer"])
+        self.assertEqual(stats["kept"], 1)
+        self.assertIn("strip", stats["error"])
+
+    def test_a_mostly_unreadable_wwr_feed_keeps_the_postings_it_could_read(self):
+        feed = f"<rss><channel>{''.join(wwr_item(f'{c}: Senior Frontend Engineer') for c in ('Acme', 'Odd', 'Odd'))}</channel></rss>"
+        real = jb._wwr_job
+
+        def convert(item):
+            if item.findtext("title").startswith("Odd"):
+                raise TypeError("odd item")
+            return real(item)
+        with self.assertLogs(jb.log, "WARNING"):
+            jobs, stats = self.fetch_one("wwr", jb.fetch_wwr, get_text=lambda url: feed, WWR_FEEDS=["feed"],
+                                         _wwr_job=convert)
+        self.assertEqual([j["company"] for j in jobs], ["Acme"])
+        self.assertEqual(stats, {"kept": 1, "error": "odd item"})
+
     def test_every_failed_wwr_feed_is_reported(self):
         def down(url):
             raise OSError(f"{url} is down")

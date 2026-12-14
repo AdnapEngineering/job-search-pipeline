@@ -14,6 +14,7 @@ import job_search_pipeline.pipeline as run_pipeline
 from job_search_pipeline import review
 from job_search_pipeline.core import blocklist
 from job_search_pipeline.core.config import atomic_write_json, load_json
+from job_search_pipeline.core.errors import OutputFailed
 from job_search_pipeline.outputs.html_digest import DIGEST_STORE_PATH
 
 
@@ -59,16 +60,16 @@ class NotionSyncTests(_Base):
         self.assertIn("429", self.err.getvalue())
 
     def test_persistent_rate_limit_gives_up_without_blocklisting(self):
-        with patch.object(sync.session, "post", return_value=_Res(429, {"Retry-After": "3600"})) as post:
-            urls = sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
-        self.assertEqual(urls, [])
+        with patch.object(sync.session, "post", return_value=_Res(429, {"Retry-After": "3600"})) as post, \
+                self.assertRaisesRegex(OutputFailed, "HTTP 429"):
+            sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
         self.assertEqual(post.call_count, sync.RATE_LIMIT_RETRIES + 1)
         self.assertEqual(blocklist.load_blocklist(), set())  # retried on the next run
         waits = [c.args[0] for c in self.sleep.call_args_list if c.args[0] != sync.SYNC_DELAY_SECONDS]
         self.assertEqual(waits, [sync.RATE_LIMIT_MAX_WAIT] * sync.RATE_LIMIT_RETRIES)  # not the hour Notion asked for
 
     def test_server_errors_are_not_retried(self):
-        with patch.object(sync.session, "post", return_value=_Res(500)) as post:
+        with patch.object(sync.session, "post", return_value=_Res(500)) as post, self.assertRaises(OutputFailed):
             sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
         self.assertEqual(post.call_count, 1)  # a 5xx may have created the page; repeating could duplicate it
 
@@ -119,9 +120,10 @@ class OptionalPropertyTests(_Base):
         self.assertIn("Originally Posted", self.err.getvalue())
 
     def test_other_bad_payloads_are_not_retried(self):
-        with patch.object(sync.session, "post", return_value=_Res(400, text='{"message":"Link is not a url"}')) as post:
-            urls = sync.sync_jobs_to_notion([match(1, posted="2026-12-01")], database_id="db", min_score=80)
-        self.assertEqual((urls, post.call_count), ([], 1))
+        with patch.object(sync.session, "post", return_value=_Res(400, text='{"message":"Link is not a url"}')) as post, \
+                self.assertRaisesRegex(OutputFailed, "HTTP 400"):
+            sync.sync_jobs_to_notion([match(1, posted="2026-12-01")], database_id="db", min_score=80)
+        self.assertEqual(post.call_count, 1)
 
     def test_the_optional_column_is_sent_when_the_database_has_it(self):
         props = sync._build_notion_payload(match(1, posted="2026-12-01T10:00:00"), "db")["properties"]
@@ -196,8 +198,35 @@ class SummaryBlockTests(_Base):
                 self.assertEqual(len(urls), 1)
                 self.assertEqual(load_json(self.config)["notion"]["summary_block_id"], "old-block")
 
+    def test_a_refused_integration_is_a_failed_output(self):
+        # Unlike a 502, a revoked token fails the same way on every run until someone fixes it
+        with self.assertRaisesRegex(OutputFailed, "update the run summary.*check NOTION_TOKEN"):
+            self.run_summary(_Res(401))
+
+    def test_a_refusal_before_the_first_block_exists_is_a_failed_output_too(self):
+        atomic_write_json(self.config, {"notion": {"summary_page_id": "page"}})
+        with patch.object(sync.session, "patch", return_value=_Res(404)), \
+                self.assertRaisesRegex(OutputFailed, "create the run summary.*shared with the integration"):
+            sync.log_run_summary_to_notion(self.RESULTS, [], min_score=80, history=[])
+
+
+class ParentPageTests(unittest.TestCase):
+    def test_a_refused_database_is_a_failure_and_one_outside_a_page_is_not(self):
+        with patch.object(sync.session, "get", return_value=_Res(401)), self.assertRaises(OutputFailed):
+            sync._database_parent_page("db", {})
+        top_level = _Res(200, payload={"parent": {"type": "workspace", "workspace": True}})
+        with patch.object(sync.session, "get", return_value=top_level):
+            self.assertIsNone(sync._database_parent_page("db", {}))
+
 
 class SyncErrorTests(_Base):
+    def test_a_rejected_token_is_a_failed_output(self):
+        # It used to return [], so the run ended "Successfully synced 0" with exit code 0
+        with patch.object(sync.session, "post", return_value=_Res(401, text="API token is invalid.")), \
+                self.assertRaisesRegex(OutputFailed, r"none of the 2 role\(s\).*HTTP 401, check NOTION_TOKEN"):
+            sync.sync_jobs_to_notion([match(1), match(2)], database_id="db", min_score=80)
+        self.assertEqual(blocklist.load_blocklist(), set())
+
     def test_a_failed_page_is_reported_and_the_rest_still_sync(self):
         replies = [sync.requests.Timeout("slow"), sync.requests.ConnectionError("reset"), _Res(503, text="busy"),
                    _Res(200)]
@@ -222,9 +251,13 @@ class PendingPageTests(_Base):
     URL = "https://example.com/jobs/1"
 
     def sync(self, jobs, replies, **kwargs):
-        """Run one sync against `replies` (in order); returns (synced URLs, [(endpoint, body), ...])."""
+        """Run one sync against `replies` (in order); returns (synced URLs, [(endpoint, body), ...]), with no URLs
+        when the sync reports that Notion confirmed none of the jobs."""
         with patch.object(sync.session, "post", side_effect=list(replies)) as post:
-            urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80, **kwargs)
+            try:
+                urls = sync.sync_jobs_to_notion(jobs, database_id="db", min_score=80, **kwargs)
+            except OutputFailed:
+                urls = []
         return urls, [(c.args[0].removeprefix(sync.NOTION_API), c.kwargs["json"]) for c in post.call_args_list]
 
     def test_a_timeout_leaves_the_job_pending_and_not_blocklisted(self):
@@ -355,8 +388,9 @@ class PendingPageTests(_Base):
     def test_a_refused_page_is_not_pending(self):
         # Notion answered, so no page exists: the next run creates it without a lookup
         for status in (400, 401, 404, 409, 429):
-            with self.subTest(status=status), patch.object(sync.session, "post", return_value=_Res(status)):
-                sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
+            with self.subTest(status=status):
+                with patch.object(sync.session, "post", return_value=_Res(status)), self.assertRaises(OutputFailed):
+                    sync.sync_jobs_to_notion([match(1)], database_id="db", min_score=80)
                 self.assertEqual(sync.load_pending(), {})
 
     def test_an_error_on_the_retry_without_the_optional_column_is_pending_too(self):
@@ -567,7 +601,7 @@ class PerCompanyCapTests(_Base):
 
     def test_failed_sync_leaves_the_held_back_roles_open(self):
         with patch.object(sync.session, "post", return_value=_Res(500)), \
-                patch.object(blocklist, "MAX_ROLES_PER_RUN", 1):
+                patch.object(blocklist, "MAX_ROLES_PER_RUN", 1), self.assertRaises(OutputFailed):
             sync.sync_jobs_to_notion(self.BATCH, database_id="db", min_score=80)
         self.assertEqual(blocklist.load_blocklist(), set())
 
@@ -713,7 +747,9 @@ class NewMatchNotificationTests(_Base):
 class OutputLedgerRunTests(_Base):
     """pipeline.run with the .txt export and Notion both on: each output writes a role once."""
 
-    def run_once(self, txt_path, notion_status):
+    def run_once(self, txt_path, notion_status, exit_code=0):
+        """Run the pipeline on one match and check its exit code; returns how many pages it tried to create."""
+        self.results = {"top_matches": [match(1)]}
         args = run_pipeline.parse_args(["--skip-fetch", "--skip-scrape", "--no-llm-review", "--no-notify",
                                         "--no-html", "--no-notion-log", "--no-obsidian", "--min-score", "80",
                                         "--txt-output", txt_path])
@@ -722,18 +758,25 @@ class OutputLedgerRunTests(_Base):
         def post(url, **kwargs):  # the lookup of a page left unconfirmed by the 503 finds nothing
             return _Res(200, payload={"results": []}) if url.endswith("/query") else _Res(notion_status)
 
-        with patch.object(run_pipeline, "evaluate_jobs", return_value={"top_matches": [match(1)]}), \
+        with patch.object(run_pipeline, "evaluate_jobs", return_value=self.results), \
                 patch.object(run_pipeline, "DEFAULT_DB_ID", "db"), \
                 patch.object(run_pipeline, "sync_jobs_to_notion", notion), \
                 patch.object(run_pipeline, "resolve_direct_links", return_value=0), \
                 patch.object(sync.session, "post", side_effect=post) as posts:
-            run_pipeline.run(args)
+            try:
+                run_pipeline.run(args)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        self.assertEqual(code, exit_code)
         return sum(c.args[0].endswith("/pages") for c in posts.call_args_list)
 
     def test_notion_failure_is_retried_without_appending_the_txt_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             txt = os.path.join(tmp, "matches.txt")
-            self.assertEqual(self.run_once(txt, 503), 1)
+            self.assertEqual(self.run_once(txt, 503, exit_code=1), 1)
+            [failure] = self.results["output_failures"]
+            self.assertIn("HTTP 503", failure)
             self.assertEqual(blocklist.load_blocklist(), set())
             self.assertEqual(self.run_once(txt, 200), 1)  # Notion retries it
             self.assertEqual(blocklist.load_blocklist(), {"https://example.com/jobs/1"})
