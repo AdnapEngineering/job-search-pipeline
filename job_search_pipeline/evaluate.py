@@ -31,6 +31,7 @@ from job_search_pipeline.sources.filter import (
     US_PATTERN,
     is_abroad,
     is_local_metro,
+    is_only_abroad,
     is_recent,
     is_remote,
     names_foreign_place,
@@ -754,6 +755,9 @@ _TITLE_BRACKET_RE = re.compile(r'[(\[]([^)\]]*)[)\]]')
 
 def _location_reject_reason(job, title, loc):
     """Non-allowed country in location/title, or a named location that is neither remote nor local metro."""
+    employer = job.get('employer_location') or ''
+    if is_only_abroad(employer):
+        return f'the employer\'s own posting gives its location as "{employer}", not the home country'
     foreign = FOREIGN_RE.search(loc) or FOREIGN_RE.search(title)
     if foreign and not names_home_country(loc):
         return f'names "{foreign.group(0)}" (location.foreign_places) and not the home country'
@@ -1260,6 +1264,7 @@ def evaluate_jobs(input_path, output_path=None):
             "company": company.title(),
             "title": j.get("title") or "Unknown Role",
             "location": j.get("location") or "Not specified",
+            "employer_location": j.get("employer_location") or "",
             "stack": ", ".join(j.get("stack_detected", []))[:40],
             "reason": res["reason"],
             "score": res["score"],

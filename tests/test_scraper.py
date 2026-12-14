@@ -278,6 +278,47 @@ class FetchJdTests(unittest.TestCase):
         desc, _ = self.fetch("https://jobs.ashbyhq.com/acme/abc-123", {api: _RoutedResponse(payload=payload)})
         self.assertIn("design team", desc)
 
+    def locate(self, job, routes):
+        session = _RoutedSession(routes)
+
+        async def run():
+            return await bs.add_employer_locations(asyncio.Semaphore(5), session, [job])
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            found = asyncio.run(run())
+        return found, session.requested
+
+    def test_job_board_rows_get_the_location_of_the_greenhouse_posting_they_link_to(self):
+        api = "https://boards-api.greenhouse.io/v1/boards/{}"
+        job = {"ats": "Indeed", "company": "Amplemarket",
+               "url": "https://job-boards.eu.greenhouse.io/amplemarket/jobs/4488062101"}
+        route = api.format("amplemarket/jobs/4488062101")
+        found, _ = self.locate(job, {route: _RoutedResponse(payload={"location": {"name": "Remote, EMEA/LATAM"}})})
+        self.assertEqual((found, job["employer_location"]), (1, "Remote, EMEA/LATAM"))
+        self.assertEqual(self.locate(job, {}), (0, []))  # read once, then kept
+
+        # A career site's gh_jid link names no board, so it comes from the company name
+        job = {"ats": "Glassdoor", "company": "Elastic", "url": "https://jobs.elastic.co/jobs?gh_jid=8245848"}
+        self.locate(job, {api.format("elastic/jobs/8245848"): _RoutedResponse(payload={"location": {"name": "Spain"}})})
+        self.assertEqual(job["employer_location"], "Spain")
+
+    def test_job_board_rows_get_the_location_of_lever_and_ashby_postings(self):
+        lever = {"ats": "Indeed", "url": "https://jobs.lever.co/acme/abc-123"}
+        self.locate(lever, {"https://api.lever.co/v0/postings/acme/abc-123": _RoutedResponse(
+            payload={"categories": {"location": "Berlin"}, "workplaceType": "remote"})})
+        self.assertEqual(lever["employer_location"], "Berlin (remote)")
+        ashby = {"ats": "Indeed", "url": "https://jobs.ashbyhq.com/acme/ABC-123"}
+        self.locate(ashby, {"https://api.ashbyhq.com/posting-api/job-board/acme": _RoutedResponse(
+            payload={"jobs": [{"id": "other", "location": "Paris"}, {"id": "abc-123", "location": "Canada"}]})})
+        self.assertEqual(ashby["employer_location"], "Canada")
+
+    def test_employer_location_is_left_unset_when_unreadable_and_not_asked_for_ats_rows(self):
+        job = {"ats": "Indeed", "company": "Acme", "url": "https://boards.greenhouse.io/acme/jobs/1"}
+        self.assertEqual(self.locate(job, {})[0], 0)
+        self.assertNotIn("employer_location", job)  # so the next run tries again
+        for other in ({"ats": "Greenhouse", "url": job["url"]}, {"ats": "Indeed", "url": "https://acme.com/jobs/1"}):
+            self.assertEqual(self.locate(other, {}), (0, []))
+
     def test_unknown_site_falls_back_to_the_page(self):
         url = "https://careers.acme.com/jobs/42"
         desc, requested = self.fetch(url, {url: _RoutedResponse(text="<div class='description'>" + LONG_JD + "</div>")})

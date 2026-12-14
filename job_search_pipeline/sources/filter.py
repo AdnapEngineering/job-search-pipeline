@@ -88,6 +88,15 @@ def is_abroad(loc):
     return bool(FOREIGN_CITY_RE.search(loc)) and not (
         names_home_country(loc) or _US_STATE_RE.search(loc) or is_local_metro(loc))
 
+
+def is_only_abroad(loc):
+    """is_abroad for an employer's own list of locations, which can mix countries: one US place in the list ("London;
+    New York, NY") keeps the role."""
+    loc = (loc or '').lower()
+    return is_abroad(loc) and not any(
+        (_US_STATE_RE.search(part) or is_local_metro(part)) and not is_abroad(part)
+        for part in re.split(r'[;/|]', loc))
+
 _EXCLUDE_TECH_PATTERNS = compile_regex_list(_TITLES_CFG["exclude_tech_patterns"])
 
 _STRONG_TARGET_LIST = _TITLES_CFG["strong_target_patterns"]
