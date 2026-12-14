@@ -13,6 +13,7 @@ from job_search_pipeline.core.blocklist import (
     also_open_text,
     applied_company,
     applied_note,
+    display_company,
     job_keys,
     load_applied_companies,
     record_applied_companies,
@@ -27,6 +28,7 @@ from job_search_pipeline.core.config import (
     load_json,
     load_state,
 )
+from job_search_pipeline.core.errors import OutputFailed
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.urls import normalize_url
@@ -99,7 +101,7 @@ def _build_notion_payload(job: dict, database_id: str, optional: bool = True) ->
                                  job.get("direct_link_note")]))
 
     properties = {
-        "Company & Stage": {"title": [{"text": {"content": (job.get("company") or "Unknown").title()}}]},
+        "Company & Stage": {"title": [{"text": {"content": display_company(job.get("company"))}}]},
         "Role Title & Compensation": _rich_text(job.get("title") or "Unknown Role"),
         "Location": _rich_text(job.get("location") or "Remote"),
         "Why It Matches": _rich_text(why[:RICH_TEXT_MAX]),
@@ -248,6 +250,19 @@ def harvest_applied_companies(database_id, headers):
 SINK = "notion"
 
 
+def _http_problem(res):
+    """The reply's status ("HTTP 503"), with what to check when Notion refuses the integration itself."""
+    hint = {401: "check NOTION_TOKEN", 403: "check the integration's permissions",
+            404: "check that the page is shared with the integration"}.get(res.status_code)
+    return f"HTTP {res.status_code}" + (f", {hint}" if hint else "")
+
+
+def _raise_if_refused(res, what):
+    """OutputFailed when Notion refuses the integration: every later run would fail the same way until it is fixed."""
+    if res.status_code in (401, 403, 404):
+        raise OutputFailed(f"could not {what} ({_http_problem(res)})")
+
+
 def _missing_optional_property(res):
     """True when Notion refused a page because the database lacks one of the OPTIONAL_NOTION_PROPERTIES."""
     return res.status_code == 400 and any(name in (res.text or "") for name in OPTIONAL_NOTION_PROPERTIES)
@@ -259,7 +274,9 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
     `active_sinks` (this run's outputs) it is blocklisted once they have it too.
 
     A job whose last attempt ended without an answer is first looked up by its Link. If the page is there, it
-    is recorded and its URL returned as well; if the lookup fails, the job waits for the next run."""
+    is recorded and its URL returned as well; if the lookup fails, the job waits for the next run.
+
+    Raises OutputFailed when Notion confirmed none of the qualified jobs."""
     if not database_id:
         log.warning("Skipping Notion sync: no Notion database_id configured.")
         return []
@@ -281,10 +298,11 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
     created, confirmed = [], []
     total = len(candidates)
     pending = _prune_pending()
+    problem = ""  # why the last job that didn't reach Notion didn't
     optional = True  # dropped for the rest of the run once the database turns out not to have them
 
     for idx, job in enumerate(candidates, 1):
-        company = (job.get("company") or "Unknown").title()
+        company = display_company(job.get("company"))
         title = job.get("title") or "Unknown Role"
         prefix = f"[{idx}/{total}]"
         if key := _pending_key(job, pending):
@@ -293,6 +311,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
             time.sleep(SYNC_DELAY_SECONDS)
             if found is None:
                 log.warning(f"{prefix} Could not check whether {company} is already in Notion; trying again next run.")
+                problem = "a page left unconfirmed by an earlier run could not be looked up"
                 continue
             if found:
                 confirmed.append(job)
@@ -314,21 +333,27 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
                 print(f"{prefix} Synced: {company} - {title} ({job.get('score', 0)}%)")
             elif res.status_code == 400:
                 log.warning(f"{prefix} Bad payload for {company}: {res.text}")
+                problem = "HTTP 400, a payload Notion does not accept"
             else:
+                problem = _http_problem(res)
                 if res.status_code >= 500:  # unlike a 4xx, the page may have been created before the error
                     _remember_pending(job)
                 log.warning(f"{prefix} Failed to sync {company} ({res.status_code}): {res.text}")
         except requests.Timeout:
             _remember_pending(job)
             log.warning(f"{prefix} Timeout syncing {company}; skipping.")
+            problem = "no reply from Notion"
         except requests.RequestException as e:  # dropped connection or a reply cut short
             _remember_pending(job)
             log.warning(f"{prefix} Request error on {company}: {e}")
+            problem = type(e).__name__
 
         time.sleep(SYNC_DELAY_SECONDS)
 
     print(f"Notion sync complete: {len(created)}/{total} jobs successfully created."
           + (f" {len(confirmed)} more confirmed from an earlier run." if confirmed else ""))
+    if not created and not confirmed:
+        raise OutputFailed(f"none of the {total} role(s) was confirmed in Notion; the last problem: {problem}")
     return [job["url"] for job in created + confirmed]
 
 
@@ -365,7 +390,7 @@ def _role_line(entry: dict, suffix: str) -> list[dict]:
     """'• Company — Title' (linked when the entry has an http URL) followed by `suffix`."""
     url = entry.get("url", "")
     link = {"url": url} if url and url.startswith("http") else None
-    company = (entry.get("company") or "Unknown").title()
+    company = display_company(entry.get("company"))
     label = _text(f"{company} — {entry.get('title') or 'Role'}", bold=True, underline=bool(link))
     label["text"]["link"] = link
     return [_text("• "), label, _text(suffix)]
@@ -423,7 +448,7 @@ def _build_summary_rich_text(eval_results, synced_urls, min_score=65, history=No
         shown = ai_skipped[:4]
         rich_text.append(_text(f"🚫 Filtered by AI Review ({len(ai_skipped)}):\n", bold=True, color="gray"))
         for sk in shown:
-            company = (sk.get("company") or "Unknown").title()
+            company = display_company(sk.get("company"))
             why = truncate_text(skip_reason(sk), 110)
             rich_text.append(_text(f"• {company} ({sk.get('title') or 'Role'}): {why}\n", color="gray"))
         if len(ai_skipped) > len(shown):
@@ -463,7 +488,8 @@ def _summary_block_gone(res) -> bool:
 
 def _update_summary_block(block_id, rich_text, headers) -> str:
     """'updated', 'gone' (the block was deleted, so a new one is needed) or 'failed' (a transient error:
-    creating a new block then would leave the old one on the page as a stale duplicate)."""
+    creating a new block then would leave the old one on the page as a stale duplicate). Raises OutputFailed when
+    Notion refuses the integration."""
     try:
         res = session.patch(f"{NOTION_API}/blocks/{block_id}", headers=headers,
                              json={"callout": {"rich_text": rich_text}}, timeout=REQUEST_TIMEOUT)
@@ -473,6 +499,7 @@ def _update_summary_block(block_id, rich_text, headers) -> str:
         if _summary_block_gone(res):
             log.warning(f"[Notion Log] Summary block {block_id} no longer exists ({res.status_code}). Re-creating it...")
             return "gone"
+        _raise_if_refused(res, "update the run summary")
         log.warning(f"[Notion Log] Could not update summary block {block_id} ({res.status_code}); "
                     "leaving it until the next run.")
     except requests.RequestException as e:
@@ -485,6 +512,7 @@ def _database_parent_page(database_id, headers):
         res = session.get(f"{NOTION_API}/databases/{database_id}", headers=headers, timeout=REQUEST_TIMEOUT)
         if res.status_code == 200:
             return res.json().get("parent", {}).get("page_id")
+        _raise_if_refused(res, "read the database for the run summary")
     except requests.RequestException as e:
         log.warning(f"[Notion Log] Could not fetch parent page for database {database_id}: {e}")
     return None
@@ -511,6 +539,7 @@ def _create_summary_block(parent_page_id, database_id, rich_text, headers):
             results = res.json().get("results", [])
             if results and results[0].get("id"):
                 return results[0]["id"]
+        _raise_if_refused(res, "create the run summary")
         log.warning(f"[Notion Log] Failed to create summary block ({res.status_code}): {res.text}")
     except requests.RequestException as e:
         log.warning(f"[Notion Log] Error creating summary block: {e}")
@@ -533,7 +562,8 @@ def _remember_summary_block(block_id):
 
 def log_run_summary_to_notion(eval_results, synced_urls, min_score=65, history=None):
     """Creates or updates the Callout run summary block on the parent page of the Job Prospects DB.
-    `history` is the previous runs from record_run; when None, this run is recorded here."""
+    `history` is the previous runs from record_run; when None, this run is recorded here. Returns the block's id, or
+    None after an error the next run may not meet; raises OutputFailed when Notion refuses the integration."""
     if not DEFAULT_DB_ID:
         return None
     headers = notion_headers()
@@ -576,6 +606,9 @@ if __name__ == "__main__":
 
     score_thresh = int(sys.argv[2]) if len(sys.argv) > 2 else 75
     jobs = data.get("top_matches", data) if isinstance(data, dict) else data
-    created = sync_jobs_to_notion(jobs, min_score=score_thresh)
+    try:
+        created = sync_jobs_to_notion(jobs, min_score=score_thresh)
+    except OutputFailed as e:
+        sys.exit(f"Notion sync failed: {e}")
     if isinstance(data, dict):
         log_run_summary_to_notion(data, created, min_score=score_thresh)

@@ -17,6 +17,8 @@ class SalaryTests(unittest.TestCase):
             "$150K - $210K": (150000, 210000),
             "Salary $140,000 to $180,000 plus equity": (140000, 180000),
             "$150k": (150000, 150000),
+            "$150k - 210": (150000, 210000),       # ...whichever end it is on
+            "$120,000 - 150k": (120000, 150000),
         }.items():
             with self.subTest(text=text):
                 self.assertEqual(jb.parse_usd_salary(text), {"min": want[0], "max": want[1]})
@@ -243,6 +245,7 @@ class RemoteOkTests(unittest.TestCase):
         self.assertEqual(jobs["Acme"]["salary"], {"min": 150000, "max": 190000})
         self.assertEqual(jobs["Acme"]["location"], "Remote - USA")
         self.assertEqual((jobs["Hooli"]["salary"], jobs["Hooli"]["location"]), (None, "Remote"))
+        self.assertIsNone(self.fetch([self.item("Zero", salary_min="0", salary_max="0")])["Zero"]["salary"])
         self.assertEqual(jobs["Acme"]["description_full"].strip(), "React and TypeScript.")
 
     def test_stale_foreign_and_linkless_posts_are_dropped(self):
@@ -299,6 +302,29 @@ class BoardIsolationTests(unittest.TestCase):
         self.assertEqual([j["title"] for j in jobs], ["Senior Frontend Engineer"])
         self.assertEqual(stats, {"kept": 1, "error": "HTTP Error 429"})
 
+    def test_a_mostly_unreadable_himalayas_page_keeps_the_postings_it_could_read(self):
+        odd = {**hima("Senior Frontend Engineer"), "title": {"text": "Senior Frontend Engineer"}}
+        with self.assertLogs(jb.log, "WARNING"):
+            jobs, stats = self.fetch_one("himalayas", lambda: jb.fetch_himalayas(["a"]), HIMALAYAS_PAUSE_SECONDS=0,
+                                         get_json=lambda url: {"jobs": [hima("Senior Frontend Engineer"), odd, odd]})
+        self.assertEqual([j["title"] for j in jobs], ["Senior Frontend Engineer"])
+        self.assertEqual(stats["kept"], 1)
+        self.assertIn("strip", stats["error"])
+
+    def test_a_mostly_unreadable_wwr_feed_keeps_the_postings_it_could_read(self):
+        feed = f"<rss><channel>{''.join(wwr_item(f'{c}: Senior Frontend Engineer') for c in ('Acme', 'Odd', 'Odd'))}</channel></rss>"
+        real = jb._wwr_job
+
+        def convert(item):
+            if item.findtext("title").startswith("Odd"):
+                raise TypeError("odd item")
+            return real(item)
+        with self.assertLogs(jb.log, "WARNING"):
+            jobs, stats = self.fetch_one("wwr", jb.fetch_wwr, get_text=lambda url: feed, WWR_FEEDS=["feed"],
+                                         _wwr_job=convert)
+        self.assertEqual([j["company"] for j in jobs], ["Acme"])
+        self.assertEqual(stats, {"kept": 1, "error": "odd item"})
+
     def test_every_failed_wwr_feed_is_reported(self):
         def down(url):
             raise OSError(f"{url} is down")
@@ -313,6 +339,25 @@ class BoardIsolationTests(unittest.TestCase):
         feeds = {"https://w/bad.rss": "<rss><cut off", "https://w/good.rss": good}
         jobs, stats = self.fetch_one("wwr", jb.fetch_wwr, get_text=lambda url: feeds[url], WWR_FEEDS=list(feeds))
         self.assertEqual([j["company"] for j in jobs], ["Acme"])
+        self.assertEqual(stats["kept"], 1)
+        self.assertTrue(stats["error"])
+
+    def test_an_odd_posting_is_skipped_without_costing_the_board_its_others(self):
+        odd = {"position": "Senior Frontend Engineer", "company": "Odd", "date": _iso(), "location": ["US"]}
+        good = [{"position": "Senior Frontend Engineer", "company": c, "date": _iso(), "url": f"https://r/{c}"}
+                for c in ("Acme", "Hooli")]
+        with self.assertLogs(jb.log, "WARNING") as logged:
+            jobs, stats = self.fetch_one("remoteok", jb.fetch_remoteok, get_json=lambda url: [odd, *good])
+        self.assertEqual([j["company"] for j in jobs], ["Acme", "Hooli"])
+        self.assertEqual(stats, {"kept": 2})
+        self.assertIn("skipped 1 of 3", logged.output[0])
+
+    def test_a_board_whose_format_changed_is_reported_as_failed(self):
+        items = [{"position": "Senior Frontend Engineer", "company": c, "date": _iso(), "url": f"https://r/{c}",
+                  "location": ["US"] if c != "Acme" else ""} for c in ("Acme", "Hooli", "Initech")]
+        with self.assertLogs(jb.log, "WARNING"):
+            jobs, stats = self.fetch_one("remoteok", jb.fetch_remoteok, get_json=lambda url: items)
+        self.assertEqual([j["company"] for j in jobs], ["Acme"])  # what could be read is kept
         self.assertEqual(stats["kept"], 1)
         self.assertTrue(stats["error"])
 

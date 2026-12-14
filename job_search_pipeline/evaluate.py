@@ -11,7 +11,7 @@ import re
 import sys
 from typing import NamedTuple
 
-from job_search_pipeline.core.blocklist import role_key
+from job_search_pipeline.core.blocklist import display_company, role_key
 from job_search_pipeline.core.config import (
     CFG,
     atomic_write_json,
@@ -469,14 +469,15 @@ _LANGUAGE_REQ_RE = re.compile(
     r'|\b(?:fluent|fluency|native|bilingual|proficien\w*)\b[^.\n]{0,30}\b' + _LANGS + r'\b'
 )
 
-_SPECIALTY_REJECT_RULES = []
-for rule in (_SKILLS_CFG.get("specialty_reject_rules") or []):
-    _SPECIALTY_REJECT_RULES.append({
+_SPECIALTY_REJECT_RULES = [
+    {
         "title_re": re.compile(rule["title_pattern"], re.IGNORECASE) if rule.get("title_pattern") else None,
         "yoe_re": re.compile(rule["jd_yoe_pattern"], re.IGNORECASE) if rule.get("jd_yoe_pattern") else None,
         "term_re": re.compile(rule["jd_term_pattern"], re.IGNORECASE) if rule.get("jd_term_pattern") else None,
         "min_mentions": int(rule.get("min_mentions", 3)),
-    })
+    }
+    for rule in (_SKILLS_CFG.get("specialty_reject_rules") or [])
+]
 
 _SENIOR_ROLE_YOE_RE = re.compile(r'\b(\d{1,2})\s*\+?\s*(?:years|yrs)\b[^.\n]{0,25}\b(?:senior|lead|staff)[- ]level\b')
 MAX_SENIOR_ROLE_YEARS = int(_EXP_CFG["max_senior_role_years"])
@@ -1238,7 +1239,7 @@ def evaluate_jobs(input_path, output_path=None):
             record_drop(drops, j, rejection)
             if rejection["rejected_by"] == "jd_logistics":
                 location_filtered.append({
-                    "company": str(j.get("company") or "Unknown").strip().title(),
+                    "company": display_company(j.get("company")),
                     "title": j.get("title") or "Unknown Role",
                     "score": rejection["score"],
                     "url": j.get("url", "#"),
@@ -1249,7 +1250,7 @@ def evaluate_jobs(input_path, output_path=None):
                 score, _ = score_breakdown(j)
                 if score >= STRONG_FLOOR:
                     title_near_misses.append({
-                        "company": str(j.get("company") or "Unknown").strip().title(),
+                        "company": display_company(j.get("company")),
                         "title": j.get("title") or "Unknown Role",
                         "score": score,
                         "url": j.get("url", "#"),
@@ -1261,7 +1262,7 @@ def evaluate_jobs(input_path, output_path=None):
         if company.lower() in _MISSING_COMPANY_VALUES:
             company = "Unknown"
         entry = {
-            "company": company.title(),
+            "company": display_company(company),
             "title": j.get("title") or "Unknown Role",
             "location": j.get("location") or "Not specified",
             "employer_location": j.get("employer_location") or "",

@@ -145,7 +145,7 @@ Prices are USD per million tokens, keyed by model name, by provider (so switchin
 
 Each ledger entry also has a `passes` object with separate calls, tokens and cost for `review` (Pass 2) and, when `triage_model` is set, `triage` (Pass 1), each priced at its own model's rates. Those entries also record `triage_model`. Budget estimates also use each pass's own average output, so short triage replies don't lower the estimate for a deep review.
 
-Caps go in `llm_review.budget`. A cap of `0` means no limit. Every cap defaults to `0` except `max_reviews_per_run`, which defaults to `30`, so a first AI-reviewed run cannot use up a subscription's quota at once (the rest are deferred to later runs). Set a `budget` object of your own to replace these defaults; any cap you leave out of it is `0`:
+Caps go in `llm_review.budget`. A cap of `0` means no limit. Every cap defaults to `0` except `max_reviews_per_run`, which defaults to `30`, so a first AI-reviewed run cannot use up a subscription's quota at once (the rest are deferred to later runs). Set a `budget` object of your own to replace these defaults; any cap you leave out of it is `0`. A cap that isn't a number (`"$5"`) stops the run before it fetches anything, rather than counting as no limit, and `--check` also points out misspelled cap names:
 
 | Key | Limit |
 | :--- | :--- |

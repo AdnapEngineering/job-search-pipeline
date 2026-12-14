@@ -12,6 +12,7 @@ import job_search_pipeline.commands.check as cs
 import job_search_pipeline.pipeline as run_pipeline
 from job_search_pipeline.core import blocklist
 from job_search_pipeline.core.config import atomic_write_json
+from job_search_pipeline.core.errors import OutputFailed
 from job_search_pipeline.outputs import obsidian
 
 
@@ -81,9 +82,23 @@ class NoteTests(_Base):
 
     def test_missing_vault_writes_nothing(self):
         missing = os.path.join(self.vault, "nope")
-        self.assertEqual(obsidian.sync_jobs_to_obsidian([match(1)], missing, min_score=80), [])
+        with self.assertRaisesRegex(OutputFailed, "does not exist"):
+            obsidian.sync_jobs_to_obsidian([match(1)], missing, min_score=80)
         self.assertFalse(os.path.exists(missing))
-        self.assertIn("does not exist", self.err.getvalue())
+
+    def test_a_vault_that_cannot_be_written_is_a_failed_output(self):
+        full = OSError("No space left on device")
+        with patch.object(obsidian, "_write_new", side_effect=full), \
+                self.assertRaisesRegex(OutputFailed, r"none of the 2 note\(s\).*No space left"):
+            obsidian.sync_jobs_to_obsidian([match(1), match(2)], self.vault, min_score=80)
+        self.assertEqual(blocklist.load_blocklist(), set())  # so both are tried again
+        with patch.object(obsidian, "atomic_write_text", side_effect=full), self.assertRaises(OutputFailed):
+            obsidian.log_run_summary_to_obsidian({"top_matches": []}, [], vault_path=self.vault, history=[])
+
+    def test_one_unwritable_note_keeps_the_others(self):
+        with patch.object(obsidian, "_write_new", side_effect=[OSError("name too long"), True]):
+            urls = obsidian.sync_jobs_to_obsidian([match(1), match(2)], self.vault, min_score=80)
+        self.assertEqual(urls, ["https://example.com/jobs/2"])
 
     def test_summary_note_is_rewritten_each_run(self):
         results = {"top_matches": [match(1)], "total_evaluated": 40, "ai_skipped": [], "manual_reviews": []}

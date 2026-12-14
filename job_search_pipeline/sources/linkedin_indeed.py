@@ -43,6 +43,7 @@ from job_search_pipeline.sources.filter import (
     MIN_SALARY,
     is_local_metro,
     is_valid_company,
+    jobspy_site,
     names_foreign_place,
 )
 
@@ -84,9 +85,7 @@ JOBSPY_SITE_LABELS = {
     "google": "Google Jobs",
 }
 JOBSPY_SITES = tuple(JOBSPY_SITE_LABELS)
-# Other spellings jobspy accepts for a site_name
-_SITE_ALIASES = {"ziprecruiter": "zip_recruiter", "zip recruiter": "zip_recruiter", "google_jobs": "google"}
-SEARCHES = [(_SITE_ALIASES.get(str(s[0]).lower(), str(s[0]).lower()), *s[1:]) for s in _SOURCES_CFG["searches"]]
+SEARCHES = [(jobspy_site(s[0]), *s[1:]) for s in _SOURCES_CFG["searches"]]
 # Sites that block bursts: pause between their queries, stop asking after the first block, then cool down
 THROTTLED_SITES = ("linkedin", "glassdoor", "zip_recruiter", "google")
 LINKEDIN_PAUSE_SECONDS = int(_SOURCES_CFG["linkedin_pause_seconds"])
@@ -410,12 +409,12 @@ def _display_location(raw_loc, evidence):
 
 
 def _salary_from_row(sal_min, sal_max):
+    """The posting's pay as {"min", "max"}, {"min"} alone when it gives no top ("From $120,000"), or None."""
     try:
         if pd.notna(sal_min) and pd.notna(sal_max):
             return {"min": int(float(sal_min)), "max": int(float(sal_max))}
         if pd.notna(sal_min):
-            v = int(float(sal_min))
-            return {"min": v, "max": v}
+            return {"min": int(float(sal_min))}
     except (TypeError, ValueError):
         pass
     return None
@@ -496,7 +495,7 @@ def _scrape_site(site, lookback_hours, terms):
         logger.addHandler(counter)
     budget = _DetailBudget(LI_MAX_DETAIL_FETCHES if site == "linkedin" else 0)
     finish_cache = _install_linkedin_details_cache(counter, budget=budget) if site == "linkedin" else (lambda: 0)
-    jobs, raw, failed, skipped, counts = [], 0, 0, 0, {}
+    jobs, raw, failed, skipped, counts, row_errors = [], 0, 0, 0, {}, []
     queries = [(loc, sfx, n, term) for s, loc, sfx, n in SEARCHES if s == site for term in terms]
     try:
         for i, (location, suffix, wanted, term) in enumerate(queries):
@@ -519,7 +518,11 @@ def _scrape_site(site, lookback_hours, terms):
             if df is not None:
                 raw += len(df)
                 for _, row in df.iterrows():
-                    job = _row_to_job(row, counts)
+                    try:
+                        job = _row_to_job(row, counts)
+                    except Exception as e:  # one odd row must not cost the site's others
+                        row_errors.append(e)
+                        job = _dropped(counts, "malformed")
                     if job:
                         jobs.append(job)
             # A block lasts well past this run, and every later query would spend ~2 minutes in jobspy's
@@ -541,7 +544,11 @@ def _scrape_site(site, lookback_hours, terms):
         for logger in loggers:
             logger.removeHandler(counter)
         cache_hits = finish_cache()
+    if row_errors:
+        log_failure(log, f"{site}: skipped {len(row_errors)} of {raw} rows it could not read; the first", row_errors[0])
     return jobs, {
+        # Most rows unreadable is not an odd row: the site's data or jobspy has changed
+        **({"error": f"{len(row_errors)} of {raw} rows could not be read"} if len(row_errors) * 2 > raw else {}),
         "raw": raw,
         "kept": len(jobs),
         "failed_queries": failed,
@@ -572,6 +579,15 @@ def _cooling_stats(site, until, terms):
     return [], {"raw": 0, "kept": 0, "cooldown_until": until.isoformat(), "cooldown_queries": queries}
 
 
+def _site_result(site, future):
+    """(jobs, stats) from a site's finished search. One that failed outright must not cost the other sites their rows."""
+    try:
+        return future.result()
+    except Exception as e:
+        log_failure(log, f"{site}: search failed", e)
+        return [], {"raw": 0, "kept": 0, "error": f"{type(e).__name__}: {e}"[:120]}
+
+
 def fetch_indeed_jobs(stats=None, terms=None):
     terms = terms or SEARCH_TERMS
     lookback_hours = LOOKBACK_DAYS * 24
@@ -586,11 +602,11 @@ def fetch_indeed_jobs(stats=None, terms=None):
     active = [site for site in sites if site not in cooling]
     with ThreadPoolExecutor(max_workers=max(1, len(active))) as pool:
         futures = {site: pool.submit(_scrape_site, site, lookback_hours, terms) for site in active}
-        results = {site: f.result() for site, f in futures.items()}
+        results = {site: _site_result(site, future) for site, future in futures.items()}
 
     state_before = dict(throttle_state)
     for site in active:
-        if site in THROTTLED_SITES:
+        if site in THROTTLED_SITES and "rate_limited" in results[site][1]:  # a search that crashed can't tell
             until = record_block_outcome(throttle_key(site), bool(results[site][1]["rate_limited"]), throttle_state)
             if until:
                 results[site][1]["cooldown_until"] = until.isoformat()
@@ -616,11 +632,11 @@ def fetch_indeed_jobs(stats=None, terms=None):
         print(f"  {site}: {site_stats['raw']} rows, {site_stats['kept']} passed filters"
               + (f", {site_stats['onsite_dropped']} dropped for a stated onsite requirement"
                  if site_stats.get('onsite_dropped') else "")
-              + (f", {site_stats['cached_details']} job pages from cache" if site_stats['cached_details'] else "")
+              + (f", {site_stats['cached_details']} job pages from cache" if site_stats.get('cached_details') else "")
               + (f", {site_stats['fetched_details']} fetched" if site_stats.get('fetched_details') else "")
               + (" (job-page cap reached)" if site_stats.get('detail_cap_reached') else "")
-              + (f", {site_stats['rate_limited']} rate-limited (429)" if site_stats['rate_limited'] else "")
-              + (f", {site_stats['failed_queries']} failed queries" if site_stats['failed_queries'] else "")
+              + (f", {site_stats['rate_limited']} rate-limited (429)" if site_stats.get('rate_limited') else "")
+              + (f", {site_stats['failed_queries']} failed queries" if site_stats.get('failed_queries') else "")
               + (f", {site_stats['skipped_queries']} queries skipped" if site_stats.get('skipped_queries') else ""))
 
     print(f"JobSpy: {len(scraped_jobs):,} unique postings after URL deduplication.")

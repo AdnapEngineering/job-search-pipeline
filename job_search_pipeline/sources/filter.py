@@ -133,6 +133,7 @@ SOURCE_STATS_PATH = get_path("source_stats")
 FILTERED_JOBS_PATH = get_path("filtered_jobs")
 FEED_CACHE_PATH = get_path("github_feed_cache")
 HTTP_TIMEOUT = aiohttp.ClientTimeout(total=30)
+CHUNK_ATTEMPTS = 2  # a chunk holds ~20k rows, and a slow connection times a few of them out
 
 UNSPECIFIED_LOCATIONS = {'', 'not specified', 'unspecified', 'n/a', 'none'}
 _TITLE_ONSITE_RE = re.compile(r'\b(hybrid|on-?site|in[- ]office)\b')
@@ -229,7 +230,8 @@ def is_valid_salary(job):
         return True
     # Only a posting's own band counts. The feed's p25/median/p75/n figures are market estimates for the job title
     # (unrelated companies share the same numbers), so they say nothing about what this posting pays.
-    top_band = (job.get('salary') or {}).get('max')
+    salary = job.get('salary')
+    top_band = salary.get('max') if isinstance(salary, dict) else None
     if top_band is None:
         return True  # unverified is okay at this stage
 
@@ -262,6 +264,7 @@ PREFILTER_RULES = {
     "salary": "Top of pay band under compensation.min_salary",
     "keyword_score": "No target-title or skill signal (LinkedIn/Indeed keyword gate)",
     "closed": "LinkedIn job page says it is no longer accepting applications",
+    "malformed": "Row the filters could not read",
 }
 
 
@@ -292,21 +295,19 @@ def _index_rank(job):
     return 2 if is_valid_location(loc, job.get('remote') is True) else 1
 
 
-def _ats_index_rows(jobs):
-    """(role key, URL, first_seen, location rank) for every ATS posting with a target title, at any age. One abroad is
-    left out: a US role re-pointed at its Bangalore twin would be applied to, and blocklisted, under the wrong link.
-    Promoted aggregator reposts look new while the feed first saw the posting weeks ago,
+def _ats_index_row(job):
+    """(role key, URL, first_seen, location rank) for an ATS posting with a target title, at any age, else None. One
+    abroad is left out: a US role re-pointed at its Bangalore twin would be applied to, and blocklisted, under the
+    wrong link. Promoted aggregator reposts look new while the feed first saw the posting weeks ago,
     so the recency filter would otherwise drop the original ATS posting they should link to."""
-    rows = []
-    for j in jobs:
-        url = j.get('url')
-        title = j.get('title') or ''
-        if (url and j.get('first_seen') and _TARGET_PREFILTER_RE.search(title.lower())
-                and not is_aggregator_url(url) and is_valid_title(title) and is_valid_company(j.get('company'))):
-            key = role_key(j.get('company'), j.get('title'))
-            if key and (rank := _index_rank(j)):
-                rows.append((key, url, j['first_seen'], rank))
-    return rows
+    url = job.get('url')
+    title = job.get('title') or ''
+    if (url and job.get('first_seen') and _TARGET_PREFILTER_RE.search(title.lower())
+            and not is_aggregator_url(url) and is_valid_title(title) and is_valid_company(job.get('company'))):
+        key = role_key(job.get('company'), title)
+        if key and (rank := _index_rank(job)):
+            return key, url, job['first_seen'], rank
+    return None
 
 
 def build_ats_index(rows):
@@ -344,14 +345,34 @@ def link_ats_postings(jobs, ats_index):
 
 def _filter_chunk(data):
     jobs = json.loads(gzip.decompress(data))
-    kept, dropped = [], Counter()
+    kept, index_rows, dropped = [], [], Counter()
     for j in jobs:
-        reason = filter_reason(j)
+        try:
+            reason, index_row = filter_reason(j), _ats_index_row(j)
+        except (AttributeError, TypeError, ValueError):  # one odd row must not cost the chunk's other ~20k
+            dropped["malformed"] += 1
+            continue
+        if index_row:
+            index_rows.append(index_row)
         if reason is None:
             kept.append(j)
         else:
             dropped[reason] += 1
-    return len(jobs), kept, _ats_index_rows(jobs), dropped
+    if dropped["malformed"] * 2 > len(jobs):  # not an odd row: the feed's format has changed
+        raise ValueError(f"{dropped['malformed']} of {len(jobs)} rows could not be read")
+    return len(jobs), kept, index_rows, dropped
+
+
+async def _download(session, url):
+    """The body at `url`, asking again (CHUNK_ATTEMPTS in all) after a timeout or network error."""
+    for attempt in range(1, CHUNK_ATTEMPTS + 1):
+        try:
+            async with session.get(url, timeout=HTTP_TIMEOUT) as response:
+                response.raise_for_status()
+                return await response.read()
+        except (TimeoutError, aiohttp.ClientError):
+            if attempt == CHUNK_ATTEMPTS:
+                raise
 
 
 async def fetch_chunk(session, semaphore, url):
@@ -359,10 +380,7 @@ async def fetch_chunk(session, semaphore, url):
     Counter of drop reasons), or None when the download fails, so the full feed is never held in memory at once."""
     async with semaphore:
         try:
-            async with session.get(url, timeout=HTTP_TIMEOUT) as response:
-                response.raise_for_status()
-                data = await response.read()
-            return await asyncio.to_thread(_filter_chunk, data)
+            return await asyncio.to_thread(_filter_chunk, await _download(session, url))
         except Exception as e:
             log_failure(log, f"Failed to fetch {url}", e)
             return None
@@ -456,6 +474,16 @@ async def fetch_github_feed(stats):
     return filtered, ats_index
 
 
+# Other spellings jobspy accepts for a site_name
+_SITE_ALIASES = {"ziprecruiter": "zip_recruiter", "zip recruiter": "zip_recruiter", "google_jobs": "google"}
+
+
+def jobspy_site(name):
+    """A site named in sources.searches, as jobspy and source_stats.json spell it."""
+    name = str(name).lower()
+    return _SITE_ALIASES.get(name, name)
+
+
 def fetch_jobspy(stats):
     """LinkedIn/Indeed rows; a failure is recorded in stats instead of aborting the other sources."""
     try:
@@ -465,8 +493,7 @@ def fetch_jobspy(stats):
         return fetch_indeed_jobs(stats=stats)
     except Exception as e:
         log_failure(log, "JobSpy fetch failed", e)
-        searched = {s[0] for s in _SOURCES_CFG["searches"]} & {"linkedin", "indeed", "glassdoor"}
-        for site in sorted(searched) or ["indeed"]:
+        for site in sorted({jobspy_site(s[0]) for s in _SOURCES_CFG["searches"]}):
             stats[site] = {"raw": 0, "kept": 0, "error": str(e)[:120]}
         return []
 
@@ -514,11 +541,15 @@ def merge_with_existing(fresh_jobs, ats_index, blocked_urls):
             seen_urls.add(u)
     print(f"New jobs after deduplication: {len(new_jobs)}")
 
-    merged = [j for j in existing_jobs + new_jobs
+    by_url = {}  # the first of each URL: re-pointing can give a saved row the URL of another one
+    for j in existing_jobs + new_jobs:
+        by_url.setdefault(normalize_url(j.get("url", "")), j)
+    merged = [j for url, j in by_url.items()
               if is_web_url(j.get("url"))
-              and normalize_url(j.get("url", "")) not in blocked_urls
+              and url not in blocked_urls
               and is_recent(j.get("first_seen"))
-              and is_valid_company(j.get("company"))]
+              and is_valid_company(j.get("company"))
+              and is_valid_salary(j)]
     before = len(merged)
     merged = prefer_ats_postings(merged)
     if before > len(merged):
@@ -533,9 +564,8 @@ async def main():
     if _SOURCES_CFG["github_feed_enabled"]:
         try:
             filtered, ats_index = await fetch_github_feed(stats)
-        except (TimeoutError, aiohttp.ClientError, ValueError, KeyError) as e:
-            # A down or malformed feed manifest must not cost the run its other sources
-            log.warning(f"GitHub feed fetch failed, continuing with the other sources: {type(e).__name__}: {e}")
+        except Exception as e:  # a down or malformed feed manifest must not cost the run its other sources
+            log_failure(log, "GitHub feed fetch failed, continuing with the other sources", e)
             stats["github_feed"] = {"fetched": 0, "kept": 0, "error": f"{type(e).__name__}: {e}"[:120]}
     filtered.extend(fetch_watched(stats))
     if _SOURCES_CFG["jobspy_enabled"]:

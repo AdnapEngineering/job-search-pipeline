@@ -150,6 +150,15 @@ class SalaryTests(unittest.TestCase):
             self.assertTrue(ff.is_valid_salary({"salary": None}))
             self.assertTrue(ff.is_valid_salary({"salary": {"min": 120000, "max": 160000}}))
             self.assertFalse(ff.is_valid_salary({"salary": {"min": 100000, "max": 140000}}))
+            self.assertTrue(ff.is_valid_salary({"salary": {"min": 100000}}))
+
+    def test_a_salary_that_is_not_a_band_is_unstated(self):
+        # Such a row is saved while min_salary is 0; raising the floor then crashed every fetch at the merge
+        saved = {"title": "Frontend Engineer", "company": "Acme", "url": "https://jobs.lever.co/acme/1",
+                 "first_seen": "2999-01-01T00:00:00+00:00", "salary": "100k"}
+        with unittest.mock.patch.object(ff, "MIN_SALARY", 150000.0), \
+                unittest.mock.patch.object(ff, "load_json", return_value=[saved]), unittest.mock.patch("sys.stdout"):
+            self.assertEqual(ff.merge_with_existing([], {}, set()), [saved])
 
 
 class TitleTests(unittest.TestCase):
@@ -317,7 +326,7 @@ class EmployerLinkTests(unittest.TestCase):
                  "company": "Acme", "location": loc, "first_seen": seen} for i, (loc, seen) in enumerate(postings, 1)]
         job = {"url": "https://www.glassdoor.com/job-listing/x", "title": "Senior Frontend Engineer (Remote)",
                "company": "Acme", "location": "Remote, USA"}
-        ff.link_ats_postings([job], ff.build_ats_index(ff._ats_index_rows(rows)))
+        ff.link_ats_postings([job], ff.build_ats_index(filter(None, map(ff._ats_index_row, rows))))
         return job["url"].rsplit("/", 1)[-1], job.get("posted")
 
     def test_an_eligible_posting_wins_over_a_newer_one_elsewhere(self):

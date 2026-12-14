@@ -18,7 +18,7 @@ def generate_markdown(result):
     ]
 
     for r in top_matches:
-        stack = r['stack'] if r['stack'] else 'None'
+        stack = r['stack'] or 'None'
         lines.append(
             f"| {_cell(r['company'])} | {_cell(r['title'])} | {_cell(r['location'])} | {_cell(stack)} "
             f"| {_cell(r['reason'])} | {r['score']}% | [Apply]({r['url']}) |"
@@ -61,7 +61,7 @@ def generate_markdown(result):
             "|---|---|---|---|---|"
         ])
         for r in location_filtered:
-            phrase = r['phrase'].replace('|', '/')[:140]
+            phrase = _cell(r['phrase'])[:140]
             lines.append(f"| {_cell(r['company'])} | {_cell(r['title'])} | {r['score']}% | \"{phrase}\" | [Apply]({r['url']}) |")
 
     near_misses = result.get("title_near_misses", [])
@@ -79,7 +79,7 @@ def generate_markdown(result):
                          f"| [Apply]({r['url']}) |")
         lines.extend(["", "</details>"])
 
-    funnel =[*result.get("prefilter_drops", []), *result.get("dropped_by_rule", [])]
+    funnel = [*result.get("prefilter_drops", []), *result.get("dropped_by_rule", [])]
     if funnel:
         lines.extend([
             "",

@@ -1,6 +1,7 @@
 """Stage 1: LinkedIn/Indeed remote evidence and stack detection, and surviving a feed outage."""
 import asyncio
 import contextlib
+import gzip
 import importlib
 import io
 import json
@@ -355,6 +356,17 @@ class JobspySiteTests(unittest.TestCase):
                        "description": "Fully remote in the US. Build React and TypeScript apps. " * 5}
                 self.assertEqual(fi._row_to_job(pd.Series(row))["ats"], label)
 
+    def test_a_posting_with_only_a_minimum_keeps_no_made_up_top(self):
+        # "From $120,000" was saved as a 120-120k band, which the merge then dropped under a 150k floor
+        row = {"site": "indeed", "job_url": "https://www.indeed.com/viewjob?jk=3", "title": "Frontend Engineer",
+               "company": "Acme", "location": "Remote", "is_remote": True, "min_amount": 120000.0,
+               "max_amount": float("nan"), "description": "Fully remote in the US. Build React and TypeScript apps."}
+        with patch.object(fi, "MIN_SALARY", 150000.0), patch.object(ff, "MIN_SALARY", 150000.0), \
+                patch.object(ff, "load_json", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            job = fi._row_to_job(pd.Series(row))
+            self.assertEqual(job["salary"], {"min": 120000})
+            self.assertEqual(ff.merge_with_existing([job], {}, set()), [job])
+
     def test_a_missing_location_is_not_shown_as_nan(self):
         row = {"site": "glassdoor", "job_url": "https://www.glassdoor.com/job-listing/j?jl=2", "title": "Frontend Engineer",
                "company": "Acme", "location": float("nan"), "is_remote": True,
@@ -388,7 +400,7 @@ class FeedOutageTests(unittest.TestCase):
 
     def test_manifest_failure_keeps_the_other_sources(self):
         for error in (json.JSONDecodeError("Expecting value", "", 0), aiohttp.ClientError("503"),
-                      TimeoutError()):
+                      TimeoutError(), AttributeError("'list' object has no attribute 'get'")):
             with self.subTest(error=type(error).__name__):
                 saved, stats, err = self.run_main(error)
                 self.assertEqual([j["url"] for j in saved], ["https://www.linkedin.com/jobs/view/42"])
@@ -406,6 +418,103 @@ class FeedOutageTests(unittest.TestCase):
             self.assertEqual(ff.fetch_jobspy(stats), [])
         self.assertEqual(sorted(stats), ["glassdoor", "linkedin"])
         self.assertEqual(stats["glassdoor"]["error"], "boom")
+
+    def test_a_jobspy_crash_is_recorded_under_the_name_the_reports_use(self):
+        stats = {}
+        with patch.dict(ff._SOURCES_CFG, {"searches": [["ZipRecruiter", "Remote", "", 10], ["Google", "Remote", "", 10]]}), \
+                patch("job_search_pipeline.sources.linkedin_indeed.fetch_indeed_jobs", side_effect=RuntimeError("boom")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            ff.fetch_jobspy(stats)
+        self.assertEqual(sorted(stats), ["google", "zip_recruiter"])
+
+
+class OddDataTests(unittest.TestCase):
+    """One row, site or download that fails costs only itself, while a source that changed format is still reported."""
+    ROW = {"title": "Frontend Engineer", "company": "Acme", "location": "Remote, US", "url": "https://jobs.lever.co/acme/1",
+           "first_seen": "2999-01-01T00:00:00+00:00"}
+
+    def chunk(self, *rows):
+        return ff._filter_chunk(gzip.compress(json.dumps(rows).encode()))
+
+    def test_an_unreadable_feed_row_is_counted_and_skipped(self):
+        for odd in (None, {**self.ROW, "company": 5}):
+            with self.subTest(odd=odd):
+                fetched, kept, index_rows, dropped = self.chunk(self.ROW, odd, self.ROW)
+                self.assertEqual((fetched, len(kept), dropped["malformed"]), (3, 2, 1))
+                self.assertEqual(len(index_rows), 2)
+        self.assertIn("malformed", ff.PREFILTER_RULES)  # so the summary can name it
+
+    def test_a_chunk_of_mostly_unreadable_rows_fails(self):
+        with self.assertRaisesRegex(ValueError, "2 of 3 rows"):
+            self.chunk(self.ROW, "a", "b")
+
+    def test_a_chunk_is_asked_for_again_after_a_timeout(self):
+        body = gzip.compress(json.dumps([self.ROW]).encode())
+
+        def fetch(*replies):
+            replies = list(replies)
+
+            class Reply:
+                async def __aenter__(self):
+                    if isinstance(reply := replies.pop(0), Exception):
+                        raise reply
+                    return SimpleNamespace(raise_for_status=lambda: None, read=lambda: asyncio.sleep(0, reply))
+
+                async def __aexit__(self, *exc):
+                    return False
+
+            async def run():
+                return await ff.fetch_chunk(SimpleNamespace(get=lambda url, timeout: Reply()), asyncio.Semaphore(1), "u")
+            return asyncio.run(run())
+        self.assertEqual(fetch(TimeoutError(), body)[0], 1)
+        with self.assertLogs(ff.log, "WARNING"):
+            self.assertIsNone(fetch(TimeoutError(), aiohttp.ClientError("503"), body))
+
+    def jobspy(self, site_rows):
+        """fetch_indeed_jobs over {site: rows, or the error its search dies with}."""
+        def scrape(site, *args):
+            if isinstance(rows := site_rows[site], Exception):
+                raise rows
+            with patch.object(fi, "scrape_jobs", return_value=pd.DataFrame(rows)):
+                return real(site, *args)
+        real, stats = fi._scrape_site, {}
+        with patch.object(fi, "SEARCHES", [(site, "Remote", "", 5) for site in site_rows]), \
+                patch.object(fi, "_scrape_site", scrape), patch.object(fi, "THROTTLED_SITES", ("glassdoor",)), \
+                patch.object(fi, "LINKEDIN_PAUSE_SECONDS", 0), patch.object(fi, "load_json", return_value={}), \
+                patch.object(fi, "atomic_write_json") as save, contextlib.redirect_stdout(io.StringIO()), \
+                self.assertLogs(fi.log, "WARNING") as logged:
+            jobs = fi.fetch_indeed_jobs(stats=stats, terms=["Engineer"])
+        return jobs, stats, logged.output, save
+
+    def test_one_crashed_site_keeps_the_other_sites_rows(self):
+        row = {"site": "indeed", "job_url": "https://www.indeed.com/viewjob?jk=1", "title": "Frontend Engineer",
+               "company": "Acme", "location": "Remote", "is_remote": True, "description": "Fully remote React role."}
+        jobs, stats, _, save = self.jobspy({"indeed": [row], "glassdoor": RuntimeError("bad cache")})
+        self.assertEqual([j["company"] for j in jobs], ["Acme"])
+        self.assertEqual((stats["glassdoor"]["kept"], stats["indeed"]["kept"]), (0, 1))
+        self.assertIn("bad cache", stats["glassdoor"]["error"])
+        save.assert_not_called()  # a crash says nothing about a block, so the cooldown state stays as it was
+
+    def test_one_odd_row_keeps_the_sites_others(self):
+        good = {"site": "indeed", "job_url": "https://www.indeed.com/viewjob?jk=1", "title": "Frontend Engineer",
+                "company": "Acme", "location": "Remote", "is_remote": True, "description": "Fully remote React role."}
+        rows = [{**good, "job_url": f"https://www.indeed.com/viewjob?jk={n}"} for n in range(3)]
+        real = fi._row_to_job
+
+        def fail_on(*bad):
+            def convert(row, counts=None):
+                if row["job_url"][-1] in bad:
+                    raise TypeError("odd row")
+                return real(row, counts)
+            return patch.object(fi, "_row_to_job", convert)
+        with fail_on("1"):
+            jobs, stats, logged, _ = self.jobspy({"indeed": rows})
+        self.assertEqual((len(jobs), stats["indeed"]["dropped"]), (2, {"malformed": 1}))
+        self.assertIn("skipped 1 of 3 rows", logged[0])
+        self.assertNotIn("error", stats["indeed"])
+        with fail_on("1", "2"):
+            _, stats, _, _ = self.jobspy({"indeed": rows})
+        self.assertEqual(stats["indeed"]["error"], "2 of 3 rows could not be read")
 
 
 class FeedCacheTests(unittest.TestCase):

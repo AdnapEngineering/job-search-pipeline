@@ -6,7 +6,6 @@ be given with --title / --location. The description is taken from the saved row,
 """
 import asyncio
 import re
-from urllib.parse import urlparse
 
 import aiohttp
 
@@ -17,7 +16,7 @@ from job_search_pipeline.core.blocklist import (
 )
 from job_search_pipeline.core.config import CFG, get_path, load_json
 from job_search_pipeline.core.descriptions import description_of
-from job_search_pipeline.core.urls import normalize_url
+from job_search_pipeline.core.urls import is_web_url, normalize_url, parse_url
 from job_search_pipeline.evaluate import (
     DROP_RULES,
     SECONDARY_FLOOR,
@@ -62,7 +61,7 @@ def find_saved(url):
 
 def company_from_url(url):
     """A best-effort company name: the board slug on an ATS host, else the site's name."""
-    parsed = urlparse(url)
+    parsed = parse_url(url)
     host = (parsed.hostname or "").lower()
     parts = [p for p in parsed.path.split("/") if p]
     if _SLUG_HOSTS.search(host) and parts and parts[0] not in ("embed", "job", "jobs", "j"):
@@ -113,13 +112,16 @@ def stage1_trace(job):
 
 
 def _salary_text(salary):
-    if not isinstance(salary, dict) or not any(salary.get(k) for k in ("max", "p90", "p75")):
-        return "no pay band in the feed"
-    return f"top of band {salary.get('max') or salary.get('p90') or salary.get('p75')}"
+    # The feed's p75/p90 are market estimates for the title, which is_valid_salary leaves out too
+    top = salary.get("max") if isinstance(salary, dict) else None
+    return f"top of band {top}" if top else "no pay band in the feed"
 
 
 def explain(url, title=None, company=None, location=None, rescrape=False, out=print):
     """Print the full trace for one posting. Returns 0, or 1 when the posting could not be built."""
+    if not is_web_url(url):
+        out(f"Not a posting URL: {url}")
+        return 1
     try:
         job, origin = build_job(url, title, company, location, rescrape)
     except (TimeoutError, aiohttp.ClientError, OSError) as e:

@@ -137,8 +137,8 @@ def page_data(eval_results, store, now, min_score, spend=None):
         "drops": _rows([*eval_results.get("prefilter_drops", []), *eval_results.get("dropped_by_rule", [])],
                        ("stage", "label", "count", "examples")),
         "sources": health.get("line", ""),
-        "warnings": ([eval_results["ai_review_skipped"]] if eval_results.get("ai_review_skipped") else [])
-                    + list(health.get("warnings", [])),
+        "warnings": [*([eval_results["ai_review_skipped"]] if eval_results.get("ai_review_skipped") else []),
+                     *eval_results.get("output_failures", []), *health.get("warnings", [])],
         "spend": spend or None,
     }
 
@@ -340,7 +340,11 @@ summary { cursor: pointer; font-weight: 600; }
     var d = new Date(iso); if (isNaN(d)) return iso || "";
     return d.toLocaleString(undefined, {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
   }
-  function title(s) { return String(s || "Unknown").replace(/\b\w/g, function (c) { return c.toUpperCase(); }); }
+  // Like display_company: only a name written all in lower case is capitalized
+  function title(s) {
+    s = String(s || "Unknown");
+    return s !== s.toLowerCase() ? s : s.replace(/(^|[^\w'\u2019])\w/g, function (c) { return c.toUpperCase(); });
+  }
   function tier(s) { return s >= D.min_score ? "s-strong" : s >= 65 ? "s-mid" : "s-low"; }
 
   document.getElementById("meta").textContent = "Updated " + when(D.generated) +

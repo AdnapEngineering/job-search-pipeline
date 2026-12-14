@@ -188,6 +188,15 @@ class ExplainTests(unittest.TestCase):
         self.assertIn("✓ jd_logistics", text)
         self.assertIn("Result: Secondary match at 55%; goes to the AI review", text)
 
+    def test_a_market_estimate_is_not_shown_as_the_postings_pay(self):
+        posting = job(salary={"p75": 90000, "p90": 99000})  # Stage 1 leaves these out, so the trace does too
+        self.assertIn("no pay band in the feed", self.run_explain([posting], posting["url"])[1])
+
+    def test_a_malformed_url_is_refused_with_a_message(self):
+        code, text = self.run_explain([], "https://[bad/x")
+        self.assertEqual(code, 1)
+        self.assertIn("Not a posting URL", text)
+
     def test_unseen_posting_is_scraped_with_overrides(self):
         async def fake_scrape(j):
             j["description_full"] = j["description_ai"] = FILLER

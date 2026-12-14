@@ -1,6 +1,10 @@
 """Stage 3: years-of-experience parsing, remote restrictions, stack credit and cross-company dedup."""
+import json
+import os
+import tempfile
 import unittest
 import unittest.mock
+from datetime import UTC, datetime
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
@@ -298,6 +302,20 @@ class DedupTests(unittest.TestCase):
         j = job(company, title, desc or self.JD)
         return {"company": company, "title": title, "score": score, "url": url or j["url"],
                 "posted": "2026-01-02", "jd_key": ev.jd_key(j)}
+
+    def test_a_companys_own_capitals_are_kept_and_a_slug_gets_some(self):
+        from job_search_pipeline.core.blocklist import display_company
+        for name, want in {"CoreWeave": "CoreWeave", "onX": "onX", "AECOM": "AECOM", "zetaglobal": "Zetaglobal",
+                           "pearl health": "Pearl Health", "mcdonald's": "Mcdonald's", " ": "Unknown",
+                           None: "Unknown"}.items():
+            with self.subTest(name=name):
+                self.assertEqual(display_company(name), want)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "enriched.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump([job("CoreWeave", "Frontend Engineer", self.JD, first_seen=datetime.now(UTC).isoformat())], f)
+            [entry] = ev.evaluate_jobs(path)["top_matches"]
+        self.assertEqual(entry["company"], "CoreWeave")
 
     def test_same_jd_and_title_under_another_company_name_is_one_role(self):
         out = ev._dedupe_by_role([
