@@ -4,6 +4,10 @@ Already-enriched jobs are skipped. Each posting is fetched from its ATS's public
 JSON API when one is recognized (Ashby, Lever, Greenhouse, BambooHR, Workday CXS),
 falling back to scraping the HTML page. Closed or expired postings are marked so
 later stages can drop them.
+
+Job-board rows (Indeed, Glassdoor and others) arrive with their description, so they are not fetched again. When one
+links straight to a Greenhouse, Lever or Ashby posting, only the location the employer gives there is read, since the
+board's own label can be missing or wrong.
 """
 import asyncio
 import html as html_lib
@@ -36,6 +40,12 @@ from job_search_pipeline.core.descriptions import (
 )
 from job_search_pipeline.core.http import HTML_HEADERS, JSON_HEADERS, log_failure
 from job_search_pipeline.core.log import setup_logging
+from job_search_pipeline.direct_links import (
+    ashby_location,
+    greenhouse_location,
+    lever_location,
+    slug_guesses,
+)
 
 log = logging.getLogger("job_search_pipeline.scrape")
 
@@ -455,6 +465,55 @@ async def _process_job_safely(semaphore, session, job):
         return job
 
 
+async def _employer_location(session, job):
+    """The location on the employer's own Greenhouse, Lever or Ashby posting that the job links to ('' when it gives
+    none), or None when the link is to another site or the posting can't be read."""
+    url = job.get('url') or ''
+    parsed = urlparse(url)
+    host, parts = parsed.netloc.lower(), _path_parts(parsed.path)
+    if 'ashbyhq.com' in host and len(parts) >= 2:
+        data = await _get_board_json(session, f'https://api.ashbyhq.com/posting-api/job-board/{parts[0]}')
+        for item in (data or {}).get('jobs') or []:
+            if isinstance(item, dict) and parts[1].lower() == str(item.get('id') or '').lower():
+                return ashby_location(item)
+        return None
+    if 'lever.co' in host and len(parts) >= 2:
+        data = await _get_json(session, f'https://api.lever.co/v0/postings/{parts[0]}/{parts[1]}')
+        return lever_location(data) if data else None
+    board, job_id = _greenhouse_board_and_job(url, parsed, '')
+    job_id = job_id or parse_qs(parsed.query).get('gh_jid', [None])[0]
+    if not job_id:
+        return None
+    # A career site's gh_jid link doesn't name the board. Job ids are unique across Greenhouse, so a guessed board
+    # that has this id is the right one.
+    boards = [board] if board else [slug for slug, _ in slug_guesses(job.get('company'), job.get('company_site'))]
+    for slug in boards:
+        data = await _get_json(session, f'https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}')
+        if data:
+            return greenhouse_location(data)
+    return None
+
+
+async def add_employer_locations(semaphore, session, jobs):
+    """Set `employer_location` on job-board rows that link to the employer's own posting; returns how many were read.
+    A row that was read before is skipped, and one that could not be read is tried again next run."""
+    async def add(job):
+        try:
+            async with semaphore:
+                location = await _employer_location(session, job)
+        except Exception as e:  # one odd URL or API reply must not cost the run its descriptions
+            log_failure(log, f"Could not read the employer's location for {job.get('url')}", e)
+            return False
+        if location is None:
+            return False
+        job['employer_location'] = location
+        return True
+
+    targets = [j for j in jobs if (j.get('ats') or '').lower() in _PRESCRAPED_ATS and 'employer_location' not in j
+               and description_of(j).status != EXPIRED]
+    return sum(await asyncio.gather(*(add(j) for j in targets)))
+
+
 def _load_enriched(output_file):
     """Previously enriched jobs worth keeping (complete or known-expired), keyed by URL."""
     keep = {}
@@ -485,17 +544,22 @@ async def main():
     async with aiohttp.ClientSession(connector=connector) as session:
         tasks = [_process_job_safely(semaphore, session, j) for j in jobs_to_scrape]
         new_enriched = await asyncio.gather(*tasks)
+        wanted = {j.get('url') for j in jobs}
+        located = await add_employer_locations(
+            semaphore, session, [j for j in existing_by_url.values() if j['url'] in wanted] + new_enriched)
 
     success_count = sum(
         1 for j in new_enriched
         if description_of(j).status == OK and len(j.get('description_ai', '')) > 100
     )
     print(f"Descriptions extracted: {success_count:,}/{len(jobs_to_scrape):,}")
+    if located:
+        print(f"Read the employer's own location for {located:,} job-board row(s).")
     if _api_failures:
         reasons = ", ".join(f"{why} x{n}" for why, n in sorted(_api_failure_reasons.items()))
         detail = ", ".join(f"{host} x{n}" for host, n in sorted(_api_failures.items()))
-        log.warning(f"{sum(_api_failures.values())} ATS API call(s) failed ({reasons}) and fell back to HTML "
-                    f"scraping: {detail}")
+        log.warning(f"{sum(_api_failures.values())} ATS API call(s) failed ({reasons}); descriptions fell back "
+                    f"to HTML scraping: {detail}")
 
     merged_by_url = {**existing_by_url, **{j['url']: j for j in new_enriched if j.get('url')}}
     seen = set()

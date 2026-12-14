@@ -131,6 +131,28 @@ def job(company, title, desc, **extra):
             "description_ai": desc, "description_full": desc, "stack_detected": [], **extra}
 
 
+class EmployerLocationTests(unittest.TestCase):
+    """The location on the employer's own posting outranks the job board's label."""
+
+    def rejected_by(self, location, employer):
+        row = job("Acme", "Frontend Engineer", "Remote in the US. React and TypeScript. " * 10, ats="Indeed",
+                  location=location, employer_location=employer)
+        return (ev.evaluate_job_traced(row)[1] or {}).get("rejected_by")
+
+    def test_a_posting_the_employer_lists_abroad_is_dropped(self):
+        for location, employer in (("Remote? (unverified)", "Spain"),
+                                   ("Remote? (unverified) (San Francisco, CA, USA)", "Remote, EMEA/LATAM"),
+                                   ("Remote, USA", "Greece; Poland")):
+            with self.subTest(employer=employer):
+                self.assertEqual(self.rejected_by(location, employer), "location")
+
+    def test_a_posting_also_open_in_the_us_is_kept(self):
+        for employer in ("", "United States", "Remote, EMEA/LATAM/North America", "Remote, US/Europe",
+                         "London; New York, NY", "Canada; San Francisco, CA"):
+            with self.subTest(employer=employer):
+                self.assertNotEqual(self.rejected_by("Remote, USA", employer), "location")
+
+
 class StackCreditTests(unittest.TestCase):
     def test_stack_list_cannot_add_skills_the_jd_does_not_name(self):
         desc = "Senior frontend role. You will use JavaScript, React and PostgreSQL daily." + FILLER

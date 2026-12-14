@@ -169,7 +169,7 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 
 ## Job descriptions from ATS APIs
 
-[`scrape.py`](../job_search_pipeline/scrape.py) gets descriptions from the public JSON APIs of Ashby, Lever, Greenhouse, BambooHR and Workday, and parses the page's HTML for other career sites.
+[`scrape.py`](../job_search_pipeline/scrape.py) gets descriptions from the public JSON APIs of Ashby, Lever, Greenhouse, BambooHR and Workday, and parses the page's HTML for other career sites. Job-board rows already carry a description; when one links to a Greenhouse, Lever or Ashby posting, only the employer's location is read from that API.
 
 <details>
 <summary><code>curl</code> commands for each ATS</summary>
