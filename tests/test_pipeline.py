@@ -13,7 +13,9 @@ import requests
 
 import job_search_pipeline.evaluate as ev
 import job_search_pipeline.pipeline as run_pipeline
+from job_search_pipeline import review
 from job_search_pipeline.core.config import ROOT_DIR, display_path
+from job_search_pipeline.outputs.html_digest import page_data
 
 
 class PipelineStepTests(unittest.TestCase):
@@ -190,17 +192,24 @@ class OutputWiringTests(unittest.TestCase):
     CONFIG = {"DEFAULT_DB_ID": "db", "HTML_DIGEST_ENABLED": True, "TEXT_EXPORT_ENABLED": True, "OBSIDIAN_ENABLED": True,
               "VAULT_PATH": "/vault"}
 
-    def written(self, *flags):
-        """(the writers a run called, how many entries it added to the run history)"""
+    def written(self, *flags, broken=None):
+        """(the writers a run called, how many entries it added to the run history). `broken` is (writer, the error it
+        raises); the run's results and exit code are kept on self."""
+        self.results, self.exit_code = {"top_matches": []}, 0
         args = run_pipeline.parse_args(["--skip-fetch", "--skip-scrape", "--no-llm-review", "--md-output", "m.md", *flags])
         with contextlib.ExitStack() as stack:
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             stack.enter_context(patch.multiple(run_pipeline, **self.CONFIG))
-            stack.enter_context(patch.object(run_pipeline, "evaluate_jobs", return_value={"top_matches": []}))
+            stack.enter_context(patch.object(run_pipeline, "evaluate_jobs", return_value=self.results))
             stack.enter_context(patch.object(run_pipeline, "resolve_direct_links", return_value=0))
             record = stack.enter_context(patch.object(run_pipeline, "record_run", return_value=[]))
             mocks = {name: stack.enter_context(patch.object(run_pipeline, name, return_value=[])) for name in self.WRITERS}
-            run_pipeline.run(args)
+            if broken:
+                mocks[broken[0]].side_effect = broken[1]
+            try:
+                run_pipeline.run(args)
+            except SystemExit as e:
+                self.exit_code = e.code
         return {name for name, mock in mocks.items() if mock.called}, record.call_count
 
     def test_every_output_that_is_on_is_written_and_the_run_is_recorded_once(self):
@@ -218,6 +227,38 @@ class OutputWiringTests(unittest.TestCase):
         ):
             with self.subTest(flag=flag):
                 self.assertEqual(self.written(flag), (set(self.WRITERS) - off, 1))
+
+    def test_one_failing_output_does_not_cost_the_others(self):
+        outputs = ("export_jobs_to_text", "sync_jobs_to_obsidian", "sync_jobs_to_notion", "write_digest",
+                   "write_markdown", "log_run_summary_to_notion", "log_run_summary_to_obsidian")
+        for broken in outputs:
+            with self.subTest(broken=broken), self.assertLogs(run_pipeline.log, "WARNING"):
+                called, _ = self.written(broken=(broken, RuntimeError("Missing NOTION_TOKEN")))
+                self.assertEqual(called, set(self.WRITERS))
+                self.assertEqual(self.exit_code, 1)  # cron's log and exit code still show it
+                [failure] = self.results["output_failures"]
+                self.assertIn("Missing NOTION_TOKEN", failure)
+
+    def test_a_damaged_state_file_still_stops_the_run(self):
+        with self.assertRaises(run_pipeline.DamagedStateFile):
+            self.written(broken=("export_jobs_to_text", run_pipeline.DamagedStateFile("blocklist")))
+
+    def test_a_failed_output_is_in_the_alert_and_on_the_page(self):
+        results = {"top_matches": [], "output_failures": ["Batch Sync to Notion failed: RuntimeError: no token"]}
+        with patch.object(run_pipeline, "send_notification") as send:
+            run_pipeline.notify_results(results, [], [], None, notion_enabled=True)
+        title, body = send.call_args.args
+        self.assertIn("(output failed)", title)
+        self.assertIn("no token", body)
+        self.assertEqual(send.call_args.kwargs["priority"], run_pipeline.PRIORITY_HIGH)
+        self.assertIn(results["output_failures"][0], page_data(results, {}, "now", 80)["warnings"])
+
+    def test_an_unreadable_spending_cap_stops_the_run_before_the_fetch(self):
+        with patch.dict(review._BUDGET_CFG, {"max_usd_per_day": "$5"}), \
+                patch.object(run_pipeline, "fetch_and_scrape") as fetch, \
+                self.assertRaisesRegex(ValueError, "max_usd_per_day"):
+            run_pipeline.run(run_pipeline.parse_args([]))
+        fetch.assert_not_called()
 
     def test_the_run_is_not_recorded_when_no_log_is_written(self):
         self.assertEqual(self.written("--no-notion-log", "--no-obsidian-log")[1], 0)

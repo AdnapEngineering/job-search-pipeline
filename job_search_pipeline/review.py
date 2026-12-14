@@ -796,10 +796,13 @@ def _find_repost(job, jd, cache, phash, triage_model=""):
 
 
 def _cap(name, cast=float):
+    """One llm_review.budget cap (0 = no cap). Raises ValueError for a value that isn't a number: reading "$5" as 0
+    would turn the spending cap off."""
+    value = _BUDGET_CFG.get(name) or 0
     try:
-        return max(0, cast(_BUDGET_CFG.get(name) or 0))
+        return max(0, cast(value))
     except (TypeError, ValueError):
-        return 0
+        raise ValueError(f"llm_review.budget.{name} must be a number (0 = no cap), not {value!r}") from None
 
 
 def load_spend():

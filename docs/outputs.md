@@ -1,6 +1,9 @@
 # Outputs: Notion, Obsidian, text, HTML and notifications
 
 [← README](../README.md)
+
+When one output fails (a rejected token, a vault that can't be written), the others are still written. The failure is in the alert and at the top of the HTML digest, the run ends with exit code 1, and the roles it missed are tried again on the next run.
+
 ## Notion
 
 Notion is optional (see [Obsidian](#obsidian) and [other platforms](#without-notion)). To use it:

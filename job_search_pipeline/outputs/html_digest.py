@@ -137,8 +137,8 @@ def page_data(eval_results, store, now, min_score, spend=None):
         "drops": _rows([*eval_results.get("prefilter_drops", []), *eval_results.get("dropped_by_rule", [])],
                        ("stage", "label", "count", "examples")),
         "sources": health.get("line", ""),
-        "warnings": ([eval_results["ai_review_skipped"]] if eval_results.get("ai_review_skipped") else [])
-                    + list(health.get("warnings", [])),
+        "warnings": [*([eval_results["ai_review_skipped"]] if eval_results.get("ai_review_skipped") else []),
+                     *eval_results.get("output_failures", []), *health.get("warnings", [])],
         "spend": spend or None,
     }
 

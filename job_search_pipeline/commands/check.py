@@ -162,9 +162,25 @@ def check_profile(report, config):
     return True
 
 
+def check_budget(report, budget):
+    """Report spending caps that would not work: a name the review doesn't read, or a value that isn't a number."""
+    from job_search_pipeline.core.defaults import DEFAULTS
+    from job_search_pipeline.review import Budget
+    if not isinstance(budget, dict):
+        report.add(FAIL, "AI review", f"llm_review.budget must be a JSON object ({{...}}), not {budget!r}")
+        return
+    for issue in config_key_issues({"budget": budget}, {"budget": DEFAULTS["llm_review"]["budget"]}):
+        report.add(WARN, "AI review", issue.replace("budget.", "llm_review.budget."))
+    try:
+        Budget()
+    except ValueError as e:
+        report.add(FAIL, "AI review", str(e))
+
+
 def check_ai_review(report, cfg, has_profile):
     llm = cfg.get("llm_review") or {}
     import job_search_pipeline.review as llm_review
+    check_budget(report, llm.get("budget") or {})
     auto = (llm.get("provider") or "auto").strip().lower() == "auto"
     provider = llm_review.resolve_provider(llm)
     try:

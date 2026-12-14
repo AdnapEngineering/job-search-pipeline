@@ -26,6 +26,8 @@ from job_search_pipeline.core.config import (
     load_json,
     short_local_time,
 )
+from job_search_pipeline.core.errors import DamagedStateFile
+from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.locks import AlreadyRunning, run_lock
 from job_search_pipeline.core.urls import normalize_url
 from job_search_pipeline.direct_links import (
@@ -63,6 +65,7 @@ from job_search_pipeline.outputs.text_export import (
 )
 from job_search_pipeline.review import (
     PROVIDER,
+    Budget,
     reason_for_notion,
     review_matches,
     spend_line,
@@ -436,7 +439,8 @@ def _notification_title(eval_results, min_score, review_skipped, warnings):
         title = f"Job Search: No New Matches at {min_score}%+ ({at_threshold} still open)"
     else:
         title = f"Job Search: No New Matches at {min_score}%+ ({len(top_matches)} below)"
-    return title + (" (AI review skipped)" if review_skipped else "") + (" (source warning)" if warnings else "")
+    return (title + (" (output failed)" if eval_results.get("output_failures") else "")
+            + (" (AI review skipped)" if review_skipped else "") + (" (source warning)" if warnings else ""))
 
 
 def notify_results(eval_results, synced_urls, exported_urls, health, notion_enabled, min_score=80, digest_path=None,
@@ -448,7 +452,7 @@ def notify_results(eval_results, synced_urls, exported_urls, health, notion_enab
         lines.append(spend_line(eval_results["ai_spend"]))
     if digest_path and not HTML_DIGEST_URL:
         lines.append(f"Digest: {digest_path}")
-    problems = [*([review_skipped] if review_skipped else []), *warnings]
+    problems = [*eval_results.get("output_failures", []), *([review_skipped] if review_skipped else []), *warnings]
     if problems:
         lines += ["", *(f"⚠️ {w}" for w in problems)]
     lines += _match_lines(eval_results)
@@ -556,6 +560,19 @@ def evaluate_and_review(args):
     return eval_results, health
 
 
+def attempt(name, failures, write, *args, **kwargs):
+    """write(*args, **kwargs), or None when it fails, with a line about it added to `failures`: one broken output (a
+    missing token, a full disk) must not cost the run its others. A damaged state file still stops the run."""
+    try:
+        return write(*args, **kwargs)
+    except DamagedStateFile:
+        raise
+    except Exception as e:
+        log_failure(log, f"{name} failed", e)
+        failures.append(f"{name} failed: {type(e).__name__}: {e}")
+        return None
+
+
 class Delivered(NamedTuple):
     """The URLs each output wrote this run."""
     txt: list
@@ -563,54 +580,60 @@ class Delivered(NamedTuple):
     notion: list
 
 
-def deliver(args, matches, txt_path, vault, notion_active):
+def deliver(args, matches, txt_path, vault, notion_active, failures):
     """Stage 5: export to .txt / Obsidian / Notion. Each output skips what it already wrote, and a role is
     blocklisted once every active output has it, so one that fails on one output is retried there next run
     without being written again to the others."""
     active_sinks = {name for name, on in (("txt", txt_path), ("obsidian", vault), ("notion", notion_active)) if on}
     min_score = f" (Min Score: {args.min_score}%)"
     exported_urls, obsidian_urls, synced_urls = [], [], []
-    if step("Export to Text File", bool(txt_path), banner_note=min_score):
-        exported_urls = export_jobs_to_text(matches, txt_path, min_score=args.min_score,
-                                            active_sinks=active_sinks)
-    if step("Write Notes to Obsidian", bool(vault), banner_note=min_score):
-        obsidian_urls = sync_jobs_to_obsidian(matches, vault, min_score=args.min_score,
-                                              active_sinks=active_sinks)
+    if step(name := "Export to Text File", bool(txt_path), banner_note=min_score):
+        exported_urls = attempt(name, failures, export_jobs_to_text, matches, txt_path, min_score=args.min_score,
+                                active_sinks=active_sinks) or []
+    if step(name := "Write Notes to Obsidian", bool(vault), banner_note=min_score):
+        obsidian_urls = attempt(name, failures, sync_jobs_to_obsidian, matches, vault, min_score=args.min_score,
+                                active_sinks=active_sinks) or []
     notion_skip = " (--no-notion flag passed)" if args.no_notion else " (no Notion database_id configured)"
-    if step("Batch Sync to Notion", notion_active, notion_skip, min_score):
-        synced_urls = sync_jobs_to_notion(matches, min_score=args.min_score, active_sinks=active_sinks)
-        print(f"Successfully synced {len(synced_urls)} new prospect(s) to Notion.")
+    if step(name := "Batch Sync to Notion", notion_active, notion_skip, min_score):
+        synced = attempt(name, failures, sync_jobs_to_notion, matches, min_score=args.min_score,
+                         active_sinks=active_sinks)
+        if synced is not None:
+            synced_urls = synced
+            print(f"Successfully synced {len(synced_urls)} new prospect(s) to Notion.")
     return Delivered(exported_urls, obsidian_urls, synced_urls)
 
 
-def write_reports(args, eval_results, delivered, vault, notion_active):
+def write_reports(args, eval_results, delivered, vault, notion_active, failures):
     """The match store (what is new this run), HTML digest, Markdown summary and Notion / Obsidian run logs.
-    Returns the digest's path, or None when it is off."""
+    Returns the digest's path, or None when it is off or could not be written."""
     exported = [*delivered.txt, *delivered.obsidian]
     store, now = track_matches(eval_results, delivered.notion, exported)
     digest_path = html_digest_path(args)
-    if step("Write HTML Digest", bool(digest_path)):
-        write_digest(eval_results, delivered.notion, exported, digest_path, min_score=args.min_score,
-                     spend=eval_results.get("ai_spend"), store=store, now=now)
+    if step(name := "Write HTML Digest", bool(digest_path)):
+        digest_path = attempt(name, failures, write_digest, eval_results, delivered.notion, exported, digest_path,
+                              min_score=args.min_score, spend=eval_results.get("ai_spend"), store=store, now=now)
     if args.md_output:
-        write_markdown(eval_results, args.md_output)
+        attempt("Write Markdown Summary", failures, write_markdown, eval_results, args.md_output)
 
     notion_log = notion_active and not args.no_notion_log
     obsidian_log = bool(vault) and not args.no_obsidian_log
     # Record the run once, so the shared run history gets one entry however many logs are written
     history = (record_run(eval_results, delivered.notion or delivered.obsidian, args.min_score)
                if notion_log or obsidian_log else None)
-    if step("Log Run Summary to Notion", notion_log):
-        log_run_summary_to_notion(eval_results, delivered.notion, min_score=args.min_score, history=history)
-    if step("Log Run Summary to Obsidian", obsidian_log):
-        log_run_summary_to_obsidian(eval_results, delivered.obsidian, min_score=args.min_score, history=history,
-                                    vault_path=vault)
+    if step(name := "Log Run Summary to Notion", notion_log):
+        attempt(name, failures, log_run_summary_to_notion, eval_results, delivered.notion, min_score=args.min_score,
+                history=history)
+    if step(name := "Log Run Summary to Obsidian", obsidian_log):
+        attempt(name, failures, log_run_summary_to_obsidian, eval_results, delivered.obsidian,
+                min_score=args.min_score, history=history, vault_path=vault)
     return digest_path
 
 
 def run(args):
     notion_active = not args.no_notion and bool(DEFAULT_DB_ID)
     check_state_files(*([] if args.skip_fetch else [WATCHLIST_PATH]), *([PENDING_PATH] if notion_active else []))
+    if not args.no_llm_review:
+        Budget()  # an unreadable spending cap stops the run here, not after the fetch
     fetch_and_scrape(args)
     eval_results, health = evaluate_and_review(args)
     matches = eval_results["top_matches"]
@@ -622,11 +645,17 @@ def run(args):
         print("Re-pointed job-board links at the employer's posting (see [direct links] above).")
 
     vault = obsidian_vault(args)
-    delivered = deliver(args, matches, text_export_path(args), vault, notion_active)
-    digest_path = write_reports(args, eval_results, delivered, vault, notion_active)
+    failures = eval_results["output_failures"] = []  # the same list, so the digest and the alert show them
+    delivered = deliver(args, matches, text_export_path(args), vault, notion_active, failures)
+    digest_path = write_reports(args, eval_results, delivered, vault, notion_active, failures)
     if not args.no_notify:
         notify_results(eval_results, delivered.notion, delivered.txt, health, notion_enabled=notion_active,
                        min_score=args.min_score, digest_path=digest_path, obsidian_urls=delivered.obsidian)
+    if failures:
+        print(f"\nPipeline finished, but {len(failures)} output(s) failed:")
+        for failure in failures:
+            print(f"  {failure}")
+        sys.exit(1)
     print("\nPipeline complete.")
 
 

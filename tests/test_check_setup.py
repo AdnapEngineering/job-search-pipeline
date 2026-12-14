@@ -170,6 +170,23 @@ class AiReviewCheckTest(unittest.TestCase):
         self.assertIn("nope", message)
 
 
+class BudgetCheckTest(unittest.TestCase):
+    def check(self, budget):
+        with patch.object(review, "_BUDGET_CFG", budget):
+            return results(cs.check_budget, budget)
+
+    def test_caps_that_would_not_work_are_reported(self):
+        self.assertEqual(self.check({"max_reviews_per_run": 30, "max_usd_per_day": 1.5}), [])
+        [(status, message)] = self.check({"max_usd_per_day": "$5"})
+        self.assertEqual(status, cs.FAIL)
+        self.assertIn("llm_review.budget.max_usd_per_day", message)
+        [(status, message)] = self.check({"max_usd_day": 5})
+        self.assertEqual(status, cs.WARN)
+        self.assertIn("did you mean llm_review.budget.max_usd_per_day?", message)
+        [(status, _)] = self.check(5)
+        self.assertEqual(status, cs.FAIL)
+
+
 class ProfileCheckTest(unittest.TestCase):
     def test_missing_unedited_and_edited_profiles(self):
         with open(os.path.join(ROOT_DIR, "candidate_profile.example.md"), encoding="utf-8") as f:
