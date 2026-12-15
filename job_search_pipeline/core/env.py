@@ -9,6 +9,9 @@ import re
 from collections.abc import Iterable, Mapping
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# `job-search --lookback-days N` (and `first-run`) sets this for one run, before core/config.py reads the config, so
+# every stage, each its own process, uses the same window
+LOOKBACK_ENV = "JOB_PIPELINE_LOOKBACK_DAYS"
 
 # Variables whose example values (from .env.example or the README) must never be used: a copied-but-unedited
 # NOTIFY_URL would post matches to a public ntfy topic, and a dummy Notion id would turn the Notion sync on

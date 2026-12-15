@@ -25,6 +25,7 @@ from bs4 import BeautifulSoup
 
 from job_search_pipeline.core.config import (
     CFG,
+    WINDOW_KEY,
     atomic_write_json,
     display_path,
     get_path,
@@ -608,7 +609,10 @@ async def main():
     for j in jobs:
         url = j.get('url')
         if url and url not in seen and url in merged_by_url:
-            all_enriched.append(merged_by_url[url])
+            enriched = merged_by_url[url]
+            if WINDOW_KEY in j:  # the fetch window can widen after the description was saved
+                enriched[WINDOW_KEY] = j[WINDOW_KEY]
+            all_enriched.append(enriched)
             seen.add(url)
 
     atomic_write_json(output_file, all_enriched)

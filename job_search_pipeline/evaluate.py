@@ -31,9 +31,9 @@ from job_search_pipeline.sources.filter import (
     UNSPECIFIED_LOCATIONS,
     US_PATTERN,
     is_abroad,
+    is_current,
     is_local_metro,
     is_only_abroad,
-    is_recent,
     is_remote,
     names_foreign_place,
     names_home_country,
@@ -1264,7 +1264,7 @@ def evaluate_jobs(input_path, output_path=None):
     with open(input_path, encoding="utf-8") as f:
         jobs = json.load(f)
 
-    jobs = [j for j in jobs if is_recent(j.get('first_seen'))]
+    jobs = [j for j in jobs if is_current(j)]
     jobs.sort(key=lambda x: x.get('first_seen', ''), reverse=True)
 
     evaluated_matches = []
@@ -1286,9 +1286,12 @@ def evaluate_jobs(input_path, output_path=None):
                     "phrase": rejection["detail"],
                 })
             elif rejection["rejected_by"] == "title":
-                # Title rules run before scoring, so a pattern that is too broad drops strong roles silently
+                # Title rules run before scoring, so a pattern that is too broad, or a title the search lacks, drops
+                # fitting roles silently. A dropped title earns no title points, so it is listed when it would have
+                # been a strong match with them: the score alone could never reach strong_floor in a search without
+                # domain terms (base 20 + skills 40 = 60 < 75)
                 score, _ = score_breakdown(j)
-                if score >= STRONG_FLOOR:
+                if score + STRONG_TITLE_POINTS >= STRONG_FLOOR:
                     title_near_misses.append({
                         "company": display_company(j.get("company")),
                         "title": j.get("title") or "Unknown Role",

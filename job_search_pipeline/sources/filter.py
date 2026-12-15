@@ -19,6 +19,7 @@ import aiohttp
 from job_search_pipeline.core.blocklist import load_blocklist, role_key
 from job_search_pipeline.core.config import (
     CFG,
+    WINDOW_KEY,
     atomic_write_json,
     compile_alternation,
     compile_regex_list,
@@ -139,7 +140,8 @@ UNSPECIFIED_LOCATIONS = {'', 'not specified', 'unspecified', 'n/a', 'none'}
 _TITLE_ONSITE_RE = re.compile(r'\b(hybrid|on-?site|in[- ]office)\b')
 
 
-def is_recent(first_seen_str):
+def is_recent(first_seen_str, days=None):
+    """True when `first_seen_str` is within `days` (default sources.lookback_days) of now."""
     if not first_seen_str:
         return False
     try:
@@ -148,7 +150,20 @@ def is_recent(first_seen_str):
             fs_date = fs_date.replace(tzinfo=UTC)
     except (AttributeError, TypeError, ValueError):
         return False
-    return datetime.now(UTC) - fs_date <= timedelta(days=LOOKBACK_DAYS)
+    return datetime.now(UTC) - fs_date <= timedelta(days=days or LOOKBACK_DAYS)
+
+
+def _window(job):
+    """The window (days) a saved row was fetched with, or 0 when it records none."""
+    value = job.get(WINDOW_KEY)
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def is_current(job):
+    """is_recent for a saved row, within the wider of sources.lookback_days and the window it was fetched with. A first
+    search looks back further than a scheduled run, and its rows must outlast the narrower window of the runs after it:
+    a re-score, or the first run with the AI review, still needs them."""
+    return is_recent(job.get("first_seen"), max(LOOKBACK_DAYS, _window(job)))
 
 
 _REMOTE_LOCATION_RE = re.compile(
@@ -531,11 +546,15 @@ def merge_with_existing(fresh_jobs, ats_index, blocked_urls):
     and any whose URL is malformed."""
     existing_jobs = load_json(FILTERED_JOBS_PATH, default=[])
     link_ats_postings(existing_jobs, ats_index)
-    seen_urls = {normalize_url(j.get("url", "")) for j in existing_jobs} - {""}
+    existing_by_url = {normalize_url(j.get("url", "")): j for j in existing_jobs}
+    seen_urls = set(existing_by_url) - {""}
 
     new_jobs = []
     for j in fresh_jobs:
+        j[WINDOW_KEY] = LOOKBACK_DAYS
         u = normalize_url(j.get("url", ""))
+        if u and u in existing_by_url:  # seen again by a wider search: keep it as long as that one would
+            existing_by_url[u][WINDOW_KEY] = max(LOOKBACK_DAYS, _window(existing_by_url[u]))
         if u and u not in seen_urls and u not in blocked_urls:
             new_jobs.append(j)
             seen_urls.add(u)
@@ -547,7 +566,7 @@ def merge_with_existing(fresh_jobs, ats_index, blocked_urls):
     merged = [j for url, j in by_url.items()
               if is_web_url(j.get("url"))
               and url not in blocked_urls
-              and is_recent(j.get("first_seen"))
+              and is_current(j)
               and is_valid_company(j.get("company"))
               and is_valid_salary(j)]
     before = len(merged)

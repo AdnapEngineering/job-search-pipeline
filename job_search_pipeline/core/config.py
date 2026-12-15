@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Any
 
 from job_search_pipeline.core.defaults import DEFAULTS
-from job_search_pipeline.core.env import ROOT_DIR
+from job_search_pipeline.core.env import LOOKBACK_ENV, ROOT_DIR
 from job_search_pipeline.core.errors import DamagedStateFile
 
 log = logging.getLogger("job_search_pipeline.core.config")
@@ -109,7 +109,19 @@ def load_config(path: str = CONFIG_PATH) -> dict[str, Any]:
     return merge_defaults(cfg)
 
 
-CFG = load_config()
+# The key a saved posting records the window it was fetched with under (sources/filter.is_current)
+WINDOW_KEY = "lookback_days"
+
+
+def apply_lookback_override(cfg: dict[str, Any]) -> dict[str, Any]:
+    """`cfg` with sources.lookback_days taken from $JOB_PIPELINE_LOOKBACK_DAYS when that is a whole number above 0."""
+    value = os.environ.get(LOOKBACK_ENV, "").strip()
+    if value.isascii() and value.isdigit() and int(value) > 0:
+        cfg["sources"]["lookback_days"] = int(value)
+    return cfg
+
+
+CFG = apply_lookback_override(load_config())
 
 
 def get_path(key: str) -> str:

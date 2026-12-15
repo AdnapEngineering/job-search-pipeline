@@ -6,6 +6,7 @@ add one whenever a rule changes.
 """
 import unittest
 import unittest.mock
+from datetime import UTC, datetime, timedelta
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
@@ -159,6 +160,31 @@ class SalaryTests(unittest.TestCase):
         with unittest.mock.patch.object(ff, "MIN_SALARY", 150000.0), \
                 unittest.mock.patch.object(ff, "load_json", return_value=[saved]), unittest.mock.patch("sys.stdout"):
             self.assertEqual(ff.merge_with_existing([], {}, set()), [saved])
+
+
+class WindowTests(unittest.TestCase):
+    """A first search looks back 30 days; its postings must outlast the narrower window of the runs after it."""
+
+    def posting(self, n, days_ago, **extra):
+        first_seen = (datetime.now(UTC) - timedelta(days=days_ago)).isoformat()
+        return {"title": "Frontend Engineer", "company": "Acme", "url": f"https://jobs.lever.co/acme/{n}",
+                "first_seen": first_seen, **extra}
+
+    def merge(self, fresh, saved, lookback):
+        with unittest.mock.patch.object(ff, "LOOKBACK_DAYS", lookback), \
+                unittest.mock.patch.object(ff, "load_json", return_value=saved), unittest.mock.patch("sys.stdout"):
+            return ff.merge_with_existing(fresh, {}, set())
+
+    def test_rows_from_a_wider_search_outlast_the_configured_window(self):
+        wide, narrow = self.posting(1, 10, lookback_days=30), self.posting(2, 10)
+        self.assertEqual([j["url"] for j in self.merge([], [wide, narrow], 3)], [wide["url"]])
+        self.assertTrue(ff.is_current(wide))
+        self.assertFalse(ff.is_current(self.posting(3, 40, lookback_days=30)))
+
+    def test_fetched_rows_record_their_window_and_a_wider_search_widens_a_saved_one(self):
+        saved = self.posting(1, 1, lookback_days=3)
+        merged = self.merge([self.posting(1, 1), self.posting(2, 1)], [saved], 30)
+        self.assertEqual([j["lookback_days"] for j in merged], [30, 30])
 
 
 class TitleTests(unittest.TestCase):

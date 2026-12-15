@@ -35,6 +35,15 @@ def evaluate(jobs):
         return ev.evaluate_jobs(path)
 
 
+class WindowTests(unittest.TestCase):
+    def test_a_rescore_keeps_the_postings_a_wider_search_found(self):
+        ten_days_ago = datetime.fromtimestamp(datetime.now(UTC).timestamp() - 10 * 86400, UTC).isoformat()
+        kept = job(first_seen=ten_days_ago, lookback_days=30)
+        aged_out = job(title="Frontend Developer", first_seen=ten_days_ago)
+        self.assertEqual(evaluate([kept, aged_out])["total_evaluated"], 1)
+        self.assertEqual([ex.stage1_trace(kept)[0][0], ex.stage1_trace(aged_out)[0][0]], [ex.PASS, ex.FAIL])
+
+
 class StructuredRejectionTests(unittest.TestCase):
     def test_years_of_experience_names_the_rule_and_the_phrase(self):
         result, rejection = ev.evaluate_job_traced(job(desc="You have 9+ years of experience in software." + FILLER))
@@ -100,6 +109,18 @@ class StructuredRejectionTests(unittest.TestCase):
         self.assertEqual({d["rule"]: d["count"] for d in out["dropped_by_rule"]}, {"title": 3})
         self.assertEqual([(e["title"], e["detail"]) for e in out["title_near_misses"]],
                          [("Frontend Engineer, Backend Tools", 'matches titles.exclude_role_patterns "\\bbackend\\b"')])
+
+
+    def test_a_title_drop_that_would_be_strong_with_a_target_title_is_listed(self):
+        # A dropped title earns no title points: in a search without domain terms its score tops out at 60, under
+        # strong_floor, so a fitting role with a title the search lacks was never shown
+        fits = job(title="Account Executive",
+                   desc=" Build accessible payments SaaS with React, TypeScript, GraphQL, Node.js and SQL." * 12)
+        score = ev.score_breakdown(fits)[0]
+        self.assertLess(score, ev.STRONG_FLOOR)
+        self.assertGreaterEqual(score + ev.STRONG_TITLE_POINTS, ev.STRONG_FLOOR)
+        weak = job(title="Account Manager", desc=" Build SaaS with React and TypeScript." * 12)
+        self.assertEqual([e["title"] for e in evaluate([fits, weak])["title_near_misses"]], ["Account Executive"])
 
 
 class PrefilterReasonTests(unittest.TestCase):

@@ -262,6 +262,20 @@ class FewMatchesHintTest(unittest.TestCase):
         self.assertNotIn("Rule 3", text)
         self.assertIn("--explain", text)
 
+    def test_title_drops_that_fit_the_skills_are_named(self):
+        near = [{"company": "Medco", "title": f"Principal Catheter Engineer {i}", "score": 60 - i, "url": f"https://m/{i}"}
+                for i in range(7)]
+        drops = [{"rule": "title", "label": "Title rules (titles.*)", "count": 700,
+                  "examples": [{"company": "Decks", "title": "Porch & Deck Advisor", "url": "https://d/1"}]}]
+        text = "\n".join(pipeline.few_matches_hint({"top_matches": [], "dropped_by_rule": drops,
+                                                     "title_near_misses": near}))
+        self.assertNotIn("Porch", text)
+        self.assertIn("e.g. Medco · Principal Catheter Engineer 0", text)
+        self.assertIn("60% · Medco · Principal Catheter Engineer 0: https://m/0", text)
+        self.assertIn("Engineer 4", text)
+        self.assertNotIn("Engineer 5", text)
+        self.assertNotIn("had a matching title", text)
+
     def test_quiet_when_matches_are_plentiful(self):
         self.assertEqual(pipeline.few_matches_hint({"top_matches": [{}] * pipeline.FEW_MATCHES}), [])
 
