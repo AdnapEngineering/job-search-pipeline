@@ -168,6 +168,38 @@ class WorkdayTests(unittest.TestCase):
 LONG_JD = "<p>Build accessible product features in React and TypeScript with our design team.</p>" * 4
 
 
+class WorkdayLocationTests(unittest.TestCase):
+    """Workday gives the feed "2 Locations" for a role posted in several places; the posting itself lists them."""
+    URL = "https://acme.wd5.myworkdayjobs.com/careers_site/job/Tempe/Engineer_R1"
+
+    def fetch(self, info):
+        bs._api_failures.clear()
+        bs._api_failure_reasons.clear()
+        session = _Session(_Response(200, {"jobPostingInfo": {"jobDescription": LONG_JD, **info}}))
+        return asyncio.run(bs._fetch_workday(session, self.URL, bs.urlparse(self.URL), "Acme"))
+
+    def test_a_location_count_is_replaced_by_the_places_the_posting_lists(self):
+        desc = self.fetch({"location": "Tempe, Arizona, United States of America",
+                           "additionalLocations": ["Minneapolis, Minnesota, United States of America"]})
+        self.assertEqual(desc.locations, "Tempe, Arizona, United States of America; "
+                                         "Minneapolis, Minnesota, United States of America")
+        job = {"url": self.URL, "location": "2 Locations"}
+        bs.save_description(job, desc)
+        self.assertEqual(job["location"], desc.locations)
+        named = {"url": self.URL, "location": "Tempe, AZ"}
+        bs.save_description(named, desc)
+        self.assertEqual(named["location"], "Tempe, AZ")  # a place the feed named is left as it is
+
+    def test_a_reply_without_places_changes_nothing(self):
+        for info in ({}, {"location": None, "additionalLocations": "Minneapolis"}):
+            with self.subTest(info=info):
+                desc = self.fetch(info)
+                self.assertEqual(desc.locations, "")
+                job = {"url": self.URL, "location": "2 Locations"}
+                bs.save_description(job, desc)
+                self.assertEqual(job["location"], "2 Locations")
+
+
 class HtmlTests(unittest.TestCase):
     def test_clean_html_drops_chrome_and_keeps_line_breaks(self):
         text = bs.clean_html("<nav>Menu</nav><script>track()</script><h2>Role</h2><ul><li>React</li><li>CSS</li></ul>"

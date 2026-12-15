@@ -144,11 +144,23 @@ def short_local_time(moment: datetime) -> str:
     return moment.astimezone().strftime("%b %d %H:%M")
 
 
+_TERM_WORD_GAP_RE = re.compile(r'[\s-]+')
+
+
 def term_regex(term: str, allow_suffix: bool = False) -> re.Pattern:
     """Whole-term match that also works for terms with symbols (c++, c#, .net, next.js), so 'java'
-    does not match inside 'javascript'. With allow_suffix the term may continue (design system -> systems)."""
+    does not match inside 'javascript'. With allow_suffix the term may continue (design system -> systems).
+
+    A term of several words matches however postings join them ("root cause analysis" = "root-cause analysis",
+    "stage-gate" = "stage gate" = "stagegate") and in the plural ("medical device" -> "medical devices"). A single word
+    gets no plural: "react" must not match "reacts", nor "go" "goes"."""
+    words = _TERM_WORD_GAP_RE.split(term.strip())
+    if len(words) > 1 and all(words):
+        body = r'[\s-]*'.join(map(re.escape, words)) + ('' if allow_suffix else '(?:e?s)?')
+    else:
+        body = re.escape(term)
     tail = '' if allow_suffix else r'(?![\w+#])'
-    return re.compile(r'(?<![\w.+#])' + re.escape(term) + tail)
+    return re.compile(r'(?<![\w.+#])' + body + tail)
 
 
 def compile_regex_list(patterns: list[str] | None) -> list[re.Pattern]:

@@ -400,11 +400,21 @@ class DedupTests(unittest.TestCase):
 
 
 class TermRegexTests(unittest.TestCase):
+    def test_a_term_of_several_words_matches_any_joining_and_the_plural(self):
+        from job_search_pipeline.core.config import term_regex
+        for term, text in (("root cause analysis", "led root-cause analysis"), ("stage-gate", "a stage gate process"),
+                           ("stage gate", "stagegate reviews"), ("medical device", "class iii medical devices"),
+                           ("six sigma", "lean six-sigma black belt"), ("design control", "design controls")):
+            self.assertTrue(term_regex(term).search(text), (term, text))
+        for term, text in (("react", "the team reacts"), ("go", "it goes"), ("medical device", "medical devicex"),
+                           ("java", "javascript")):
+            self.assertFalse(term_regex(term).search(text), (term, text))
+
     def test_focus_keywords_do_not_weaken_whole_term_matching(self):
         self.assertFalse(ev._has("java", "javascript engineer"))
         self.assertTrue(ev._has("java", "java engineer"))
-        self.assertTrue(ev._has_focus("design system", "design systems"))
-        self.assertFalse(ev._has("design system", "design systems"))
+        self.assertTrue(ev._has_focus("design system", "design systematically"))
+        self.assertFalse(ev._has("design system", "design systematically"))
 
 
 if __name__ == "__main__":

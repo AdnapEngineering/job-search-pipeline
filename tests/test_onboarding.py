@@ -166,6 +166,11 @@ class SetupSpellingTest(unittest.TestCase):
             self.assertTrue(exclude.search(loc), loc)
         for loc in ("portland, or", "portland, oregon", "vancouver, wa", "portland", "portland or 97201"):
             self.assertFalse(exclude.search(loc), loc)
+        # A longer name in another state, the state written first, or joined by a hyphen
+        for loc in ("portland heights, tx", "me - portland", "us-me-portland", "maine, portland", "portland-maine",
+                    "dundee township, il", "vancouver-or"):
+            self.assertTrue(exclude.search(loc), loc)
+        self.assertFalse(exclude.search("portland office in or near downtown"))
 
     def test_city_without_a_state_gets_no_exclusions(self):
         self.assertEqual(setup.other_state_patterns(setup.local_places("Austin", ["Round Rock"])), [])
@@ -207,7 +212,7 @@ class SetupExtendTest(unittest.TestCase):
         updated, _ = setup.extend_config(self.base, nearby=["Georgetown", "Texarkana", "AR"])
         excludes = updated["location"]["local_metro_exclude_patterns"]
         self.assertEqual(len(excludes), 3)  # Austin + Round Rock (TX), Georgetown (TX), Texarkana (AR)
-        self.assertTrue(excludes[2].startswith("(?:texarkana),"))
+        self.assertTrue(excludes[2].startswith("(?:(?:texarkana)"))
         self.assertNotIn("|ar|", excludes[2])
 
     def test_whole_state_is_added_to_an_existing_config(self):

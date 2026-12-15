@@ -16,12 +16,13 @@ _OLD_MARKERS = (("posting expired", EXPIRED), ("error: ", FAILED), ("no descript
 
 
 class Description(NamedTuple):
-    """What fetching one description came to: its text, or why there is none, and the day the employer posted the role
-    when the same reply says ('' otherwise)."""
+    """What fetching one description came to: its text, or why there is none, the day the employer posted the role
+    when the same reply says, and the places it is posted in when the reply lists them ('' otherwise)."""
     text: str = ""
     status: str = OK
     detail: str = ""
     posted: str = ""
+    locations: str = ""
 
 
 def expired(detail: str) -> Description:

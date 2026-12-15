@@ -42,6 +42,7 @@ from job_search_pipeline.core.descriptions import (
 )
 from job_search_pipeline.core.http import HTML_HEADERS, JSON_HEADERS, log_failure
 from job_search_pipeline.core.log import setup_logging
+from job_search_pipeline.core.places import is_location_count
 from job_search_pipeline.core.posting_age import earliest, iso_day
 from job_search_pipeline.direct_links import (
     ashby_location,
@@ -346,8 +347,16 @@ async def _fetch_workday(session, url, parsed, company):
         info = (data or {}).get('jobPostingInfo')
         desc = clean_html(info.get('jobDescription') if isinstance(info, dict) else '')
         if len(desc) > _MIN_API_DESC_LEN:
-            return Description(desc, posted=iso_day(info.get('startDate')))
+            return Description(desc, posted=iso_day(info.get('startDate')), locations=_workday_locations(info))
     return None
+
+
+def _workday_locations(info):
+    """The places a Workday posting lists ("Fridley, Minnesota, United States of America; ..."), or ''. A role posted
+    in several gives the feed only "2 Locations", which the location rules can't judge."""
+    extra = info.get('additionalLocations')
+    places = [info.get('location'), *(extra if isinstance(extra, list) else [])]
+    return '; '.join(dict.fromkeys(p.strip() for p in places if isinstance(p, str) and p.strip()))
 
 
 _DATE_POSTED_RE = re.compile(r'"datePosted"\s*:\s*"([^"]+)"')
@@ -472,6 +481,8 @@ def save_description(job, desc):
     job['description_ai'] = extract_requirements(desc.text)
     job['stack_detected'] = detect_stack(desc.text)
     job['jd_status'] = desc.status
+    if desc.locations and is_location_count(job.get('location')):
+        job['location'] = desc.locations
     if desc.posted:
         job['posted'] = earliest(job.get('posted'), desc.posted)
     if desc.detail:
