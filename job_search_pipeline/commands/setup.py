@@ -190,8 +190,10 @@ def state_patterns(code):
 
 
 def other_state_patterns(places):
-    """local_metro_exclude_patterns entries so a local name doesn't match a namesake in another state
-    ("Portland" for Portland, OR must not match "Portland, ME"): one per state, names without one are skipped."""
+    """local_metro_exclude_patterns entries so a local name doesn't match a namesake in another state: one per state,
+    names without one are skipped. For Portland, OR they set aside "Portland, ME", "Portland Maine" and "Portland-Maine",
+    a longer name in another state ("Portland Heights, TX"; Rochester, MN must skip "Rochester Hills, MI"), and the
+    state first, as some job boards write it ("ME - Portland", "US-ME-Portland")."""
     by_state = {}
     for name, code in places:
         if code:
@@ -200,7 +202,10 @@ def other_state_patterns(places):
     for code, names in by_state.items():
         others = [c.lower() for c in US_STATES if c != code]
         others += [n.replace(" ", r"\s+") for c, n in US_STATES.items() if c != code]
-        patterns.append(f"(?:{'|'.join(names)}),?\\s*(?:{'|'.join(sorted(others, key=len, reverse=True))})")
+        name, state = "|".join(names), "|".join(sorted(others, key=len, reverse=True))
+        patterns.append(f"(?:(?:{name})\\s*[,-]?\\s*(?:{state})"
+                        f"|(?:{name})(?:[\\s-]+\\w+){{1,2}}\\s*[,-]\\s*(?:{state})"
+                        f"|(?:{state})\\s*[,-]\\s*(?:{name}))")
     return patterns
 
 

@@ -197,13 +197,13 @@ def score_job(title, desc):
     score = 0
 
     for s in _CORE_STRENGTHS:
-        if s in desc_lower:
+        if s in desc_lower or _CORE_STRENGTH_RES[s].search(desc_lower):  # "root-cause analysis" for "root cause ..."
             score += 12
             if _CORE_STRENGTH_RES[s].search(desc_lower):
                 matched.add(s.capitalize())
 
     for f in _FOCUS_AREAS:
-        if f in desc_lower or f in t_lower:
+        if f in desc_lower or f in t_lower or _FOCUS_AREA_RES[f].search(desc_lower) or _FOCUS_AREA_RES[f].search(t_lower):
             score += 15
             if _FOCUS_AREA_RES[f].search(desc_lower) or _FOCUS_AREA_RES[f].search(t_lower):
                 matched.add(f.capitalize())

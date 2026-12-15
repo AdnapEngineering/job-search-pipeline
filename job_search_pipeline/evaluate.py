@@ -20,7 +20,7 @@ from job_search_pipeline.core.config import (
     term_regex,
 )
 from job_search_pipeline.core.descriptions import EXPIRED, OK, description_of
-from job_search_pipeline.core.places import US_STATES
+from job_search_pipeline.core.places import US_STATES, is_location_count
 from job_search_pipeline.core.posting_age import earliest, posted_on
 from job_search_pipeline.core.urls import is_aggregator_url, parse_url
 from job_search_pipeline.sources.filter import (
@@ -783,7 +783,8 @@ def _location_reject_reason(job, title, loc):
     if abroad := next((b for b in bracketed if names_foreign_place(b)), None):
         return f'title says "({abroad})" (location.foreign_places)'
     remote_or_local = (job.get('remote') is True or is_remote(loc) or is_local_metro(loc))
-    if not (loc.strip() in UNSPECIFIED_LOCATIONS or names_only_home_country(loc) or remote_or_local):
+    if not (loc.strip() in UNSPECIFIED_LOCATIONS or is_location_count(loc) or names_only_home_country(loc)
+            or remote_or_local):
         return f'"{loc}" is neither remote nor in location.local_metro_patterns'
     return ''
 
@@ -1129,7 +1130,8 @@ def _evaluate(job, gate, breakdown):
 
     # No feed location, or just the country: keep only when the JD itself says eligible remote or local metro
     country_only = names_only_home_country(loc)
-    location_unknown = (country_only or loc.strip() in UNSPECIFIED_LOCATIONS) and job.get('remote') is not True
+    location_unknown = ((country_only or loc.strip() in UNSPECIFIED_LOCATIONS or is_location_count(loc))
+                        and job.get('remote') is not True)
     gate("jd_location", ("feed location is only the country" if country_only else "no feed location")
          + ", and the JD states no US-remote or local-metro work"
          if location_unknown and not jd_location_ok(job.get('description_full') or job.get('description_ai') or '')

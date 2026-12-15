@@ -84,7 +84,11 @@ class GuidedSetupTest(unittest.TestCase):
             "from job_search_pipeline.evaluate import jd_location_ok; "
             "assert is_valid_title('C++ Developer'); assert not is_valid_title('CXX Developer'); "
             "assert is_local_metro('St. Louis, MO'); assert is_local_metro('Saint Louis, Missouri'); "
-            "assert is_local_metro('St Charles, MO'); "
+            "assert is_local_metro('St Charles, MO'); assert not is_local_metro('St. Louis Park, MN'); "
+            "assert not is_local_metro('IL - St. Louis'); assert is_local_metro('St. Louis, MO; Chicago, IL'); "
+            "assert not is_local_metro('St. Charles, IL; Chicago, IL'); "
+            "from job_search_pipeline.sources.filter import is_valid_location; "
+            "assert is_valid_location('2 Locations'); "
             "assert jd_location_ok('This position is onsite in St. Louis.')"
         )
 

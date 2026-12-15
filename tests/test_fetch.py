@@ -143,6 +143,13 @@ class StackDetectionTests(unittest.TestCase):
         for inflated in ("Java", "Sql", "Aws", "React"):
             self.assertNotIn(inflated, matched)
 
+    def test_a_skill_counts_however_the_posting_joins_its_words(self):
+        with patch.object(fi, "_CORE_STRENGTHS", ["root cause analysis"]), patch.object(fi, "_FOCUS_AREAS", []), \
+                patch.object(fi, "_CORE_STRENGTH_RES", {"root cause analysis": fi.term_regex("root cause analysis")}):
+            score, matched = fi.score_job("Engineer", "Lead root-cause analysis of field failures.")
+        self.assertGreater(score, 0)
+        self.assertEqual(matched, ["Root cause analysis"])
+
     def test_real_mentions_are_detected(self):
         _, matched = fi.score_job("Engineer", "Java, SQL and AWS, plus React.js and Node.")
         self.assertLessEqual({"Java", "Sql", "Aws", "React", "Node"}, set(matched))

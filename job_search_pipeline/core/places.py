@@ -1,4 +1,6 @@
 """US state names by postal abbreviation, and large US cities, for rules that read locations."""
+import re
+
 US_STATES = {
     'al': 'alabama', 'ak': 'alaska', 'az': 'arizona', 'ar': 'arkansas', 'ca': 'california', 'co': 'colorado',
     'ct': 'connecticut', 'de': 'delaware', 'fl': 'florida', 'ga': 'georgia', 'hi': 'hawaii', 'id': 'idaho',
@@ -22,3 +24,12 @@ US_CITIES = (
     'washington d.c.', 'arlington', 'atlanta', 'charlotte', 'raleigh', 'nashville', 'miami', 'orlando', 'tampa',
     'st. louis', 'st louis', 'kansas city', 'new orleans',
 )
+
+# A location that only counts places: Workday gives "2 Locations" for a role posted in several, and lists them only on the
+# posting itself (scrape.py reads them from there)
+_LOCATION_COUNT_RE = re.compile(r'\d+\s+locations?', re.IGNORECASE)
+
+
+def is_location_count(loc: str | None) -> bool:
+    """True for a location such as "3 Locations", which names no place."""
+    return bool(_LOCATION_COUNT_RE.fullmatch((loc or '').strip()))

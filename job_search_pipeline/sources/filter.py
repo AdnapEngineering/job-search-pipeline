@@ -29,7 +29,7 @@ from job_search_pipeline.core.config import (
 )
 from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.log import setup_logging
-from job_search_pipeline.core.places import US_CITIES, US_STATES
+from job_search_pipeline.core.places import US_CITIES, US_STATES, is_location_count
 from job_search_pipeline.core.urls import is_aggregator_url, is_web_url, normalize_url
 
 log = logging.getLogger("job_search_pipeline.sources.filter")
@@ -174,10 +174,17 @@ def is_remote(loc):
     return bool(_REMOTE_LOCATION_RE.search((loc or "").lower()))
 
 
+_LOCATION_LIST_RE = re.compile(r'[;|]')
+
+
 def is_local_metro(loc):
-    loc = (loc or '').lower()
+    """True when `loc`, or one place in a list of them ("Rochester, NY; Minneapolis, MN"), is in the local metro."""
     if not _LOCAL_METRO_RE and not _LOCAL_STATE_ONLY_RE:
         return False
+    return any(_is_local_place(part.strip()) for part in _LOCATION_LIST_RE.split((loc or '').lower()))
+
+
+def _is_local_place(loc):
     if _LOCAL_METRO_EXCLUDE_RE and _LOCAL_METRO_EXCLUDE_RE.search(loc):
         return False
     return bool(
@@ -199,9 +206,9 @@ def names_only_home_country(loc):
 def is_valid_location(loc, remote_flag=False):
     loc_lower = (loc or '').strip().lower()
 
-    # Some ATS feeds omit location entirely. Trust the feed's remote flag when set;
-    # otherwise let the scraper and evaluator decide from the JD text.
-    if loc_lower in UNSPECIFIED_LOCATIONS:
+    # Some ATS feeds omit location entirely, or give only a count ("2 Locations"). Trust the feed's remote flag when
+    # set; otherwise let the scraper (which reads a Workday posting's own places) and the evaluator decide.
+    if loc_lower in UNSPECIFIED_LOCATIONS or is_location_count(loc_lower):
         return True
 
     if is_abroad(loc_lower):
