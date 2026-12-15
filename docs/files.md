@@ -64,7 +64,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`pipeline.py`](../job_search_pipeline/pipeline.py) | End-to-end orchestrator and CLI flags, source-health monitor, pre-LLM blocklist filter, and notifier. |
 | [`sources/filter.py`](../job_search_pipeline/sources/filter.py) | Stage 1 async downloader for the GitHub ATS chunk feed, the location/title/salary filters, and orchestrator for the other sources. |
 | [`sources/linkedin_indeed.py`](../job_search_pipeline/sources/linkedin_indeed.py) | Stage 1 LinkedIn, Indeed & Glassdoor scraper (`python-jobspy`): LinkedIn job-page cache and per-run page cap, 429 detection, cooldowns after a block, optional proxy, and remote evidence checks. |
-| [`sources/watchlist.py`](../job_search_pipeline/sources/watchlist.py) | Stage 1 connector for the companies on the watchlist: every open role on their Ashby, Greenhouse or Lever board. |
+| [`sources/watchlist.py`](../job_search_pipeline/sources/watchlist.py) | Stage 1 connector for the companies on the watchlist: every open role on their Ashby, Greenhouse or Lever board, and the roles a Workday career site's search finds for your search terms. |
 | [`sources/job_boards.py`](../job_search_pipeline/sources/job_boards.py) | Stage 1 connector for Remote OK, Jobicy, Himalayas, We Work Remotely, and Hacker News "Who is hiring?". |
 | [`scrape.py`](../job_search_pipeline/scrape.py) | Stage 2 async JD enricher supporting Ashby, Lever, Greenhouse, BambooHR, Workday CXS, and HTML fallback. |
 | [`evaluate.py`](../job_search_pipeline/evaluate.py) | Stage 3 deterministic evaluator, JD logistics/onsite blocker, context-aware requirement parser, and scorer. |

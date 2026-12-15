@@ -1,20 +1,21 @@
 """Company watchlist: read chosen companies' own job boards directly, for those the ATS feed misses or lists late.
 
 `job-search watch URL` (commands/watch.py) adds a board to data/watchlist.json. Every fetch then lists all open roles
-on each one through the ATS's public API (Ashby, Greenhouse, Lever) and puts them through the same Stage 1 filters as
-the feed. A role counts as first seen when it first shows up here, not when it was published, so roles already open
+on each one through the ATS's public API (Ashby, Greenhouse, Lever; on Workday, the roles its search finds for
+sources.search_terms) and puts them through the same Stage 1 filters as the feed. A role counts as first seen when it first shows up here, not when it was published, so roles already open
 when a company is added get looked at too; `posted` keeps the published date.
 """
 import logging
 import os
 import re
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, unquote
 
-from job_search_pipeline.core.config import atomic_write_json, get_path, load_state
-from job_search_pipeline.core.http import get_json, log_failure
+from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_state
+from job_search_pipeline.core.http import get_json, log_failure, post_json
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.scrape import (
     clean_html,
@@ -40,7 +41,12 @@ _BOARD_RES = [
     ("lever", re.compile(r"(?:jobs|api)\.lever\.co/(?:v0/postings/)?" + _SLUG, re.IGNORECASE)),
 ]
 _NOT_SLUGS = {"embed", "api", "v0", "v1", "posting-api", "assets", "static", "favicon.ico", "robots.txt"}
-ATS_NAMES = {"ashby": "Ashby", "greenhouse": "Greenhouse", "lever": "Lever", "lever_eu": "Lever"}
+# A Workday career site, {tenant}.wd{N}.myworkdayjobs.com/[{locale}/]{site}, or its API path /wday/cxs/{tenant}/{site}.
+# Its slug is "host/site". A two-letter site ("us") is not taken for a locale: "job" can't be a site.
+_WORKDAY_RE = re.compile(
+    r"([a-z0-9-]+\.wd\d+\.myworkdayjobs\.com)/(?:wday/cxs/[a-z0-9_-]+/|[a-z]{2}(?:-[a-z]{2})?/)?"
+    r"(?!(?:job|details|wday)(?:[/?#\"'\s<>]|$))([a-z0-9_-]+)", re.IGNORECASE)
+ATS_NAMES = {"ashby": "Ashby", "greenhouse": "Greenhouse", "lever": "Lever", "lever_eu": "Lever", "workday": "Workday"}
 
 
 def find_boards(text):
@@ -51,6 +57,9 @@ def find_boards(text):
             slug = unquote(slug)
             if slug.lower() not in _NOT_SLUGS:
                 found.setdefault((ats, slug.lower()), (ats, slug))
+    for host, site in _WORKDAY_RE.findall(text or ""):
+        slug = f"{host.lower()}/{site}"
+        found.setdefault(("workday", slug.lower()), ("workday", slug))
     return list(found.values())
 
 
@@ -58,6 +67,11 @@ def load_watchlist():
     raw = load_state(WATCHLIST_PATH, [])
     return [e for e in raw if isinstance(e, dict) and e.get("ats") in ATS_NAMES and e.get("slug")] \
         if isinstance(raw, list) else []
+
+
+def board_name(ats, slug):
+    """The part of a board's slug that names the company: a Workday slug is "{tenant}.wd5.myworkdayjobs.com/{site}"."""
+    return slug.split(".")[0] if ats == "workday" else slug
 
 
 def save_watchlist(entries):
@@ -104,12 +118,58 @@ def _lever_jobs(slug, host="api.lever.co"):
     return jobs
 
 
+# Workday's search returns at most 20 roles a request. A large company's site has thousands, so it is searched for each
+# of sources.search_terms, up to WORKDAY_PAGES_PER_TERM pages, with a pause between requests, instead of read whole.
+WORKDAY_PAGE = 20
+WORKDAY_PAGES_PER_TERM = 2
+WORKDAY_PAUSE_SECONDS = 0.5
+_WORKDAY_POSTED_RE = re.compile(r"posted (today|yesterday|(\d+) days? ago)", re.IGNORECASE)
+
+
+def _workday_posted(text):
+    """The day a Workday search result was posted ("Posted 3 Days Ago"), or None ("Posted 30+ Days Ago" is vague)."""
+    m = _WORKDAY_POSTED_RE.search(text or "")
+    if not m:
+        return None
+    days = 0 if m.group(1).lower() == "today" else 1 if m.group(1).lower() == "yesterday" else int(m.group(2))
+    return (datetime.now(UTC) - timedelta(days=days)).date().isoformat()
+
+
+def _workday_jobs(slug):
+    """Roles on a Workday career site that its search finds for sources.search_terms. The results carry no description:
+    Stage 2 reads each from the posting's own API, along with the places of a role listed as "2 Locations"."""
+    host, _, site = slug.partition("/")
+    api = f"https://{host}/wday/cxs/{host.split('.')[0]}/{site}/jobs"
+    roles = {}
+    for term in dict.fromkeys(CFG["sources"]["search_terms"] or [""]):
+        total = 0
+        for page in range(WORKDAY_PAGES_PER_TERM):
+            if roles or page:
+                time.sleep(WORKDAY_PAUSE_SECONDS)
+            data = post_json(api, {"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": page * WORKDAY_PAGE,
+                                   "searchText": term})
+            postings = data.get("jobPostings") or []
+            total = total or int(data.get("total") or 0)  # later pages may say 0
+            for p in postings:
+                path = p.get("externalPath")
+                if path and path not in roles:
+                    roles[path] = {"id": path, "title": p.get("title"), "url": f"https://{host}/{site}{path}",
+                                   "posted": _workday_posted(p.get("postedOn")), "location": p.get("locationsText") or "",
+                                   "remote": False, "description": ""}
+            if len(postings) < WORKDAY_PAGE or (page + 1) * WORKDAY_PAGE >= total:
+                break
+    return list(roles.values())
+
+
 def board_jobs(ats, slug):
-    """Every open role on a board; raises when it can't be read."""
+    """Every open role on a board (on Workday, the ones its search finds for your search terms); raises when it can't
+    be read."""
     if ats == "ashby":
         return _ashby_jobs(slug)
     if ats == "greenhouse":
         return _greenhouse_jobs(slug)
+    if ats == "workday":
+        return _workday_jobs(slug)
     return _lever_jobs(slug, "api.eu.lever.co" if ats == "lever_eu" else "api.lever.co")
 
 

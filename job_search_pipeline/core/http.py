@@ -36,6 +36,13 @@ def get_json(url: str, timeout: float = 30) -> Any:
     return _get(url, JSON_HEADERS, timeout).json()
 
 
+def post_json(url: str, payload: Any, timeout: float = 30) -> Any:
+    """The JSON a POST of `payload` to `url` answers with (Workday's job search). Raises like get_json."""
+    response = requests.post(url, json=payload, headers=JSON_HEADERS, timeout=timeout)
+    response.raise_for_status()
+    return response.json()
+
+
 def get_text(url: str, timeout: float = 30) -> str:
     """The page or feed at `url`, read as UTF-8 whatever the server calls it. Raises OSError when it can't be read."""
     return _get(url, _FEED_HEADERS, timeout).content.decode('utf-8', errors='replace')

@@ -24,6 +24,25 @@ def ashby(jid="a1", title=TITLE, location="Remote - US", workplace="Remote", **e
             "publishedAt": "2026-01-05T10:00:00+00:00", "descriptionHtml": DESC, **extra}
 
 
+WORKDAY = {"ats": "workday", "slug": "acme.wd5.myworkdayjobs.com/External", "name": "Acme"}
+
+
+def workday(n, title=TITLE, where="Remote - United States", posted="Posted 3 Days Ago"):
+    return {"title": title, "externalPath": f"/job/Remote/Engineer_R{n}", "locationsText": where, "postedOn": posted,
+            "bulletFields": [f"R{n}"]}
+
+
+def serve_workday(pages):
+    """A post_json stand-in: {search text: [page of results, ...]}; records (url, search text, offset)."""
+    calls = []
+
+    def post(url, payload, timeout=30):
+        calls.append((url, payload["searchText"], payload["offset"]))
+        results = pages[payload["searchText"]][payload["offset"] // wl.WORKDAY_PAGE]
+        return {"total": 25 if payload["offset"] == 0 else 0, "jobPostings": results}  # later pages say 0
+    return patch.object(wl, "post_json", side_effect=post), patch.object(wl, "WORKDAY_PAUSE_SECONDS", 0), calls
+
+
 def serve(**boards):
     """A get_json stand-in: {board slug: payload or exception}."""
     def get(url, timeout=30):
@@ -55,6 +74,12 @@ class FindBoardTests(unittest.TestCase):
             "https://boards-api.greenhouse.io/v1/boards/acme/jobs": ("greenhouse", "acme"),
             "https://jobs.lever.co/acme/123": ("lever", "acme"),
             "https://jobs.eu.lever.co/acme": ("lever_eu", "acme"),
+            "https://medtronic.wd1.myworkdayjobs.com/en-US/MedtronicCareers/job/Minneapolis/Engineer_R1":
+                ("workday", "medtronic.wd1.myworkdayjobs.com/MedtronicCareers"),
+            "https://acme.wd5.myworkdayjobs.com/External": ("workday", "acme.wd5.myworkdayjobs.com/External"),
+            "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/jobs":
+                ("workday", "acme.wd5.myworkdayjobs.com/External"),
+            "https://acme.wd5.myworkdayjobs.com/us/job/Remote/Engineer_R1": ("workday", "acme.wd5.myworkdayjobs.com/us"),
         }.items():
             with self.subTest(url=url):
                 self.assertEqual(wl.find_boards(url), [want])
@@ -116,6 +141,29 @@ class FetchTests(_Base):
         self.assertEqual((lv["ats"], lv["posted"], lv["remote"]), ("Lever", "2026-01-05", True))
         self.assertIn("5 years of React", lv["description_full"])
 
+    def test_workday_is_searched_for_each_search_term_a_page_at_a_time(self):
+        wl.save_watchlist([dict(WORKDAY)])
+        full, rest = [workday(i) for i in range(20)], [workday(i) for i in range(20, 25)]
+        post, pause, calls = serve_workday({"Frontend Engineer": [full, rest], "Web Developer": [rest]})
+        terms = ["Frontend Engineer", "Frontend Engineer", "Web Developer"]
+        with post, pause, patch.dict(wl.CFG["sources"], {"search_terms": terms}):
+            jobs = self.fetch()
+        self.assertEqual([(t, o) for _, t, o in calls], [("Frontend Engineer", 0), ("Frontend Engineer", 20),
+                                                         ("Web Developer", 0)])
+        self.assertEqual(calls[0][0], "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/jobs")
+        self.assertEqual(len(jobs), 25)  # the second term's results are the same roles
+        three_days_ago = (datetime.now(UTC) - timedelta(days=3)).date().isoformat()
+        self.assertEqual((jobs[0]["url"], jobs[0]["ats"], jobs[0]["posted"]),
+                         ("https://acme.wd5.myworkdayjobs.com/External/job/Remote/Engineer_R0", "Workday", three_days_ago))
+        self.assertNotIn("description_full", jobs[0])  # Stage 2 reads it from the posting's own API
+
+    def test_workday_dates(self):
+        today = datetime.now(UTC).date()
+        self.assertEqual(wl._workday_posted("Posted Today"), today.isoformat())
+        self.assertEqual(wl._workday_posted("Posted Yesterday"), (today - timedelta(days=1)).isoformat())
+        self.assertIsNone(wl._workday_posted("Posted 30+ Days Ago"))
+        self.assertIsNone(wl._workday_posted(None))
+
     def test_a_crash_is_reported_and_does_not_stop_the_run(self):
         stats = {}
         with patch.object(wl, "fetch_watchlist", side_effect=RuntimeError("boom")), \
@@ -147,6 +195,14 @@ class WatchCommandTests(_Base):
         self.assertEqual(self.run_cmd("--remove", "acme labs")[0], 0)
         self.assertEqual(wl.load_watchlist(), [])
         self.assertEqual(self.run_cmd("--remove", "nobody")[0], 1)
+
+    def test_a_workday_posting_link_adds_its_career_site(self):
+        post, pause, _ = serve_workday({"Senior Frontend Engineer": [[workday(1)]]})
+        with post, pause, patch.dict(wl.CFG["sources"], {"search_terms": ["Senior Frontend Engineer"]}):
+            code, out = self.run_cmd("https://acme.wd5.myworkdayjobs.com/en-US/External/job/Remote/Engineer_R1")
+        self.assertEqual(code, 0)
+        self.assertIn("Watching Acme (Workday): 1 open role(s), 1 pass", out)
+        self.assertEqual(wl.load_watchlist(), [dict(WORKDAY)])
 
     def test_a_careers_page_is_searched_for_its_board(self):
         page = '<script src="https://boards.greenhouse.io/embed/job_board/js?for=gco"></script>'
