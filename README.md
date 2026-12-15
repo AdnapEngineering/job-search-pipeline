@@ -73,10 +73,10 @@ uv run job-search setup
 
 ```bash
 uv run job-search --check
-uv run job-search first-run     # a search with Notion, the AI review and notifications off
+uv run job-search first-run     # the last 30 days, with Notion, the AI review and notifications off
 ```
 
-The check may warn that optional AI features are missing; that is fine for this first search. The search streams over a million job-board rows and usually takes **several minutes**: leave it running until it prints `Pipeline complete.` Then open `data/digest.html` in your browser: `open data/digest.html` on macOS, `explorer.exe "$(wslpath -w data/digest.html)"` on Windows (WSL), `xdg-open data/digest.html` on Linux.
+The check may warn that optional AI features are missing; that is fine for this first search. It looks back 30 days, to show what is open now; scheduled runs then look only `sources.lookback_days` (3) back for what is new, and keep what the first search found until it is 30 days old. The search streams over a million job-board rows and usually takes **several minutes**: leave it running until it prints `Pipeline complete.` Then open `data/digest.html` in your browser: `open data/digest.html` on macOS, `explorer.exe "$(wslpath -w data/digest.html)"` on Windows (WSL), `xdg-open data/digest.html` on Linux.
 
 ### What to expect, and if you get few matches
 

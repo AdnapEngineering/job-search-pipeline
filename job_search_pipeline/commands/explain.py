@@ -27,7 +27,7 @@ from job_search_pipeline.evaluate import (
     score_breakdown,
 )
 from job_search_pipeline.sources.filter import (
-    is_recent,
+    is_current,
     is_valid_company,
     is_valid_location,
     is_valid_salary,
@@ -103,7 +103,7 @@ def stage1_trace(job):
     loc, remote = job.get("location", ""), job.get("remote") is True
     title_reason = title_reject_reason(job.get("title", ""))
     checks = [
-        ("not_recent", None if not first_seen else is_recent(first_seen),
+        ("not_recent", None if not first_seen else is_current(job),
          "no first_seen (not from a feed)" if not first_seen else f"first seen {first_seen[:10]}"),
         ("company", is_valid_company(job.get("company")), job.get("company") or "no company"),
         ("location", is_valid_location(loc, remote), f"{loc or 'no location'}" + (" (remote flag)" if remote else "")),

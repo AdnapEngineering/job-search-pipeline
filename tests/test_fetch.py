@@ -389,7 +389,7 @@ class FeedOutageTests(unittest.TestCase):
 
         with patch.object(ff, "fetch_github_feed", broken_feed), patch.object(ff, "fetch_jobspy", fake_jobspy), \
                 patch.object(ff, "fetch_boards", lambda stats: []), \
-                patch.object(ff, "is_recent", lambda first_seen: True), \
+                patch.object(ff, "is_recent", lambda first_seen, days=None: True), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
             asyncio.run(ff.main())
         with open(ff.FILTERED_JOBS_PATH, encoding="utf-8") as f:

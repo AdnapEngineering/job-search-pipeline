@@ -225,7 +225,7 @@ def run_stage_script(args, step_name, cmd):
 
 COMMANDS_HELP = """commands (before any flags):
   setup                    create config.json with guided questions (setup --help for its flags)
-  first-run                a first search: no Notion, AI review or notification
+  first-run                a first search over the last 30 days: no Notion, AI review or notification
   rescore                  re-score the postings already fetched, after a skills or scoring edit
   dismiss URL ...          never show these roles (or their reposts) again; --undo reverses
   applied URL ...          dismiss them and remember the company as applied to; --undo reverses
@@ -235,6 +235,12 @@ COMMANDS_HELP = """commands (before any flags):
   notion-setup             create the Notion database (--parent PAGE) or check the one you have (--check)
 
 first-run and rescore accept the flags below too, e.g. `job-search rescore --min-score 70`."""
+
+
+def _positive_days(value):
+    if not (value.isascii() and value.isdigit() and int(value) > 0):
+        raise argparse.ArgumentTypeError(f"expected a whole number of days above 0, got {value!r}")
+    return int(value)
 
 
 def build_parser():
@@ -274,6 +280,9 @@ def build_parser():
     parser.add_argument("--init-output", metavar="PATH", default=None,
                         help="With --init-config: where to write the draft (default config.draft.json)")
     parser.add_argument("--force", action="store_true", help="With --init-config: overwrite --init-output if it exists")
+    parser.add_argument("--lookback-days", type=_positive_days, metavar="N",
+                        help="Look back N days for postings this run instead of sources.lookback_days (first-run "
+                             "uses 30); postings it finds are kept that long")
     parser.add_argument("--skip-fetch", action="store_true", help="Skip fetching and filtering step")
     parser.add_argument("--skip-scrape", action="store_true", help="Skip batch scraping JD step")
     parser.add_argument("--no-notion", action="store_true", help="Skip syncing to Notion")
@@ -526,6 +535,7 @@ def record_application_stages():
 
 
 FEW_MATCHES = 5
+NEAR_MISS_HINTS = 5
 
 
 def few_matches_hint(eval_results):
@@ -533,12 +543,19 @@ def few_matches_hint(eval_results):
     if len(eval_results["top_matches"]) >= FEW_MATCHES:
         return []
     drops = eval_results.get("dropped_by_rule") or []
-    lines = ["Few matches. The rules that dropped the most postings that had a matching title:"] if drops else []
+    near_misses = eval_results.get("title_near_misses") or []
+    lines = ["Few matches. The rules that dropped the most postings:"] if drops else []
     for d in drops[:3]:
         lines.append(f"  {d['count']:,} × {d.get('label') or d['rule']}")
-        ex = (d.get("examples") or [None])[0]
+        # A job board's search returns many unrelated titles: show the title drop that fits best, not the first one
+        ex = near_misses[0] if d["rule"] == "title" and near_misses else (d.get("examples") or [None])[0]
         if ex:
             lines.append(f"      e.g. {ex.get('company')} · {ex.get('title')}: {ex.get('url')}")
+    if near_misses:
+        lines.append("Postings that fit your skills but not your titles (add a title you want with "
+                     "uv run job-search setup --add-titles ...):")
+        lines += [f"  {e['score']}% · {e.get('company')} · {e.get('title')}: {e.get('url')}"
+                  for e in near_misses[:NEAR_MISS_HINTS]]
     lines.append("See why any posting was dropped: uv run job-search --explain 'URL'. Missing title spellings and "
                  "too few skills are the usual causes: uv run job-search setup --add-titles ... / --add-skills ...")
     return lines

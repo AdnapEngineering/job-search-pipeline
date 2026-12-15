@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
@@ -23,6 +24,13 @@ class ConfigLoadTest(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             return pipeline_config.load_config(path), err.getvalue()
+
+    def test_a_runs_lookback_flag_replaces_the_configured_window(self):
+        for value, want in (("30", 30), ("0", 3), ("soon", 3), ("", 3)):
+            with self.subTest(value=value), \
+                    unittest.mock.patch.dict(os.environ, {pipeline_config.LOOKBACK_ENV: value}):
+                cfg = pipeline_config.apply_lookback_override(pipeline_config.load_config(self.own))
+                self.assertEqual(cfg["sources"]["lookback_days"], want)
 
     def test_missing_config_is_just_the_defaults_never_the_template(self):
         cfg, notice = self._load(self.own)

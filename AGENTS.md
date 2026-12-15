@@ -53,7 +53,7 @@ uv run job-search --check
 mkdir -p data && uv run job-search first-run > data/first_run.log 2>&1   # in the background
 ```
 
-Do this before the profile: the first search needs no profile, no AI and no accounts, so the person sees real matches within minutes. Warnings about missing optional AI features are fine here. **Use exactly that command for the first run**, not `./run_job_search.sh`: the wrapper also turns on the AI review, Notion and alerts once they are set up. (`--check` suggests the right one: the first-search command until a search has run.)
+Do this before the profile: the first search needs no profile, no AI and no accounts, so the person sees real matches within minutes. It looks back 30 days (`--lookback-days 30`), not the scheduled runs' 3, so it shows what is open now; a re-run of `first-run` after tuning does the same. Warnings about missing optional AI features are fine here. **Use exactly that command for the first run**, not `./run_job_search.sh`: the wrapper also turns on the AI review, Notion and alerts once they are set up. (`--check` suggests the right one: the first-search command until a search has run.)
 
 The search streams over a million job-board rows and takes several minutes. Run it in the background with its output in a log as above (or with a long timeout), check the log now and then, and don't kill it and start over. It succeeded when the log ends with `Pipeline complete.` and `data/digest.html` exists. Then open the digest (`open` on macOS, `xdg-open` on Linux, `explorer.exe "$(wslpath -w data/digest.html)"` on WSL) and go through the top matches with the person.
 

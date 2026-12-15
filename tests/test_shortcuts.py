@@ -1,5 +1,8 @@
 """The `job-search` entry point: where each command goes, and the short names for the documented flag combinations."""
 import builtins
+import os
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -7,21 +10,45 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 from job_search_pipeline import __main__ as entry
 from job_search_pipeline.commands import check, setup
+from job_search_pipeline.core.env import LOOKBACK_ENV, ROOT_DIR
 
 
 class ShortcutTests(unittest.TestCase):
     def run_entry(self, *argv):
-        with patch.object(entry.sys, "argv", ["job-search", *argv]), \
-                patch("job_search_pipeline.pipeline.main") as run:
+        """The flags the pipeline gets for `job-search ARGV`; the lookback window it sees is left in self.days."""
+        def run(args):
+            self.days = os.environ.get(LOOKBACK_ENV)
+        with patch.object(entry.sys, "argv", ["job-search", *argv]), patch.dict(os.environ), \
+                patch("job_search_pipeline.pipeline.main", side_effect=run) as run_mock:
+            os.environ.pop(LOOKBACK_ENV, None)
             entry.main()
-        return run.call_args.args[0]
+        return run_mock.call_args.args[0]
 
     def test_rescore_reuses_fetched_postings_with_every_side_effect_off(self):
         self.assertEqual(self.run_entry("rescore"), ["--skip-fetch", "--skip-scrape", "--no-notion",
                                                      "--no-llm-review", "--no-notify"])
 
-    def test_first_run_turns_off_notion_ai_and_alerts(self):
-        self.assertEqual(self.run_entry("first-run"), ["--no-notion", "--no-llm-review", "--no-notify"])
+    def test_first_run_turns_off_notion_ai_and_alerts_and_looks_back_30_days(self):
+        self.assertEqual(self.run_entry("first-run"), ["--no-notion", "--no-llm-review", "--no-notify",
+                                                       "--lookback-days", "30"])
+        self.assertEqual(self.days, "30")
+
+    def test_a_lookback_flag_is_set_for_every_stage_and_the_last_one_wins(self):
+        self.run_entry("first-run", "--lookback-days", "7")
+        self.assertEqual(self.days, "7")
+        self.run_entry("rescore")
+        self.assertIsNone(self.days)
+        self.assertEqual(entry.lookback_days_arg(["--lookback-days=14"]), "14")
+        for argv in (["--lookback-days", "0"], ["--lookback-days"], ["--lookback-days", "two"]):
+            self.assertIsNone(entry.lookback_days_arg(argv), argv)
+
+    def test_output_is_written_line_by_line_also_into_a_log_file(self):
+        # A first search is often run with its output going to a log; without this the log stays empty for minutes
+        code = ("from job_search_pipeline.__main__ import _stream_output; _stream_output(); import os, sys; "
+                "print(sys.stdout.line_buffering, os.environ['PYTHONUNBUFFERED'])")
+        result = subprocess.run([sys.executable, "-c", code], cwd=ROOT_DIR, capture_output=True, text=True,
+                                check=True)
+        self.assertEqual(result.stdout.split(), ["True", "1"])
 
     def test_extra_flags_are_passed_through(self):
         self.assertEqual(self.run_entry("rescore", "--min-score", "70")[-2:], ["--min-score", "70"])
