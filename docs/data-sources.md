@@ -48,7 +48,8 @@ uv run job-search watch                                        # list the watche
 uv run job-search watch --remove 'Company'
 ```
 
-- Supported boards: Ashby, Greenhouse and Lever, through their public APIs. A careers page is searched for a link to, or an embed of, one of them; if none is found, open one of the company's postings and use its link.
+- Supported boards: Ashby, Greenhouse and Lever, through their public APIs, and Workday career sites (`https://{company}.wd5.myworkdayjobs.com/...`). A careers page is searched for a link to, or an embed of, one of them; if none is found, open one of the company's postings and use its link.
+- A Workday site can hold thousands of roles and its search answers 20 at a time, so it is searched for each of your `sources.search_terms` (up to 40 results a term, with a short pause between requests) instead of read whole. Its results carry no description: Stage 2 reads each from the posting's own API, along with the places of a role listed as "2 Locations". Many large employers the aggregator feed misses use Workday.
 - Its roles go through the same filters, scoring, AI review and outputs as every other source, so it works with or without Notion.
 - A role counts as new when the watchlist first sees it, whatever its published date, so adding a company also brings in roles it already had open. They then age out after `sources.lookback_days` like any other.
 - A role the feed also offered as new that run is listed once and credited to the feed. Any other is credited to the watchlist in `uv run job-search sources`, including one the feed has had for longer than `sources.lookback_days`.

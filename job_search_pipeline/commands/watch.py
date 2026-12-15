@@ -10,6 +10,7 @@ from job_search_pipeline.sources.filter import filter_reason
 from job_search_pipeline.sources.watchlist import (
     ATS_NAMES,
     board_jobs,
+    board_name,
     entry_key,
     find_boards,
     load_watchlist,
@@ -21,7 +22,8 @@ from job_search_pipeline.sources.watchlist import (
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="job-search watch",
-        description="Check companies' own job boards (Ashby, Greenhouse, Lever) on every run. With no URL, list them.")
+        description="Check companies' own job boards (Ashby, Greenhouse, Lever, Workday) on every run. With no URL, "
+                    "list them.")
     parser.add_argument("urls", nargs="*", metavar="URL",
                         help="A job board or posting link, or a careers page that links to or embeds one")
     parser.add_argument("--name", help="The company's name, when the board doesn't give a good one (one URL only)")
@@ -45,8 +47,8 @@ def resolve_board(url):
         except (OSError, ValueError) as e:
             raise ValueError(f"could not open the page ({e})") from e
     if not boards:
-        raise ValueError("no Ashby, Greenhouse or Lever board found there. Open one of the company's postings and "
-                         "use its link; other job boards aren't supported")
+        raise ValueError("no Ashby, Greenhouse, Lever or Workday board found there. Open one of the company's postings "
+                         "and use its link; other job boards aren't supported")
     if len(boards) > 1:
         raise ValueError("more than one board found there; use one posting's link instead. Found: "
                          + ", ".join(f"{ATS_NAMES[a]} {s}" for a, s in boards[:5]))
@@ -61,7 +63,8 @@ def add(url, name=None):
         raise ValueError(f"could not read the {ATS_NAMES[ats]} board \"{slug}\" ({e})") from e
     # Greenhouse gives the company's name; the others only have the board's
     given = next((r["company"] for r in roles if r.get("company")), "")
-    entry = {"ats": ats, "slug": slug, "name": name or given.strip() or display_company(slug.replace("-", " "))}
+    entry = {"ats": ats, "slug": slug,
+             "name": name or given.strip() or display_company(board_name(ats, slug).replace("-", " "))}
     with state_lock():
         entries = load_watchlist()
         old = next((e for e in entries if entry_key(e) == entry_key(entry)), None)
