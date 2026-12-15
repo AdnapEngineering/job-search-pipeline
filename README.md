@@ -67,7 +67,7 @@ uv sync
 uv run job-search setup
 ```
 
-`uv sync` downloads Python and the dependencies into `.venv`, which needs internet and takes a minute. Setup then asks for your job titles, skills, an optional city, pay floor and years of experience, shows a summary, and saves `config.json` when you confirm. It never replaces an existing config. Your answers are stored locally; searches send your job titles and search location to job sources.
+`uv sync` downloads Python and the dependencies into `.venv`, which needs internet and takes a minute. Setup then asks for your job titles, skills, an optional city, pay floor, years of experience and any languages besides English you work in, shows a summary, and saves `config.json` when you confirm. It never replaces an existing config. Your answers are stored locally; searches send your job titles and search location to job sources.
 
 ### 3. Check it and run your first search
 
@@ -88,9 +88,10 @@ Few or no matches on a first run is common. The run prints the rules that droppe
 uv run job-search setup --add-titles "Software Engineer Full Stack, Product Engineer"
 uv run job-search setup --add-skills "PostgreSQL, GraphQL, AWS"
 uv run job-search setup --add-nearby "Round Rock, Cedar Park"   # more cities that count as local
+uv run job-search setup --whole-state                            # or every town in your state
 ```
 
-Titles are separated by commas, so leave commas out of a title: spaces and punctuation between words are interchangeable, and "Software Engineer Full Stack" also finds "Software Engineer, Full Stack" and "Software Engineer - Full Stack". Local city names skip same-named cities in other states ("Portland" for Portland, OR skips "Portland, ME"); for a nearby city in another state, put its state after it ("Vancouver, WA").
+Titles are separated by commas, so leave commas out of a title: spaces and punctuation between words are interchangeable, and "Software Engineer Full Stack" also finds "Software Engineer, Full Stack" and "Software Engineer - Full Stack". A `*` between words stands for up to three more: "Principal * Engineer" also finds "Principal Mechanical Design Engineer". Local city names skip same-named cities in other states ("Portland" for Portland, OR skips "Portland, ME"); for a nearby city in another state, put its state after it ("Vancouver, WA").
 
 Each keeps a copy of the previous config in `config.json.bak`. New skills can be re-scored in seconds against the postings already fetched (`uv run job-search rescore`); new titles or cities need a full search. See [Configuration](docs/configuration.md) for every other rule, or to search outside the US.
 
@@ -163,7 +164,7 @@ There are three ways to make `config.json`:
 | Ready to let the AI reviewer tune it | `--init-config` (below), once `candidate_profile.md` is written |
 | Searching outside the US, or want every setting | copy `config.example.json` and edit it ([Configuration](docs/configuration.md)) |
 
-Setup asks its questions, shows a summary and writes a small `config.json` when you confirm; it never replaces an existing one. To skip the questions (in a script, or for an AI agent), pass the answers as flags: `--titles`, `--skills` (at least 3), and optionally `--city`, `--nearby`, `--min-salary` and `--max-years`; add `--dry-run` to print the config without writing it. `--help` lists them. Titles, skills and nearby cities can be added to an existing config later with `--add-titles`, `--add-skills` and `--add-nearby` (each with `--dry-run` too), which keep the search terms and every title and city pattern in step and save the previous version as `config.json.bak`. For anything else, edit it as described in [Configuration](docs/configuration.md); to start over, first move or rename your existing config.
+Setup asks its questions, shows a summary and writes a small `config.json` when you confirm; it never replaces an existing one. To skip the questions (in a script, or for an AI agent), pass the answers as flags: `--titles`, `--skills` (at least 3), and optionally `--city`, `--nearby`, `--whole-state`, `--min-salary`, `--max-years` and `--languages`; add `--dry-run` to print the config without writing it. `--help` lists them. Titles, skills and nearby cities can be added to an existing config later with `--add-titles`, `--add-skills` and `--add-nearby`, and your whole state with `--whole-state` (each with `--dry-run` too), which keep the search terms and every title and city pattern in step and save the previous version as `config.json.bak`. For anything else, edit it as described in [Configuration](docs/configuration.md); to start over, first move or rename your existing config.
 
 To create the full template and optional profile manually:
 

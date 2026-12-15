@@ -1,6 +1,6 @@
 """Dependency-free setup for a first US-based search: interactive, or driven by flags (for scripts and agents).
 
-`--add-titles`, `--add-skills` and `--add-nearby` extend an existing config instead, keeping every
+`--add-titles`, `--add-skills`, `--add-nearby` and `--whole-state` extend an existing config instead, keeping every
 derived field (search terms, title patterns, local-metro patterns) in step, so tuning never means editing
 escaped regexes by hand.
 """
@@ -16,6 +16,7 @@ import textwrap
 
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR, load_env_files
+from job_search_pipeline.core.places import US_CITIES
 from job_search_pipeline.core.places import US_STATES as POSTING_STATES
 
 # Upper-case here, as people type them. Puerto Rico is a place to search from, though the rules that read postings
@@ -32,15 +33,34 @@ _WORD_GAP = r"[\s,:/|()\u2013\u2014-]+"
 # Title words postings spell three ways ("Full Stack", "Full-Stack", "Fullstack"): each matches all three
 _COMPOUND_RE = re.compile(r"\b(full)[\s-]?(stack)\b|\b(front|back)[\s-]?(end)\b")
 _COMPOUND_PATTERNS = {"fullstack": r"full[\s-]?stack", "frontend": r"front[\s-]?end", "backend": r"back[\s-]?end"}
+# A "*" between title words stands for up to this many words: "Principal * Engineer" also finds "Principal
+# Engineer" and "Principal Catheter Manufacturing Engineer". Never added on its own: "Product Manager" must not
+# find "Product Marketing Manager".
+WILDCARD = "*"
+WILDCARD_WORDS = 3
+_ANY_WORDS = "(?:" + _WORD_GAP + r"[^\s,:/|()–—-]+){0," + str(WILDCARD_WORDS) + "}"
 GOOD_SKILL_COUNT = 6
 FIRST_SEARCH = "uv run job-search first-run"
 
 
 def _flexible(text):
     """Lower-case regex for `text`: words joined by spaces or punctuation (_WORD_GAP), compound words in any
-    common spelling."""
+    common spelling, and a "*" between words standing for up to WILDCARD_WORDS more words."""
     text = _COMPOUND_RE.sub(lambda m: "".join(g for g in m.groups() if g), text.lower())
-    return _WORD_GAP.join(_COMPOUND_PATTERNS.get(word, re.escape(word)) for word in text.split())
+    pattern, wildcard = "", False
+    for word in text.split():
+        if word == WILDCARD:
+            wildcard = bool(pattern)  # a leading "*" stands for nothing: a title already finds longer ones
+            continue
+        piece = _COMPOUND_PATTERNS.get(word, re.escape(word))
+        pattern = piece if not pattern else pattern + (_ANY_WORDS if wildcard else "") + _WORD_GAP + piece
+        wildcard = False
+    return pattern
+
+
+def search_term(title):
+    """A title as job sites are searched for it: without its "*" wildcards, which their own search can't read."""
+    return " ".join(word for word in title.split() if word != WILDCARD)
 
 
 def _phrase(text):
@@ -107,19 +127,66 @@ def state_code(region):
     return next((code for code, name in US_STATES.items() if name == region.lower()), None)
 
 
+# A metro area written as one name ("Minneapolis-St. Paul", "Dallas/Fort Worth"): postings name one of its cities
+_METRO_SEPARATOR_RE = re.compile(r"\s*(?:/|–|—|\s-\s)\s*")
+
+
+def city_names(city):
+    """The place names in the city answer, without its state. A metro area ("Minneapolis-St. Paul, MN", "Dallas/Fort
+    Worth, TX") is one name per city, since postings name only one of them and the whole name would match none. A bare
+    hyphen splits only after a large city's name, so a hyphenated city ("Winston-Salem") stays whole."""
+    names = []
+    for name in _METRO_SEPARATOR_RE.split(city.split(",", 1)[0]):
+        parts = [p.strip() for p in name.split("-")]
+        names += parts if len(parts) > 1 and parts[0].lower() in US_CITIES else [name.strip()]
+    return [n for n in names if n]
+
+
+# First words postings abbreviate in some places and not others: "St. Paul", "St Paul" and "Saint Paul" are one city
+_PLACE_PREFIXES = {
+    **dict.fromkeys(("st", "saint"), r"(?:st\.?|saint)"),
+    **dict.fromkeys(("ft", "fort"), r"(?:ft\.?|fort)"),
+    **dict.fromkeys(("mt", "mount"), r"(?:mt\.?|mount)"),
+}
+
+
+def place_pattern(name):
+    """Lower-case regex for a place name; a first word of St./Saint, Ft./Fort or Mt./Mount matches every spelling."""
+    first, _, rest = name.lower().strip().partition(" ")
+    prefix = _PLACE_PREFIXES.get(first.rstrip("."))
+    return prefix + re.escape(" " + rest.strip()) if prefix and rest.strip() else re.escape(name.lower().strip())
+
+
 def local_places(city, nearby):
-    """[(name, state code or None)] for the city and each nearby name. A state typed after a nearby name
-    ("Vancouver, WA" splits into "Vancouver", "WA") is that name's state; the rest share the city's."""
+    """[(name, state code or None)] for the city (each city of a metro area) and each nearby name. A state typed after
+    a nearby name ("Vancouver, WA" splits into "Vancouver", "WA") is that name's state; the rest share the city's."""
     home = state_code(city.split(",", 1)[1]) if "," in city else None
-    places = [(city.split(",", 1)[0].strip(), home)]
+    places = [(name, home) for name in city_names(city)]
+    home_count = len(places)
     for name in nearby:
         code = state_code(name)
         if code and code == name.strip().upper():
-            if len(places) > 1:
+            if len(places) > home_count:
                 places[-1] = (places[-1][0], code)
             continue
         places.append((name, home))
     return places
+
+
+# A state's postal code where a posting's location gives it: "Fridley, MN", "MN - Fridley", "US-MN-Minneapolis",
+# "Fridley, MN 55432". Never after a plain space, since IN, OR, ME and OK are words too ("Remote in US").
+_STATE_CODE_BEFORE = r"(?:(?<=,)|(?<=, )|(?<=-)|(?<=- )|(?<=;)|(?<=; )|(?<=\()|(?<=\| )|^)"
+_STATE_CODE_AFTER = r"(?=\s*(?:$|[,;|()/-]|\d{5}\b|usa?\b|united\b))"
+# State names that are also part of another place's name: West Virginia, Washington, D.C.
+_STATE_NAME_GUARDS = {"VA": r"(?<!west )"}
+_STATE_NAME_TAILS = {"WA": r"(?!,?\s*d\.?c\b)"}
+
+
+def state_patterns(code):
+    """local_metro_patterns entries that make every posting in the state `code` local, by its name or postal code."""
+    name = US_STATES[code].replace(" ", r"\s+")
+    return [_STATE_NAME_GUARDS.get(code, "") + name + _STATE_NAME_TAILS.get(code, ""),
+            _STATE_CODE_BEFORE + code.lower() + _STATE_CODE_AFTER]
 
 
 def other_state_patterns(places):
@@ -128,7 +195,7 @@ def other_state_patterns(places):
     by_state = {}
     for name, code in places:
         if code:
-            by_state.setdefault(code, []).append(re.escape(name.lower()))
+            by_state.setdefault(code, []).append(place_pattern(name))
     patterns = []
     for code, names in by_state.items():
         others = [c.lower() for c in US_STATES if c != code]
@@ -176,14 +243,26 @@ def _number(default):
         _say("Please enter a whole number of 0 or more, or press Enter to skip.", indent=3)
 
 
-def make_config(titles, skills, city, nearby, salary, years):
+def home_state(city):
+    """The postal code of the state in the city answer ("Austin, TX", "Austin, Texas"), or None."""
+    return state_code(city.split(",", 1)[1]) if "," in city else None
+
+
+def _unique(values):
+    return list(dict.fromkeys(values))
+
+
+def make_config(titles, skills, city, nearby, salary, years, languages=(), whole_state=False):
     """Translate plain text answers into the existing configuration format."""
     patterns = [_phrase(title) for title in titles]
     searches = [["indeed", "Remote", "", 40]]
     location = {}
     if city:
         places = local_places(city, nearby)
-        local_patterns = [re.escape(name.lower()) for name, _ in places]
+        local_patterns = _unique(place_pattern(name) for name, _ in places)
+        state = home_state(city)
+        if whole_state and state:
+            local_patterns += state_patterns(state)
         location = {
             "local_display_name": city,
             "local_metro_patterns": local_patterns,
@@ -192,9 +271,15 @@ def make_config(titles, skills, city, nearby, salary, years):
         excludes = other_state_patterns(places)
         if excludes:
             location["local_metro_exclude_patterns"] = excludes
-        searches += [["indeed", city, "", 20]]
+        # A job site searches near one place: the metro area's first city, not a name no posting uses
+        names = city_names(city)
+        region = city.split(",", 1)[1].strip() if "," in city else ""
+        searches += [["indeed", city if len(names) == 1 else ", ".join(filter(None, [names[0], region])), "", 20]]
+    experience = {"max_min_yoe": years}
+    if languages:
+        experience["spoken_languages"] = [language.lower() for language in languages]
     return {
-        "sources": {"search_terms": titles, "searches": searches},
+        "sources": {"search_terms": _unique(search_term(title) for title in titles), "searches": searches},
         "location": location,
         "titles": {
             "target_patterns": patterns,
@@ -208,20 +293,29 @@ def make_config(titles, skills, city, nearby, salary, years):
             "min_sync_score": 55,
         },
         "compensation": {"min_salary": salary},
-        "experience": {"max_min_yoe": years},
+        "experience": experience,
     }
 
 
-def summary(titles, skills, city, nearby, salary, years):
+def _state_title(code):
+    return US_STATES[code].title() if code else ""
+
+
+def summary(titles, skills, city, nearby, salary, years, languages=(), whole_state=False):
     """The answers in plain words, for the confirmation before saving."""
-    where = f"remote, plus local jobs in {city}" + (f" ({', '.join(nearby)})" if nearby else "") if city \
-        else "remote only"
+    where = "remote only"
+    if city:
+        names = city_names(city)
+        places = [*(names if len(names) > 1 else []), *nearby]
+        where = f"remote, plus local jobs in {city}" + (f" ({', '.join(places)})" if places else "")
+        where += f", and anywhere in {_state_title(home_state(city))}" if whole_state and home_state(city) else ""
     return "\n".join([
         f"  Titles:    {', '.join(titles)}",
         f"  Skills:    {', '.join(skills)}",
         f"  Where:     {where}",
         f"  Min pay:   {f'${salary:,}' if salary else 'no minimum'}",
         f"  Max years: {years if years != 99 else 'no limit'}",
+        f"  Languages: {', '.join(['English', *languages])}",
     ])
 
 
@@ -230,7 +324,8 @@ def _ask_once():
               "Write them as postings do. A title also finds longer ones (\"Product Manager\" finds \"Senior "
               "Product Manager\"), and \"Full Stack\", \"Front End\" and \"Back End\" match every spelling. "
               "Leave out commas inside a title: \"Software Engineer Full Stack\" also finds \"Software Engineer, "
-              "Full Stack\" and \"Software Engineer - Full Stack\".",
+              "Full Stack\" and \"Software Engineer - Full Stack\". A * between words stands for up to "
+              f"{WILDCARD_WORDS} more: \"Principal * Engineer\" also finds \"Principal Mechanical Design Engineer\".",
               "Example: Product Manager, Project Manager", step=1)
     titles = _list()
     _question("Your skills, separated by commas (at least 3)",
@@ -258,15 +353,25 @@ def _ask_once():
                   "then ignores same-named cities in other states. Press Enter for none.",
                   "Example: Round Rock, Cedar Park, Texarkana, AR")
         nearby = _list(minimum=0)
+    whole_state = False
+    if home_state(city):
+        _question(f"Count jobs anywhere in {_state_title(home_state(city))} as local? [y/N]",
+                  "Say yes if you would commute or move anywhere in the state: postings name suburbs and towns "
+                  "you might not think to list.")
+        whole_state = input(PROMPT).strip().lower() in ("y", "yes")
     _question("Minimum annual salary in USD", "Press Enter for no minimum.", step=4)
     salary = _number(0)
     _question("Most years of experience a job may ask for", "Press Enter for no limit.", step=5)
     years = _number(99)
-    return titles, skills, city, nearby, salary, years
+    _question("Languages other than English you can work in, separated by commas",
+              "Jobs that require another language are left out; ones that require these are kept. Press Enter "
+              "for none.", "Example: Spanish, Mandarin", step=6)
+    languages = _list(minimum=0)
+    return titles, skills, city, nearby, salary, years, languages, whole_state
 
 
 def _ask():
-    """The six setup answers from interactive prompts, confirmed by the person, or None when cancelled."""
+    """The setup answers from interactive prompts, confirmed by the person, or None when cancelled."""
     print("Job search setup")
     print("================")
     _say("Your answers stay on this computer. When you search, your job titles and location are sent to the "
@@ -290,9 +395,11 @@ def _parse_args(argv):
         prog="job-search setup",
         description="Create a starter config.json. With no flags it asks questions; with --titles and --skills it "
                     "runs without prompts (for scripts and AI agents). It never replaces an existing config. "
-                    "--add-titles, --add-skills and --add-nearby extend an existing config instead.",
+                    "--add-titles, --add-skills, --add-nearby and --whole-state on their own extend an existing "
+                    "config instead.",
     )
-    parser.add_argument("--titles", help='job titles, comma-separated (e.g. "Product Manager, Project Manager")')
+    parser.add_argument("--titles", help='job titles, comma-separated (e.g. "Product Manager, Project Manager"); '
+                                         f'a * between words stands for up to {WILDCARD_WORDS} more words')
     parser.add_argument("--skills", help="at least 3 skills, comma-separated")
     parser.add_argument("--city", default="", help='US city and state for local jobs (e.g. "Austin, TX"); '
                                                    "omit for remote only")
@@ -300,6 +407,11 @@ def _parse_args(argv):
     parser.add_argument("--min-salary", default="", help="minimum annual salary in USD (omit for no minimum)")
     parser.add_argument("--max-years", default="", help="most years of experience a job may require "
                                                         "(omit for no limit)")
+    parser.add_argument("--languages", default="", help="languages other than English you can work in, "
+                                                        "comma-separated; jobs requiring them are kept")
+    parser.add_argument("--whole-state", action="store_true",
+                        help="count jobs anywhere in --city's state as local (on its own: add that to an existing "
+                             "config)")
     update = parser.add_argument_group("extend an existing config")
     update.add_argument("--add-titles", help="job titles to add to the search, comma-separated")
     update.add_argument("--add-skills", help="skills to add to the score, comma-separated")
@@ -310,7 +422,7 @@ def _parse_args(argv):
 
 
 def _answers_from_flags(parser, args):
-    """The six setup answers from flags, validated the way the interactive prompts validate them."""
+    """The setup answers from flags, validated the way the interactive prompts validate them."""
     titles, skills = _split(args.titles or ""), _split(args.skills or "")
     city = args.city.strip()
     salary, years = _whole_number(args.min_salary, 0), _whole_number(args.max_years, 99)
@@ -322,9 +434,12 @@ def _answers_from_flags(parser, args):
         parser.error('--city must start with a city name, e.g. "Austin, TX"')
     if salary is None or years is None:
         parser.error("--min-salary and --max-years take a whole number of 0 or more")
+    if args.whole_state and not home_state(city):
+        parser.error('--whole-state needs --city with a US state, e.g. "Austin, TX"')
     if args.nearby and not city:
         print("Note: --nearby is ignored without --city.", file=sys.stderr)
-    return titles, skills, city, _split(args.nearby) if city else [], salary, years
+    return (titles, skills, city, _split(args.nearby) if city else [], salary, years, _split(args.languages),
+            args.whole_state)
 
 
 def config_path():
@@ -364,15 +479,27 @@ def _append(values, new, key=str.casefold):
     return [*values, *added], added
 
 
-def extend_config(config, titles=(), skills=(), nearby=()):
-    """(updated copy of `config`, notes): `titles`, `skills` and `nearby` added to every field derived from them.
-    A hand-written hn_role_pattern or jd_local_metro_pattern is left alone, with a note."""
+def _update_jd_pattern(location, old_patterns, added, notes):
+    """Rebuild jd_local_metro_pattern from local_metro_patterns, unless it was hand-written (then a note)."""
+    jd = location.get("jd_local_metro_pattern")
+    if jd is None or jd == _metro_pattern(old_patterns):
+        location["jd_local_metro_pattern"] = _metro_pattern(location["local_metro_patterns"])
+    elif added:
+        notes.append("location.jd_local_metro_pattern is hand-written, so it was left alone; add the new "
+                     "places to it yourself.")
+
+
+def extend_config(config, titles=(), skills=(), nearby=(), whole_state=False):
+    """(updated copy of `config`, notes): `titles`, `skills` and `nearby` added to every field derived from them, and
+    with `whole_state` every posting in the local city's state counted as local. A hand-written hn_role_pattern or
+    jd_local_metro_pattern is left alone, with a note."""
     config = json.loads(json.dumps(config))
     notes = []
     if titles:
         sources, title_cfg = config.setdefault("sources", {}), config.setdefault("titles", {})
         old_patterns = _current(config, "titles", "target_patterns")
-        sources["search_terms"], added = _append(_current(config, "sources", "search_terms"), titles)
+        sources["search_terms"], _ = _append(_current(config, "sources", "search_terms"),
+                                             _unique(search_term(t) for t in titles))
         new = [t for t in titles if _phrase(t) not in old_patterns]
         title_cfg["target_patterns"] = [*old_patterns, *[_phrase(t) for t in new]]
         title_cfg["strong_target_patterns"], _ = _append(_current(config, "titles", "strong_target_patterns"),
@@ -383,7 +510,7 @@ def extend_config(config, titles=(), skills=(), nearby=()):
         elif new:
             notes.append("titles.hn_role_pattern is hand-written, so it was left alone; add the new titles to it "
                          "yourself if you want them found in Hacker News's \"Who is hiring?\" thread.")
-        notes.append(f"Added titles: {', '.join(added) or 'none (all already there)'}")
+        notes.append(f"Added titles: {', '.join(new) or 'none (all already there)'}")
     if skills:
         scoring = config.setdefault("skills_and_scoring", {})
         scoring["core_strengths"], added = _append(_current(config, "skills_and_scoring", "core_strengths"),
@@ -397,19 +524,26 @@ def extend_config(config, titles=(), skills=(), nearby=()):
             raise ValueError("this config has no local city (location.local_display_name), so there is nothing "
                              "to add nearby cities to; set it up with --city first")
         old_patterns = _current(config, "location", "local_metro_patterns")
-        places = local_places(location["local_display_name"], nearby)[1:]
+        display = location["local_display_name"]
+        places = local_places(display, nearby)[len(city_names(display)):]
         location["local_metro_patterns"], added = _append(
-            old_patterns, [re.escape(name.lower()) for name, _ in places], key=str)
-        new_places = [(name, code) for name, code in places if re.escape(name.lower()) in added]
+            old_patterns, _unique(place_pattern(name) for name, _ in places), key=str)
+        new_places = [(name, code) for name, code in places if place_pattern(name) in added]
         location["local_metro_exclude_patterns"], _ = _append(
             _current(config, "location", "local_metro_exclude_patterns"), other_state_patterns(new_places), key=str)
-        jd = location.get("jd_local_metro_pattern")
-        if jd is None or jd == _metro_pattern(old_patterns):
-            location["jd_local_metro_pattern"] = _metro_pattern(location["local_metro_patterns"])
-        elif added:
-            notes.append("location.jd_local_metro_pattern is hand-written, so it was left alone; add the new "
-                         "cities to it yourself.")
-        notes.append(f"Added nearby cities: {', '.join(n for n in nearby if re.escape(n.lower()) in added) or 'none'}")
+        _update_jd_pattern(location, old_patterns, added, notes)
+        notes.append(f"Added nearby cities: {', '.join(name for name, _ in new_places) or 'none'}")
+    if whole_state:
+        location = config.setdefault("location", {})
+        state = home_state(location.get("local_display_name") or "")
+        if not state:
+            raise ValueError("this config's local city (location.local_display_name) names no US state, so there is "
+                             'no state to count as local; set it up with --city "City, ST" first')
+        old_patterns = _current(config, "location", "local_metro_patterns")
+        location["local_metro_patterns"], added = _append(old_patterns, state_patterns(state), key=str)
+        _update_jd_pattern(location, old_patterns, added, notes)
+        notes.append(f"Jobs anywhere in {_state_title(state)} count as local"
+                     + ("" if added else " (already the case)"))
     return config, notes
 
 
@@ -432,7 +566,7 @@ def _extend(parser, args, path):
             return 1
         try:
             updated, notes = extend_config(config, _split(args.add_titles or ""), _split(args.add_skills or ""),
-                                           _split(args.add_nearby or ""))
+                                           _split(args.add_nearby or ""), args.whole_state)
         except ValueError as e:
             parser.error(str(e))
         for note in notes:
@@ -469,11 +603,12 @@ def _next_steps(skills):
 
 def main(argv=None):
     parser, args = _parse_args(sys.argv[1:] if argv is None else argv)
-    extending = any(v is not None for v in (args.add_titles, args.add_skills, args.add_nearby))
+    from_flags = args.titles is not None or args.skills is not None
+    extending = (any(v is not None for v in (args.add_titles, args.add_skills, args.add_nearby))
+                 or (args.whole_state and not from_flags))
     if extending:
         load_env_files()
         return _extend(parser, args, config_path())
-    from_flags = args.titles is not None or args.skills is not None
     answers = _answers_from_flags(parser, args) if from_flags else None
     if args.dry_run and not from_flags:
         parser.error("--dry-run needs --titles and --skills (or an --add-* flag)")
@@ -490,7 +625,7 @@ def main(argv=None):
     if os.path.exists(path):
         print(f"Setup stopped: {path} already exists. Your settings were not changed.")
         print("To add titles, skills or nearby cities to it, use `uv run job-search setup --add-titles ...` "
-              "(or --add-skills / --add-nearby). To start over, move it aside first.")
+              "(or --add-skills / --add-nearby / --whole-state). To start over, move it aside first.")
         return 1
 
     if answers is None:

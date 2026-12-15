@@ -52,7 +52,7 @@ class GuidedSetupTest(unittest.TestCase):
     def test_remote_setup_is_usable_by_filters_and_scorer(self):
         self.assertEqual(self.run_setup([
             "Product Manager", "planning, planning, SQL", "planning, SQL, budgeting", "",
-            "", "not a number", "$80,000", "", "",
+            "", "not a number", "$80,000", "", "", "",
         ]), 0)
         config = self.read_config()
         self.assertEqual(config["skills_and_scoring"]["core_strengths"], ["planning", "sql", "budgeting"])
@@ -72,24 +72,26 @@ class GuidedSetupTest(unittest.TestCase):
 
     def test_local_setup_escapes_input_and_adds_searches(self):
         self.assertEqual(self.run_setup([
-            "C++ Developer", "C++, SQL, Git", "", "St. Louis, MO", "St. Charles", "", "7", "y",
+            "C++ Developer", "C++, SQL, Git", "", "St. Louis, MO", "St. Charles", "", "", "7", "", "y",
         ]), 0)
         config = self.read_config()
-        self.assertEqual(config["location"]["local_metro_patterns"], [r"st\.\ louis", r"st\.\ charles"])
+        self.assertEqual(config["location"]["local_metro_patterns"],
+                         [r"(?:st\.?|saint)\ louis", r"(?:st\.?|saint)\ charles"])
         self.assertEqual(config["sources"]["searches"][1][1], "St. Louis, MO")
         self.assertEqual(config["experience"]["max_min_yoe"], 7)
         self.assert_config_runs(
             "from job_search_pipeline.sources.filter import is_valid_title, is_local_metro; "
             "from job_search_pipeline.evaluate import jd_location_ok; "
             "assert is_valid_title('C++ Developer'); assert not is_valid_title('CXX Developer'); "
-            "assert is_local_metro('St. Louis, MO'); "
+            "assert is_local_metro('St. Louis, MO'); assert is_local_metro('Saint Louis, Missouri'); "
+            "assert is_local_metro('St Charles, MO'); "
             "assert jd_location_ok('This position is onsite in St. Louis.')"
         )
 
     def test_titles_match_whole_phrases_and_nearby_skips_state_codes(self):
         self.assertEqual(self.run_setup([
             "Software Engineer, .NET Developer", "C#, SQL, Azure", "", ", TX", "Austin, TX",
-            "Round Rock, TX, Cedar Park", "", "", "",
+            "Round Rock, TX, Cedar Park", "", "", "", "", "",
         ]), 0)
         config = self.read_config()
         self.assertEqual(config["location"]["local_metro_patterns"], ["austin", r"round\ rock", r"cedar\ park"])
@@ -99,6 +101,48 @@ class GuidedSetupTest(unittest.TestCase):
             "assert not is_valid_title('Software Engineering Manager'); "
             "assert is_valid_title('.NET Developer'); assert STRONG_TARGET_RE.search('.net developer'); "
             "assert is_local_metro('Round Rock, TX'); assert not is_local_metro('Houston, TX')"
+        )
+
+    def test_a_metro_area_is_read_as_its_cities(self):
+        # The whole name, as resumes write it, matches no posting: they say "Minneapolis, MN" or "St. Paul, MN"
+        code, _ = self.run_flags("--titles", "Principal Engineer", "--skills", "DOE, FMEA, CFD",
+                                 "--city", "Minneapolis-St. Paul, MN", "--nearby", "Saint Paul")
+        self.assertEqual(code, 0)
+        config = self.read_config()
+        self.assertEqual(config["location"]["local_metro_patterns"], ["minneapolis", r"(?:st\.?|saint)\ paul"])
+        self.assertEqual(config["sources"]["searches"][1][1], "Minneapolis, MN")
+        self.assertIn("in Minneapolis-St. Paul, MN (Minneapolis, St. Paul)",
+                      setup.summary(["T"], ["a", "b", "c"], "Minneapolis-St. Paul, MN", [], 0, 99))
+        self.assert_config_runs(
+            "from job_search_pipeline.sources.filter import is_local_metro; "
+            "assert is_local_metro('Minneapolis, MN'); assert is_local_metro('St Paul, MN'); "
+            "assert is_local_metro('Saint Paul, Minnesota'); assert is_local_metro('Greater Minneapolis-St. Paul Area'); "
+            "assert not is_local_metro('St. Paul, AL'); assert not is_local_metro('Edina, MN')"
+        )
+
+    def test_whole_state_counts_every_town_in_it(self):
+        code, _ = self.run_flags("--titles", "Principal Engineer", "--skills", "DOE, FMEA, CFD",
+                                 "--city", "Minneapolis, MN", "--whole-state")
+        self.assertEqual(code, 0)
+        self.assert_config_runs(
+            "from job_search_pipeline.sources.filter import is_local_metro; "
+            "from job_search_pipeline.evaluate import jd_location_ok; "
+            "assert all(is_local_metro(l) for l in ('Edina, MN', 'MN - Fridley', 'US-MN-Minneapolis', "
+            "'Shakopee, Minnesota', 'Fridley, MN 55432', 'IL-Bloomington; MN-Lakeville', 'Minnesota, USA')); "
+            "assert not any(is_local_metro(l) for l in ('Bloomington, IN', 'Remote in US', 'Rochester, NY')); "
+            "assert jd_location_ok('This role is onsite in Rochester, Minnesota.')"
+        )
+
+    def test_languages_spoken_keep_jobs_that_require_them(self):
+        code, _ = self.run_flags("--titles", "Engineer", "--skills", "a, b, c", "--languages", "Chinese, Spanish")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read_config()["experience"]["spoken_languages"], ["chinese", "spanish"])
+        self.assert_config_runs(
+            "from job_search_pipeline.evaluate import _language_hit; "
+            "assert not _language_hit('fluent mandarin required.', ''); "
+            "assert not _language_hit('fluency in german or spanish required.', ''); "
+            "assert _language_hit('fluent french required.', ''); "
+            "assert not _language_hit('', 'bilingual spanish engineer')"
         )
 
     def test_existing_config_is_never_replaced(self):
@@ -119,7 +163,7 @@ class GuidedSetupTest(unittest.TestCase):
 
     def test_flags_write_the_same_config_as_the_prompts(self):
         self.assertEqual(self.run_setup([
-            "C++ Developer", "C++, SQL, Git", "", "St. Louis, MO", "St. Charles", "$90,000", "7", "",
+            "C++ Developer", "C++, SQL, Git", "", "St. Louis, MO", "St. Charles", "", "$90,000", "7", "", "",
         ]), 0)
         prompted = self.read_config()
         os.remove(self.path)
@@ -160,6 +204,8 @@ class GuidedSetupTest(unittest.TestCase):
             ("--titles", "Product Manager", "--skills", "a, b, c", "--min-salary", "lots"),
             ("--titles", "Product Manager", "--skills", "a, b, c", "--max-years", "-1"),
             ("--dry-run",),
+            ("--titles", "Product Manager", "--skills", "a, b, c", "--whole-state"),
+            ("--titles", "Product Manager", "--skills", "a, b, c", "--city", "Austin", "--whole-state"),
         ]
         for argv in cases:
             with self.subTest(argv=argv):

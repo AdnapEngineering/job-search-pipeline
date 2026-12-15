@@ -16,20 +16,22 @@ The first `uv run` needs internet: it downloads Python and the dependencies into
 
 ### 2. Write `config.json` with setup
 
-Setup can run without prompts. Ask for all six answers **before** the dry run, including the optional ones the person didn't mention (pay and years especially): an omitted flag means "no limit", which they may not intend.
+Setup can run without prompts. Ask for all eight answers **before** the dry run, including the optional ones the person didn't mention (pay, years and languages especially): an omitted flag means "no limit" or "English only", which they may not intend.
 
 | Flag | What to ask | If they have no answer |
 | :--- | :--- | :--- |
 | `--titles` | Job titles they want, as postings write them (comma-separated) | Required |
 | `--skills` | At least 3 skills, as postings write them | Required |
-| `--city` | A US city and state for local jobs, e.g. `"Austin, TX"` | Omit: remote only |
+| `--city` | A US city and state for local jobs, e.g. `"Austin, TX"`. A metro area (`"Minneapolis-St. Paul, MN"`) is read as its cities | Omit: remote only |
 | `--nearby` | Nearby cities; no state for ones in the same state, the state after any in another (`"Beaverton, Vancouver, WA"`) | Omit |
+| `--whole-state` | Whether any job in the city's state counts as local (they would commute or move anywhere in it). Saves listing every suburb | Omit: only the cities named |
 | `--min-salary` | Minimum annual salary in USD | Omit: no minimum |
 | `--max-years` | The most years of experience a job may ask for | Omit: no limit |
+| `--languages` | Languages other than English they can work in. Jobs requiring any other language are dropped | Omit: English only |
 
-You can suggest titles and skills from a resume the person gives you, but confirm them before writing. Never infer pay or years.
+You can suggest titles and skills from a resume the person gives you, but confirm them before writing. Never infer pay, years or languages. Write a city the way postings do: a resume's "Minneapolis-St. Paul, MN" works, since setup reads it as Minneapolis and St. Paul, and "St.", "St" and "Saint" (likewise Ft./Fort and Mt./Mount) match each other.
 
-- **Titles match as phrases.** Setup already matches every spelling of "Full Stack", "Front End" and "Back End" ("Fullstack" = "Full-Stack" = "Full Stack"), and a longer title still matches ("Senior Product Manager" matches "Product Manager"). Spaces and punctuation between words are interchangeable, so "Software Engineer Full Stack" also matches "Software Engineer, Full Stack", "Software Engineer - Full Stack" and "Software Engineer (Full Stack)". **Titles are comma-separated, so never put a comma inside one:** write reversed titles without it. Other variants are not matched: word order ("Software Engineer Full Stack" is a separate title from "Full Stack Software Engineer"), abbreviations ("Sr.", "SWE") and shorter forms ("Full Stack Engineer" for "Full Stack Software Engineer"). Offer those and include the ones the person agrees to.
+- **Titles match as phrases.** Setup already matches every spelling of "Full Stack", "Front End" and "Back End" ("Fullstack" = "Full-Stack" = "Full Stack"), and a longer title still matches ("Senior Product Manager" matches "Product Manager"). Spaces and punctuation between words are interchangeable, so "Software Engineer Full Stack" also matches "Software Engineer, Full Stack", "Software Engineer - Full Stack" and "Software Engineer (Full Stack)". **Titles are comma-separated, so never put a comma inside one:** write reversed titles without it. Other variants are not matched: word order ("Software Engineer Full Stack" is a separate title from "Full Stack Software Engineer"), abbreviations ("Sr.", "SWE") and shorter forms ("Full Stack Engineer" for "Full Stack Software Engineer"). Offer those and include the ones the person agrees to. Words in between are not matched either, unless the title has a `*` there: "Principal * Engineer" stands for up to three words, so it also finds "Principal Mechanical Design Engineer". Suggest a `*` where postings vary the middle of a title; never add one silently, since "Product * Manager" would also find "Product Marketing Manager".
 - **Skills drive the score.** Three is the minimum, not a good number: suggest 6-10 specific skills as postings write them (frameworks, tools, domains), not only languages.
 - Fix obvious typos and plurals ("Typscript", "Engineers") and tell the person what you changed.
 
@@ -66,6 +68,7 @@ uv run job-search setup --add-titles "Software Engineer Full Stack" --dry-run   
 uv run job-search setup --add-titles "Software Engineer Full Stack"             # writes it, keeps config.json.bak
 uv run job-search setup --add-skills "PostgreSQL, GraphQL"                      # core_strengths + detect_stack_keywords
 uv run job-search setup --add-nearby "Round Rock"                               # needs a local city already set
+uv run job-search setup --whole-state                                           # any job in the local city's state
 ```
 
 A hand-written `hn_role_pattern` or `jd_local_metro_pattern` is left alone, with a note to update it yourself. Local city names get `location.local_metro_exclude_patterns` entries so they don't match a same-named city in another state ("Portland" for Portland, OR skips "Portland, ME"); a nearby city in another state needs its state after it (`--add-nearby "Vancouver, WA"`), or it is treated as being in the home state. Removing a title or skill still means editing `config.json`: remove it from every field above.

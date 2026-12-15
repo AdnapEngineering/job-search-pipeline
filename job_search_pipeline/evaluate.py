@@ -464,11 +464,20 @@ def _clearance_hit(text):
 
 
 _REJECT_FOREIGN_LANG = bool(_EXP_CFG["reject_foreign_language_req"])
-_LANGS = r'(?:spanish|portuguese|french|german|polish|italian|dutch|mandarin|cantonese|japanese|korean|hebrew|arabic)'
+FOREIGN_LANGUAGES = ('spanish', 'portuguese', 'french', 'german', 'polish', 'italian', 'dutch', 'mandarin',
+                     'cantonese', 'japanese', 'korean', 'hebrew', 'arabic')
+# A spoken_languages entry that names more than one of them
+_LANGUAGE_FAMILIES = {'chinese': ('mandarin', 'cantonese')}
+_SPOKEN = {s.strip().lower() for s in _EXP_CFG["spoken_languages"] if s.strip()}
+_SPOKEN |= {lang for s in _SPOKEN for lang in _LANGUAGE_FAMILIES.get(s, ())}
+_LANGS = '(?:' + '|'.join(FOREIGN_LANGUAGES) + ')'  # every language, to read lists ("Spanish or Portuguese")
+# Only the languages the candidate doesn't speak make a requirement
+_ASKED_LANGS = [lang for lang in FOREIGN_LANGUAGES if lang not in _SPOKEN]
 _LANGUAGE_REQ_RE = re.compile(
-    r'\b' + _LANGS + r'\b[^.\n]{0,40}\b(?:required|native|fluent|fluency|conversational|proficien)'
-    r'|\b(?:fluent|fluency|native|bilingual|proficien\w*)\b[^.\n]{0,30}\b' + _LANGS + r'\b'
-)
+    r'\b(?:' + '|'.join(_ASKED_LANGS) + r')\b[^.\n]{0,40}\b(?:required|native|fluent|fluency|conversational|proficien)'
+    r'|\b(?:fluent|fluency|native|bilingual|proficien\w*)\b[^.\n]{0,30}\b(?:' + '|'.join(_ASKED_LANGS) + r')\b'
+) if _ASKED_LANGS else None
+_SPOKEN_RE = re.compile(r'\b(?:' + '|'.join(map(re.escape, sorted(_SPOKEN))) + r')\b') if _SPOKEN else None
 
 _SPECIALTY_REJECT_RULES = [
     {
@@ -894,11 +903,22 @@ def _senior_years_hit(full_desc):
     return f'"{m.group(0)}" > max {MAX_SENIOR_ROLE_YEARS}' if m else ''
 
 
+def _met_by_spoken_language(text, m):
+    """True when the sentence of a language requirement also names one the candidate speaks ("fluent in Spanish or
+    Mandarin" for a Mandarin speaker)."""
+    if _SPOKEN_RE is None:
+        return False
+    start = max(text.rfind(c, 0, m.start()) for c in '.\n') + 1
+    end = min((i for c in '.\n' if (i := text.find(c, m.end())) >= 0), default=len(text))
+    return bool(_SPOKEN_RE.search(text, start, end))
+
+
 def _language_hit(full_desc, title):
-    if not _REJECT_FOREIGN_LANG:
+    if not _REJECT_FOREIGN_LANG or _LANGUAGE_REQ_RE is None:
         return ''
-    m = (next((m for m in _LANGUAGE_REQ_RE.finditer(full_desc) if not _soft_language_ask(full_desc, m)), None)
-         or _LANGUAGE_REQ_RE.search(title))
+    m = (next((m for m in _LANGUAGE_REQ_RE.finditer(full_desc)
+               if not _soft_language_ask(full_desc, m) and not _met_by_spoken_language(full_desc, m)), None)
+         or next((m for m in _LANGUAGE_REQ_RE.finditer(title) if not _met_by_spoken_language(title, m)), None))
     return f'"{m.group(0)}"' if m else ''
 
 

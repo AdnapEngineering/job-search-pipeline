@@ -233,7 +233,8 @@
     "reject_clearance": true,
     "clearance_ignore_terms": [],
     "clearance_obtainable_ok": false,
-    "reject_foreign_language_req": true
+    "reject_foreign_language_req": true,
+    "spoken_languages": []
   },
   "titles": {
     "target_patterns": [
