@@ -122,6 +122,41 @@ class SetupSpellingTest(unittest.TestCase):
             self.assertTrue(pattern.search(title), title)
         self.assertFalse(pattern.search("full stack software engineer"))
 
+    def test_a_star_stands_for_a_few_words(self):
+        from job_search_pipeline.core.config import compile_alternation
+        pattern = re.compile(setup._phrase("Principal * Engineer"))
+        for title in ("principal engineer", "sr. principal catheter manufacturing engineer",
+                      "principal mechanical design engineer, implants", "principal r&d engineer"):
+            self.assertTrue(pattern.search(title), title)
+        for title in ("principal engineering manager", "principal a b c d engineer", "engineer, principal"):
+            self.assertFalse(pattern.search(title), title)
+        self.assertTrue(compile_alternation([setup._strong_phrase("Principal * Engineer")])
+                        .search("principal process development engineer"))
+        self.assertEqual(setup._phrase("* Product Manager"), setup._phrase("Product Manager"))
+        config = setup.make_config(["Principal * Engineer", "Principal Engineer"], ["a", "b", "c"], "", [], 0, 99)
+        self.assertEqual(config["sources"]["search_terms"], ["Principal Engineer"])
+
+    def test_a_metro_area_names_each_city_but_a_hyphenated_city_stays_whole(self):
+        self.assertEqual(setup.city_names("Minneapolis-St. Paul, MN"), ["Minneapolis", "St. Paul"])
+        self.assertEqual(setup.city_names("Dallas/Fort Worth, TX"), ["Dallas", "Fort Worth"])
+        self.assertEqual(setup.city_names("Raleigh – Durham"), ["Raleigh", "Durham"])
+        self.assertEqual(setup.city_names("Winston-Salem, NC"), ["Winston-Salem"])
+        self.assertEqual(setup.city_names("Austin, TX"), ["Austin"])
+
+    def test_state_codes_count_only_where_a_location_gives_them(self):
+        from job_search_pipeline.core.config import compile_alternation
+        indiana = compile_alternation(setup.state_patterns("IN"))
+        for loc in ("bloomington, in", "in - indianapolis", "us-in-bloomington", "fort wayne, in 46802",
+                    "carmel, indiana"):
+            self.assertTrue(indiana.search(loc), loc)
+        for loc in ("remote in us", "hybrid in chicago, il", "bloomington, il"):
+            self.assertFalse(indiana.search(loc), loc)
+        self.assertFalse(compile_alternation(setup.state_patterns("VA")).search("charleston, west virginia"))
+        washington = compile_alternation(setup.state_patterns("WA"))
+        for loc in ("washington, dc", "washington, d.c."):
+            self.assertFalse(washington.search(loc), loc)
+        self.assertTrue(washington.search("seattle, washington"))
+
     def test_local_names_skip_namesakes_in_other_states(self):
         from job_search_pipeline.core.config import compile_alternation
         places = setup.local_places("Dundee, OR", ["Portland", "Vancouver", "WA"])
@@ -175,6 +210,17 @@ class SetupExtendTest(unittest.TestCase):
         self.assertTrue(excludes[2].startswith("(?:texarkana),"))
         self.assertNotIn("|ar|", excludes[2])
 
+    def test_whole_state_is_added_to_an_existing_config(self):
+        updated, _ = setup.extend_config(self.base, whole_state=True)
+        self.assertEqual(updated["location"]["local_metro_patterns"][-2:], setup.state_patterns("TX"))
+        self.assertIn("texas", updated["location"]["jd_local_metro_pattern"])
+        again, notes = setup.extend_config(updated, whole_state=True)
+        self.assertEqual(again, updated)
+        self.assertIn("already", notes[-1])
+        remote = setup.make_config(["Product Manager"], ["a", "b", "c"], "", [], 0, 99)
+        with self.assertRaises(ValueError):
+            setup.extend_config(remote, whole_state=True)
+
     def test_nearby_needs_a_local_city(self):
         remote = setup.make_config(["Product Manager"], ["a", "b", "c"], "", [], 0, 99)
         with self.assertRaises(ValueError):
@@ -196,8 +242,8 @@ class SetupExtendTest(unittest.TestCase):
     def test_declining_the_summary_asks_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "config.json")
-            answers = ["Product Manager", "a, b, c", "", "", "", "", "n",
-                       "Program Manager", "a, b, c", "", "", "", "", "y"]
+            answers = ["Product Manager", "a, b, c", "", "", "", "", "", "n",
+                       "Program Manager", "a, b, c", "", "", "", "", "", "y"]
             with patch.dict(os.environ, {"JOB_PIPELINE_CONFIG": path}), patch.object(setup, "load_env_files"), \
                     patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(setup.main([]), 0)

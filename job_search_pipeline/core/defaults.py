@@ -172,6 +172,7 @@ DEFAULTS: dict[str, Any] = {
         "clearance_ignore_terms": [],
         "clearance_obtainable_ok": False,
         "reject_foreign_language_req": True,
+        "spoken_languages": [],
     },
     "titles": {
         "target_patterns": ["\\bengineer\\b", "\\bdeveloper\\b"],
