@@ -20,7 +20,11 @@ from job_search_pipeline.core.config import (
     term_regex,
 )
 from job_search_pipeline.core.descriptions import EXPIRED, OK, description_of
-from job_search_pipeline.core.places import US_STATES, is_location_count
+from job_search_pipeline.core.places import (
+    UNSPECIFIED_LOCATIONS,
+    US_STATES,
+    is_location_count,
+)
 from job_search_pipeline.core.posting_age import earliest, posted_on
 from job_search_pipeline.core.urls import is_aggregator_url, parse_url
 from job_search_pipeline.sources.filter import (
@@ -28,7 +32,6 @@ from job_search_pipeline.sources.filter import (
     FOREIGN_PLACES,
     FOREIGN_RE,
     STRONG_TARGET_RE,
-    UNSPECIFIED_LOCATIONS,
     US_PATTERN,
     is_abroad,
     is_current,

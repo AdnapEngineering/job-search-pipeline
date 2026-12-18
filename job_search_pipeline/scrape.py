@@ -42,7 +42,7 @@ from job_search_pipeline.core.descriptions import (
 )
 from job_search_pipeline.core.http import HTML_HEADERS, JSON_HEADERS, log_failure
 from job_search_pipeline.core.log import setup_logging
-from job_search_pipeline.core.places import is_location_count
+from job_search_pipeline.core.places import UNSPECIFIED_LOCATIONS, is_location_count
 from job_search_pipeline.core.posting_age import earliest, iso_day
 from job_search_pipeline.direct_links import (
     ashby_location,
@@ -353,7 +353,8 @@ async def _fetch_workday(session, url, parsed, company):
 
 def _workday_locations(info):
     """The places a Workday posting lists ("Fridley, Minnesota, United States of America; ..."), or ''. A role posted
-    in several gives the feed only "2 Locations", which the location rules can't judge."""
+    in several gives the feed only "2 Locations", and some reach it with no location at all: the location rules can
+    judge neither."""
     extra = info.get('additionalLocations')
     places = [info.get('location'), *(extra if isinstance(extra, list) else [])]
     return '; '.join(dict.fromkeys(p.strip() for p in places if isinstance(p, str) and p.strip()))
@@ -481,7 +482,8 @@ def save_description(job, desc):
     job['description_ai'] = extract_requirements(desc.text)
     job['stack_detected'] = detect_stack(desc.text)
     job['jd_status'] = desc.status
-    if desc.locations and is_location_count(job.get('location')):
+    feed_location = (job.get('location') or '').strip()
+    if desc.locations and (feed_location.lower() in UNSPECIFIED_LOCATIONS or is_location_count(feed_location)):
         job['location'] = desc.locations
     if desc.posted:
         job['posted'] = earliest(job.get('posted'), desc.posted)
