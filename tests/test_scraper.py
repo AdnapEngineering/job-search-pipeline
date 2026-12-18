@@ -190,6 +190,14 @@ class WorkdayLocationTests(unittest.TestCase):
         bs.save_description(named, desc)
         self.assertEqual(named["location"], "Tempe, AZ")  # a place the feed named is left as it is
 
+    def test_a_missing_feed_location_is_filled_from_the_posting(self):
+        desc = self.fetch({"location": "Remote USA"})
+        for missing in ("Not specified", "N/A", " ", "", None):
+            with self.subTest(location=missing):
+                job = {"url": self.URL, "location": missing}
+                bs.save_description(job, desc)
+                self.assertEqual(job["location"], "Remote USA")
+
     def test_a_reply_without_places_changes_nothing(self):
         for info in ({}, {"location": None, "additionalLocations": "Minneapolis"}):
             with self.subTest(info=info):

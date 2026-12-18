@@ -29,7 +29,12 @@ from job_search_pipeline.core.config import (
 )
 from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.log import setup_logging
-from job_search_pipeline.core.places import US_CITIES, US_STATES, is_location_count
+from job_search_pipeline.core.places import (
+    UNSPECIFIED_LOCATIONS,
+    US_CITIES,
+    US_STATES,
+    is_location_count,
+)
 from job_search_pipeline.core.urls import is_aggregator_url, is_web_url, normalize_url
 
 log = logging.getLogger("job_search_pipeline.sources.filter")
@@ -136,7 +141,6 @@ FEED_CACHE_PATH = get_path("github_feed_cache")
 HTTP_TIMEOUT = aiohttp.ClientTimeout(total=30)
 CHUNK_ATTEMPTS = 2  # a chunk holds ~20k rows, and a slow connection times a few of them out
 
-UNSPECIFIED_LOCATIONS = {'', 'not specified', 'unspecified', 'n/a', 'none'}
 _TITLE_ONSITE_RE = re.compile(r'\b(hybrid|on-?site|in[- ]office)\b')
 
 

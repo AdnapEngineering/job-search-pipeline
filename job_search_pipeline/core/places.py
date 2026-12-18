@@ -30,6 +30,10 @@ US_CITIES = (
 _LOCATION_COUNT_RE = re.compile(r'\d+\s+locations?', re.IGNORECASE)
 
 
+# What a feed puts in the location field when it has none
+UNSPECIFIED_LOCATIONS = {'', 'not specified', 'unspecified', 'n/a', 'none'}
+
+
 def is_location_count(loc: str | None) -> bool:
     """True for a location such as "3 Locations", which names no place."""
     return bool(_LOCATION_COUNT_RE.fullmatch((loc or '').strip()))

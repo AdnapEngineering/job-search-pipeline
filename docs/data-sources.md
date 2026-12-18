@@ -213,7 +213,7 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
      "https://<tenant>.wd1.myworkdayjobs.com/wday/cxs/<tenant>/<site>/job/<job_slug>" \
      | jq '.jobPostingInfo | {title, location, additionalLocations, timeType, jobDescription}'
    ```
-   - A role posted in several places reaches the feed with a location of only "2 Locations". Stage 1 lets it through as unspecified, and Stage 2 replaces it with the reply's `location` and `additionalLocations`, so the location rules judge the real places. When the reply has none, the `jd_location` rule reads the description instead.
+   - A role posted in several places reaches the feed with a location of only "2 Locations", and some roles reach it with none ("Not specified"). Stage 1 lets both through as unspecified, and Stage 2 replaces the location with the reply's `location` and `additionalLocations`, so the location rules judge the real places. When the reply has none, the `jd_location` rule reads the description instead.
 
 </details>
 
