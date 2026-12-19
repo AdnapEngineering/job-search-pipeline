@@ -27,6 +27,7 @@ from job_search_pipeline.core.places import (
 )
 from job_search_pipeline.core.posting_age import earliest, posted_on
 from job_search_pipeline.core.urls import is_aggregator_url, parse_url
+from job_search_pipeline.review import listed_pay_cap
 from job_search_pipeline.sources.filter import (
     FOREIGN_CITY_RE,
     FOREIGN_PLACES,
@@ -1150,7 +1151,12 @@ def _evaluate(job, gate, breakdown):
     # 4. Score calculation
     score, reasons, matched_strengths = _keyword_score(
         title, desc, full_desc, stack, strong_title, [skill for skill, _ in excluded], breakdown)
-    match_pct = min(100, score)
+    # Capped here as well as in the AI review: a role the cap rules out needs no review, and one that gets none (the
+    # review is off, or can't run) must not go out on its keyword score alone
+    pay_cap = listed_pay_cap(job.get('salary'))
+    match_pct = min(100, score, pay_cap)
+    if breakdown is not None and pay_cap < min(100, score):
+        breakdown.append((f"Listed pay tops out under compensation.min_salary: capped at {pay_cap}%", pay_cap - score))
     priority = priority_note(title, full_desc)  # the AI review grades these whatever the keywords add up to
     gate("secondary_floor", f"score {match_pct}% < {SECONDARY_FLOOR}%"
          if match_pct < SECONDARY_FLOOR and not priority else '')

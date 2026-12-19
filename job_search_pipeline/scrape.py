@@ -158,7 +158,8 @@ def _note_api_failure(url, why):
 
 
 class _Reply(NamedTuple):
-    """What one ATS API call came to: the JSON object, or why there is none. All empty when the API has no such posting."""
+    """What one ATS API call came to: the JSON object, or why there is none. All empty when the API has no such
+    posting, or answered with something other than an object."""
     data: dict | None = None
     failed: bool = False  # rate-limited, down, or not JSON: says nothing about the posting
     closed: bool = False  # the API says the posting is no longer public

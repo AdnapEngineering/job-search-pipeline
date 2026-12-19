@@ -254,7 +254,7 @@ def is_valid_title(title):
 
 def _lowest_top_band():
     """The lowest top of a pay band Stage 1 keeps: min_salary, or pay_floor_taper_from when that softens it. A band
-    between the two goes on to the AI review, which caps its Match % on the taper (review.pay_floor_cap)."""
+    between the two goes on, with its Match % capped on the taper (review.pay_floor_cap)."""
     return PAY_FLOOR_TAPER_FROM if 0 < PAY_FLOOR_TAPER_FROM < MIN_SALARY else MIN_SALARY
 
 
@@ -294,7 +294,7 @@ PREFILTER_RULES = {
     "company": "Company excluded (companies.exclude_companies / exclude_recruiters)",
     "location": "Location not remote or local metro (location.*)",
     "title": "Title rules (titles.*)",
-    "salary": "Top of pay band under compensation.min_salary (or pay_floor_taper_from, when set)",
+    "salary": "Top of pay band under compensation.min_salary (or pay_floor_taper_from, when set below it)",
     "keyword_score": "No target-title or skill signal (LinkedIn/Indeed keyword gate)",
     "closed": "LinkedIn job page says it is no longer accepting applications",
     "malformed": "Row the filters could not read",

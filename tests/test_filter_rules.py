@@ -4,6 +4,11 @@ They run against tests/fixtures/search_config.json (a made-up Denver-metro front
 hold whatever the real config.json says. Each case is the phrasing of a posting a rule once got wrong;
 add one whenever a rule changes.
 """
+import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
 import unittest.mock
 from datetime import UTC, datetime, timedelta
@@ -12,8 +17,10 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.evaluate as ev
 import job_search_pipeline.sources.filter as ff
+from job_search_pipeline import review
 from job_search_pipeline.core.blocklist import canon_company, role_key
 from job_search_pipeline.core.defaults import DEFAULTS
+from job_search_pipeline.core.env import ROOT_DIR
 
 
 def logistics(desc, loc="Remote? (unverified)", ats="Linkedin", remote=False, title="Software Engineer"):
@@ -164,6 +171,39 @@ class SalaryTests(unittest.TestCase):
                 with self.subTest(taper_from=taper_from), \
                         unittest.mock.patch.object(ff, "PAY_FLOOR_TAPER_FROM", taper_from):
                     self.assertEqual([kept(t) for t in (118000, 120000)], [False, True])
+
+    def test_listed_pay_caps_the_keyword_score_whether_or_not_a_review_runs(self):
+        jd = ("Build accessible payments SaaS with React, TypeScript, GraphQL, Node.js, SQL and AWS on our design "
+              "system. Fully remote in the US. ") * 8
+        posting = {"title": "Senior Frontend Engineer", "company": "Acme", "location": "Remote - US", "remote": True,
+                   "url": "https://jobs.lever.co/acme/1", "description_full": jd, "description_ai": jd}
+        with unittest.mock.patch.object(review, "MIN_SALARY", 120000.0), \
+                unittest.mock.patch.object(review, "PAY_FLOOR_TAPER_FROM", 80000.0), \
+                unittest.mock.patch.object(review, "BLOCKER_CAP", 30):
+            full = ev.evaluate_job_traced(posting)[0]["score"]
+            self.assertGreater(full, 65)
+            for salary, score in ((None, full), ({"min": 90000}, full), ({"min": 110000, "max": 130000}, full),
+                                  ({"min": 90000, "max": 100000}, 65)):
+                with self.subTest(salary=salary):
+                    parts = []
+                    result, _ = ev.evaluate_job_traced({**posting, "salary": salary}, breakdown=parts)
+                    self.assertEqual(result["score"], score)
+                    if score < full:  # --explain adds the parts up
+                        self.assertEqual(sum(points for _, points in parts), score)
+            result, rejection = ev.evaluate_job_traced({**posting, "salary": {"min": 70000, "max": 85000}})
+            self.assertIsNone(result)
+            self.assertEqual(rejection["rejected_by"], "secondary_floor")
+
+    def test_the_taper_is_read_from_the_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "config.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"compensation": {"min_salary": 120000, "pay_floor_taper_from": 80000}}, f)
+            code = ("from job_search_pipeline.sources.filter import is_valid_salary as ok; "
+                    "print([ok({'salary': {'max': top}}) for top in (79999, 118000)])")
+            result = subprocess.run([sys.executable, "-c", code], cwd=ROOT_DIR, capture_output=True, text=True, check=True,
+                                    env={**os.environ, "JOB_PIPELINE_CONFIG": path})
+        self.assertEqual(result.stdout.strip(), "[False, True]")
 
     def test_a_salary_that_is_not_a_band_is_unstated(self):
         # Such a row is saved while min_salary is 0; raising the floor then crashed every fetch at the merge

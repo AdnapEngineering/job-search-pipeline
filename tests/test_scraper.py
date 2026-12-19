@@ -25,6 +25,7 @@ from job_search_pipeline.core.descriptions import (
     expired,
     failed,
 )
+from job_search_pipeline.evaluate import evaluate_job_traced
 
 
 class RequirementsWindowTests(unittest.TestCase):
@@ -159,6 +160,12 @@ class WorkdayTests(unittest.TestCase):
         self.assertEqual((result.status, result.text), (EXPIRED, ""))
         self.assertEqual(len(urls), 1)
         self.assertEqual(bs._api_failures, {})
+
+    def test_a_taken_down_posting_is_dropped_by_the_rules_not_listed_for_manual_review(self):
+        row = {"url": self.URL, "title": "Frontend Engineer", "company": "Acme", "location": "Remote", "jd_status": FAILED}
+        session = _Recorder(403, {"errorCode": "S22"})
+        out = asyncio.run(bs.process_job(asyncio.Semaphore(1), session, row))
+        self.assertEqual(evaluate_job_traced(out)[1]["rejected_by"], "expired")
 
     def test_any_other_403_is_a_failure_to_retry(self):
         for payload in ({"errorCode": "S99"}, {}, ["S22"], ValueError("an HTML block page")):
