@@ -14,6 +14,13 @@ from unittest.mock import patch
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 from job_search_pipeline import review
+from job_search_pipeline.ai import budget as ai_budget
+from job_search_pipeline.ai import cache as ai_cache
+from job_search_pipeline.ai import cli as ai_cli
+from job_search_pipeline.ai import grading
+from job_search_pipeline.core import pay
+from job_search_pipeline.core.blocklist import role_key
+from job_search_pipeline.core.urls import normalize_url
 
 JOB = {"url": "https://example.com/jobs/123", "company": "Example", "title": "Engineer", "score": 80}
 QUOTE = "Build reliable services for customers and partners."
@@ -58,25 +65,27 @@ def review_env(jobs, *, jds=None, provider=None, model=None, triage_model=None, 
         with stack:
             if provider is not None:
                 stack.enter_context(patch.object(review, "PROVIDER", provider))
+                stack.enter_context(patch.object(ai_budget, "PROVIDER", provider))
             if model is not None:
                 stack.enter_context(patch.object(review, "DEFAULT_MODEL", model))
             if triage_model is not None:
                 stack.enter_context(patch.object(review, "TRIAGE_MODEL", triage_model))
             if hide_third_party is not None:
                 stack.enter_context(patch.object(review, "HIDE_THIRD_PARTY", hide_third_party))
+                stack.enter_context(patch.object(grading, "HIDE_THIRD_PARTY", hide_third_party))
             if budget is not None:
-                stack.enter_context(patch.dict(review._BUDGET_CFG, budget, clear=True))
+                stack.enter_context(patch.dict(ai_budget._BUDGET_CFG, budget, clear=True))
             if pricing is not None:
-                stack.enter_context(patch.dict(review._PRICING_CFG, pricing, clear=True))
+                stack.enter_context(patch.dict(ai_budget._PRICING_CFG, pricing, clear=True))
             stack.enter_context(patch.object(review, "WORKERS", 1))
             stack.enter_context(patch.object(review, "PROFILE_PATH", str(root / "profile.md")))
-            stack.enter_context(patch.object(review, "CACHE_PATH", str(cache_path)))
-            stack.enter_context(patch.object(review, "SPEND_PATH", str(spend_path)))
-            stack.enter_context(patch.object(review, "_provider_config", return_value="/test/cli"))
+            stack.enter_context(patch.object(ai_cache, "CACHE_PATH", str(cache_path)))
+            stack.enter_context(patch.object(ai_budget, "SPEND_PATH", str(spend_path)))
+            stack.enter_context(patch.object(review, "provider_config", return_value="/test/cli"))
             stack.enter_context(contextlib.redirect_stdout(stdout))
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             if cache_seed is not None:
-                phash = review.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+                phash = ai_cache.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
                 seed = cache_seed(phash) if callable(cache_seed) else cache_seed
                 cache_path.write_text(json.dumps(seed), encoding="utf-8")
             if spend_seed is not None:
@@ -111,7 +120,7 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("--no-session-persistence", command)
         self.assertEqual(json.loads(command[command.index("--settings") + 1]), {"disableAllHooks": True})
         self.assertIn("test profile", run.call_args.kwargs["input"])
-        self.assertEqual(run.call_args.kwargs["timeout"], review.TIMEOUT_SECONDS)
+        self.assertEqual(run.call_args.kwargs["timeout"], ai_cli.TIMEOUT_SECONDS)
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_codex_cli_and_shared_scoring(self, run):
@@ -167,36 +176,36 @@ class ProviderTests(unittest.TestCase):
                 self.assertNotIn("private diagnostic", err.getvalue())
 
     def test_cli_resolution_and_invalid_provider(self):
-        with patch.object(review, "_LLM_CFG", {"claude_path": "~/bin/custom-claude"}), \
-                patch("job_search_pipeline.review.shutil.which", return_value="/home/example/claude") as which:
-            self.assertEqual(review._provider_config("anthropic"), "/home/example/claude")
+        with patch.object(ai_cli, "_LLM_CFG", {"claude_path": "~/bin/custom-claude"}), \
+                patch("job_search_pipeline.ai.cli.shutil.which", return_value="/home/example/claude") as which:
+            self.assertEqual(ai_cli.provider_config("anthropic"), "/home/example/claude")
             self.assertTrue(which.call_args.args[0].endswith("/bin/custom-claude"))
-        with patch.object(review, "_LLM_CFG", {}), patch("job_search_pipeline.review.shutil.which", return_value=None) as which, \
+        with patch.object(ai_cli, "_LLM_CFG", {}), patch("job_search_pipeline.ai.cli.shutil.which", return_value=None) as which, \
                 contextlib.redirect_stderr(io.StringIO()) as stderr:
-            self.assertIsNone(review._provider_config("openai"))
+            self.assertIsNone(ai_cli.provider_config("openai"))
             which.assert_called_once_with("codex")
             self.assertIn("codex CLI not found", stderr.getvalue())
         with self.assertRaisesRegex(ValueError, "Unknown llm_review.provider"):
-            review._provider_config("unsupported")
+            ai_cli.provider_config("unsupported")
 
     def test_cache_identity_preserves_agy_and_isolates_providers(self):
-        old_input = "profile|model|" + review.PROMPT + "|" + review.REVIEW_VERSION
+        old_input = "profile|model|" + grading.PROMPT + "|" + ai_cache.REVIEW_VERSION
         old_hash = hashlib.sha256(old_input.encode()).hexdigest()[:16]
-        self.assertEqual(review.profile_hash("profile", "model", "agy"), old_hash)
-        hashes = {review.profile_hash("profile", "model", provider)
+        self.assertEqual(ai_cache.profile_hash("profile", "model", "agy"), old_hash)
+        hashes = {ai_cache.profile_hash("profile", "model", provider)
                   for provider in ("agy", "openai", "anthropic")}
         self.assertEqual(len(hashes), 3)
 
     def test_unverified_quote_is_downgraded(self):
-        parsed = review.parse_verdict(VERDICT, "A different job description.")
+        parsed = grading.parse_verdict(VERDICT, "A different job description.")
         self.assertEqual(parsed["components"]["evidence"], 2)
         self.assertEqual(parsed["evidence_quote"], "")
         self.assertEqual(parsed["score"], 92)
 
     def test_missing_cli_reports_why_the_review_was_skipped(self):
         stats = {}
-        with (patch.object(review, "PROVIDER", "anthropic"), patch.object(review, "_LLM_CFG", {}),
-              patch("job_search_pipeline.review.shutil.which", return_value=None),
+        with (patch.object(review, "PROVIDER", "anthropic"), patch.object(ai_cli, "_LLM_CFG", {}),
+              patch("job_search_pipeline.ai.cli.shutil.which", return_value=None),
               contextlib.redirect_stderr(io.StringIO())):
             self.assertEqual(review.review_matches([JOB], "unused.json", stats=stats), ([JOB], []))
         self.assertEqual(list(stats), ["skipped"])
@@ -206,6 +215,7 @@ class ProviderTests(unittest.TestCase):
     def test_missing_profile_reports_why_the_review_was_skipped(self):
         stats, stderr = {}, io.StringIO()
         with (patch.object(review, "cli_path", return_value="/test/cli"),
+              patch.object(ai_cli, "cli_path", return_value="/test/cli"),
               patch.object(review, "PROFILE_PATH", "/nonexistent/candidate_profile.md"),
               patch.object(review.subprocess, "run", side_effect=AssertionError("no review without a profile")),
               contextlib.redirect_stderr(stderr)):
@@ -216,14 +226,14 @@ class ProviderTests(unittest.TestCase):
 
     def test_auto_provider_picks_the_first_installed_cli(self):
         installed = {"agy": None, "anthropic": "/bin/claude", "openai": "/bin/codex"}
-        with patch.object(review, "cli_path", side_effect=installed.get):
-            self.assertEqual(review.resolve_provider({}), "anthropic")
-            self.assertEqual(review.resolve_provider({"provider": "auto"}), "anthropic")
-            self.assertEqual(review.resolve_provider({"provider": "openai"}), "openai")
-        with patch.object(review, "cli_path", return_value=None):
-            self.assertEqual(review.resolve_provider({}), "anthropic")
-        with patch.object(review, "cli_path", return_value="/bin/agy"):
-            self.assertEqual(review.resolve_provider({}), "agy")  # existing agy caches stay valid
+        with patch.object(ai_cli, "cli_path", side_effect=installed.get):
+            self.assertEqual(ai_cli.resolve_provider({}), "anthropic")
+            self.assertEqual(ai_cli.resolve_provider({"provider": "auto"}), "anthropic")
+            self.assertEqual(ai_cli.resolve_provider({"provider": "openai"}), "openai")
+        with patch.object(ai_cli, "cli_path", return_value=None):
+            self.assertEqual(ai_cli.resolve_provider({}), "anthropic")
+        with patch.object(ai_cli, "cli_path", return_value="/bin/agy"):
+            self.assertEqual(ai_cli.resolve_provider({}), "agy")  # existing agy caches stay valid
 
     def test_real_subprocess_pipes_prompt_and_parses_cli_output(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -283,8 +293,8 @@ class ScoringAndFlagTests(unittest.TestCase):
     PARTS = {"hard_reqs": 4, "core_work": 3, "evidence": 2, "level": 2}  # 92%
 
     def test_third_party_is_a_label_not_a_penalty(self):
-        flagged = review.parse_verdict(json.dumps(dict(json.loads(VERDICT), third_party=True)), JD)
-        plain = review.parse_verdict(VERDICT, JD)
+        flagged = grading.parse_verdict(json.dumps(dict(json.loads(VERDICT), third_party=True)), JD)
+        plain = grading.parse_verdict(VERDICT, JD)
         self.assertTrue(flagged["third_party"])
         self.assertFalse(plain["third_party"])
         self.assertEqual((flagged["score"], flagged["verdict"]), (plain["score"], plain["verdict"]))
@@ -293,53 +303,53 @@ class ScoringAndFlagTests(unittest.TestCase):
         self.assertTrue(review.reason_for_notion(dict(job, third_party=False)).startswith("APPLY:"))
 
     def test_apply_follows_the_sync_threshold(self):
-        self.assertEqual(review.APPLY_MIN, 80)  # fixture sets min_sync_score 80 and no apply_min_score
-        self.assertEqual(review.score_components({"hard_reqs": 2, "core_work": 3, "evidence": 3, "level": 1}),
+        self.assertEqual(grading.APPLY_MIN, 80)  # fixture sets min_sync_score 80 and no apply_min_score
+        self.assertEqual(grading.score_components({"hard_reqs": 2, "core_work": 3, "evidence": 3, "level": 1}),
                          (75, "stretch"))
-        self.assertEqual(review.score_components({"hard_reqs": 3, "core_work": 3, "evidence": 3, "level": 1}),
+        self.assertEqual(grading.score_components({"hard_reqs": 3, "core_work": 3, "evidence": 3, "level": 1}),
                          (83, "apply"))
 
     def test_level_mismatch_cap_caps_level_zero_and_100_turns_it_off(self):
         under_leveled = {"hard_reqs": 4, "core_work": 3, "evidence": 3, "level": 0}  # 83% uncapped
-        with patch.object(review, "LEVEL_MISMATCH_CAP", 100):
-            self.assertEqual(review.score_components(under_leveled), (83, "apply"))
-        with patch.object(review, "LEVEL_MISMATCH_CAP", 65):
-            self.assertEqual(review.score_components(under_leveled), (65, "stretch"))
-            self.assertEqual(review.score_components(dict(under_leveled, level=1))[0], 92)
+        with patch.object(grading, "LEVEL_MISMATCH_CAP", 100):
+            self.assertEqual(grading.score_components(under_leveled), (83, "apply"))
+        with patch.object(grading, "LEVEL_MISMATCH_CAP", 65):
+            self.assertEqual(grading.score_components(under_leveled), (65, "stretch"))
+            self.assertEqual(grading.score_components(dict(under_leveled, level=1))[0], 92)
             cached = {"verdict": "apply", "score": 83, "reason": "r", "blockers": [], "pay": None,
                       "components": dict(under_leveled, logistics_ok=True)}
-            self.assertEqual(review.rescored(cached)["score"], 65)  # applies to reviews already paid for
+            self.assertEqual(grading.rescored(cached)["score"], 65)  # applies to reviews already paid for
 
     def test_core_work_caps_keep_off_center_work_out_of_apply(self):
         backend = {"hard_reqs": 4, "core_work": 1, "evidence": 3, "level": 2}  # 83% uncapped
-        with patch.object(review, "CORE_WORK_CAPS", {}):
-            self.assertEqual(review.score_components(backend), (83, "apply"))
-        with patch.object(review, "CORE_WORK_CAPS", {0: 30, 1: 65}):
-            self.assertEqual(review.score_components(backend), (65, "stretch"))
-            self.assertEqual(review.score_components(dict(backend, core_work=0)), (30, "skip"))
-            self.assertEqual(review.score_components(dict(backend, core_work=2))[0], 92)
+        with patch.object(grading, "CORE_WORK_CAPS", {}):
+            self.assertEqual(grading.score_components(backend), (83, "apply"))
+        with patch.object(grading, "CORE_WORK_CAPS", {0: 30, 1: 65}):
+            self.assertEqual(grading.score_components(backend), (65, "stretch"))
+            self.assertEqual(grading.score_components(dict(backend, core_work=0)), (30, "skip"))
+            self.assertEqual(grading.score_components(dict(backend, core_work=2))[0], 92)
 
     def test_pay_floor_is_a_cliff_by_default(self):
-        self.assertEqual(review.score_components(self.PARTS, pay=(128500.0, 128500.0)), (30, "skip"))
-        self.assertEqual(review.score_components(self.PARTS, pay=(130000.0, 130000.0)), (92, "apply"))
+        self.assertEqual(grading.score_components(self.PARTS, pay=(128500.0, 128500.0)), (30, "skip"))
+        self.assertEqual(grading.score_components(self.PARTS, pay=(130000.0, 130000.0)), (92, "apply"))
 
     def test_pay_floor_taper_is_linear_between_taper_from_and_min_salary(self):
-        with patch.object(review, "PAY_FLOOR_TAPER_FROM", 100000.0), patch.object(review, "PAY_MIDPOINT_PENALTY", 0):
-            caps = {top: review.pay_floor_cap((top, top)) for top in (90000.0, 100000.0, 115000.0, 129000.0, 130000.0)}
+        with patch.object(pay, "PAY_FLOOR_TAPER_FROM", 100000.0), patch.object(grading, "PAY_MIDPOINT_PENALTY", 0):
+            caps = {top: pay.pay_floor_cap((top, top)) for top in (90000.0, 100000.0, 115000.0, 129000.0, 130000.0)}
             self.assertEqual(caps, {90000.0: 30, 100000.0: 30, 115000.0: 65, 129000.0: 98, 130000.0: 100})
-            self.assertEqual(review.score_components(self.PARTS, pay=(128500.0, 128500.0)), (92, "apply"))
-            self.assertEqual(review.score_components(self.PARTS, pay=(115000.0, 115000.0)), (65, "stretch"))
-            self.assertEqual(review.score_components(self.PARTS, pay=(95000.0, 95000.0)), (30, "skip"))
+            self.assertEqual(grading.score_components(self.PARTS, pay=(128500.0, 128500.0)), (92, "apply"))
+            self.assertEqual(grading.score_components(self.PARTS, pay=(115000.0, 115000.0)), (65, "stretch"))
+            self.assertEqual(grading.score_components(self.PARTS, pay=(95000.0, 95000.0)), (30, "skip"))
             # A hard blocker still caps, whatever the pay
             blocked = dict(self.PARTS, hard_reqs=0)
-            self.assertEqual(review.score_components(blocked, pay=(200000.0, 200000.0))[0], 30)
+            self.assertEqual(grading.score_components(blocked, pay=(200000.0, 200000.0))[0], 30)
 
     def test_cached_reviews_are_rescored_with_current_rules(self):
         cached = {"verdict": "apply", "score": 75, "reason": "r", "blockers": [], "pay": None,
                   "components": {"hard_reqs": 2, "core_work": 3, "evidence": 3, "level": 1, "logistics_ok": True}}
-        self.assertEqual(review.rescored(cached)["verdict"], "stretch")
+        self.assertEqual(grading.rescored(cached)["verdict"], "stretch")
         legacy = {"verdict": "apply", "reason": "r", "blockers": []}
-        self.assertEqual(review.rescored(legacy), legacy)
+        self.assertEqual(grading.rescored(legacy), legacy)
 
 
 class CacheAndHoldTests(unittest.TestCase):
@@ -397,26 +407,26 @@ class SpendAndRepostTests(unittest.TestCase):
         claude = {"total_cost_usd": 0.0123, "usage": {"input_tokens": 10, "cache_creation_input_tokens": 90,
                                                       "cache_read_input_tokens": 500, "output_tokens": 70}}
         codex = {"type": "turn.completed", "usage": {"input_tokens": 800, "cached_input_tokens": 300, "output_tokens": 40}}
-        self.assertEqual(review._usage("agy", agy), {"input": 600, "cached": 400, "output": 70, "usd": None})
-        self.assertEqual(review._usage("anthropic", claude), {"input": 100, "cached": 500, "output": 70, "usd": 0.0123})
-        self.assertEqual(review._usage("openai", codex), {"input": 500, "cached": 300, "output": 40, "usd": None})
-        self.assertIsNone(review._usage("agy", {"status": "SUCCESS"}))
-        with patch.dict(review._PRICING_CFG, {"input_per_mtok": 3, "output_per_mtok": 15, "cached_input_per_mtok": 0.3},
+        self.assertEqual(ai_cli._usage("agy", agy), {"input": 600, "cached": 400, "output": 70, "usd": None})
+        self.assertEqual(ai_cli._usage("anthropic", claude), {"input": 100, "cached": 500, "output": 70, "usd": 0.0123})
+        self.assertEqual(ai_cli._usage("openai", codex), {"input": 500, "cached": 300, "output": 40, "usd": None})
+        self.assertIsNone(ai_cli._usage("agy", {"status": "SUCCESS"}))
+        with patch.dict(ai_budget._PRICING_CFG, {"input_per_mtok": 3, "output_per_mtok": 15, "cached_input_per_mtok": 0.3},
                         clear=True):
-            self.assertAlmostEqual(review.priced_usd({"input": 1_000_000, "cached": 1_000_000, "output": 100_000}), 4.8)
-        with patch.dict(review._PRICING_CFG, {}, clear=True):
-            self.assertIsNone(review.priced_usd({"input": 1, "cached": 0, "output": 1}))
+            self.assertAlmostEqual(ai_budget.priced_usd({"input": 1_000_000, "cached": 1_000_000, "output": 100_000}), 4.8)
+        with patch.dict(ai_budget._PRICING_CFG, {}, clear=True):
+            self.assertIsNone(ai_budget.priced_usd({"input": 1, "cached": 0, "output": 1}))
         per_provider = {"openai": {"input_per_mtok": 1, "output_per_mtok": 10}, "agy": {"input_per_mtok": 0, "output_per_mtok": 0}}
-        with patch.dict(review._PRICING_CFG, per_provider, clear=True):
+        with patch.dict(ai_budget._PRICING_CFG, per_provider, clear=True):
             usage = {"input": 1_000_000, "cached": 0, "output": 100_000}
-            self.assertAlmostEqual(review.priced_usd(usage, "openai"), 2.0)
-            self.assertEqual(review.priced_usd(usage, "agy"), 0)
-            self.assertIsNone(review.priced_usd(usage, "anthropic"))  # Claude reports its own cost
+            self.assertAlmostEqual(ai_budget.priced_usd(usage, "openai"), 2.0)
+            self.assertEqual(ai_budget.priced_usd(usage, "agy"), 0)
+            self.assertIsNone(ai_budget.priced_usd(usage, "anthropic"))  # Claude reports its own cost
         per_model = dict(per_provider, **{"cheap-model": {"input_per_mtok": 0.5, "output_per_mtok": 1}})
-        with patch.dict(review._PRICING_CFG, per_model, clear=True):
+        with patch.dict(ai_budget._PRICING_CFG, per_model, clear=True):
             usage = {"input": 1_000_000, "cached": 0, "output": 100_000}
-            self.assertAlmostEqual(review.priced_usd(usage, "openai", "cheap-model"), 0.6)  # model rates win
-            self.assertAlmostEqual(review.priced_usd(usage, "openai", "other-model"), 2.0)  # else the provider's
+            self.assertAlmostEqual(ai_budget.priced_usd(usage, "openai", "cheap-model"), 0.6)  # model rates win
+            self.assertAlmostEqual(ai_budget.priced_usd(usage, "openai", "other-model"), 2.0)  # else the provider's
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_spend_is_recorded_per_run_and_reported_cost_wins(self, run):
@@ -430,7 +440,7 @@ class SpendAndRepostTests(unittest.TestCase):
         self.assertFalse(stats["usd_estimated"] or stats["usd_unknown"])
         self.assertEqual(len(ledger), 1)
         self.assertEqual(ledger[0]["usd"], 0.04)
-        self.assertIn("$0.04", review.spend_line(stats))
+        self.assertIn("$0.04", ai_budget.spend_line(stats))
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_review_cap_defers_lowest_scores_and_holds_them(self, run):
@@ -445,7 +455,7 @@ class SpendAndRepostTests(unittest.TestCase):
         self.assertTrue(deferred["review_failed"] and deferred["review_deferred"])
         self.assertTrue(review.reason_for_notion(deferred).startswith(review.REVIEW_DEFERRED_LABEL))
         self.assertEqual((stats["deferred"], stats["stopped_by"]), (1, "reviews/run"))
-        self.assertIn("deferred by the reviews/run cap", review.spend_line(stats))
+        self.assertIn("deferred by the reviews/run cap", ai_budget.spend_line(stats))
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_an_interrupted_run_keeps_the_reviews_and_spend_it_paid_for(self, run):
@@ -476,14 +486,14 @@ class SpendAndRepostTests(unittest.TestCase):
     def test_triage_skip_names_the_rule_that_fired(self):
         reply = {"hard_reqs": 4, "level": 0, "logistics_ok": True, "third_party": True,
                  "reason": "Lead title over-levels him."}
-        with patch.object(review, "HIDE_THIRD_PARTY", True):
-            skip, ok = review.parse_triage(json.dumps(reply))
+        with patch.object(grading, "HIDE_THIRD_PARTY", True):
+            skip, ok = grading.parse_triage(json.dumps(reply))
             self.assertTrue(ok)
             self.assertEqual(skip["triage_rules"], ["third-party poster (hidden)"])
             self.assertEqual(skip["reason"], "Pass-1 triage: third-party poster (hidden). Lead title over-levels him.")
-            self.assertEqual(review.parse_triage(json.dumps(dict(reply, third_party=False))), (None, True))
+            self.assertEqual(grading.parse_triage(json.dumps(dict(reply, third_party=False))), (None, True))
         blocked = dict(reply, hard_reqs=0, logistics_ok=False, third_party=False, reason="")
-        skip, _ = review.parse_triage(json.dumps(blocked))
+        skip, _ = grading.parse_triage(json.dumps(blocked))
         self.assertEqual(skip["triage_rules"], ["missing a hard requirement", "location or onsite"])
         self.assertEqual(skip["reason"], "Pass-1 triage: missing a hard requirement, location or onsite.")
 
@@ -500,13 +510,13 @@ class SpendAndRepostTests(unittest.TestCase):
         self.assertEqual((stats["deferred"], stats["stopped_by"]), (0, ""))
 
     def test_triage_calls_do_not_count_against_the_review_cap(self):
-        with patch.dict(review._BUDGET_CFG, {"max_reviews_per_run": 2}, clear=True):
-            budget = review.Budget()
+        with patch.dict(ai_budget._BUDGET_CFG, {"max_reviews_per_run": 2}, clear=True):
+            budget = ai_budget.Budget()
         for _ in range(5):
-            self.assertIsNotNone(budget.reserve(100, review.PASS_TRIAGE, "fast-model"))
-        self.assertIsNotNone(budget.reserve(100, review.PASS_REVIEW))
-        self.assertIsNotNone(budget.reserve(100, review.PASS_REVIEW))
-        self.assertIsNone(budget.reserve(100, review.PASS_REVIEW))
+            self.assertIsNotNone(budget.reserve(100, ai_budget.PASS_TRIAGE, "fast-model"))
+        self.assertIsNotNone(budget.reserve(100, ai_budget.PASS_REVIEW))
+        self.assertIsNotNone(budget.reserve(100, ai_budget.PASS_REVIEW))
+        self.assertIsNone(budget.reserve(100, ai_budget.PASS_REVIEW))
         self.assertEqual(budget.stopped_by, "reviews/run")
 
     @patch("job_search_pipeline.review.subprocess.run")
@@ -530,13 +540,13 @@ class SpendAndRepostTests(unittest.TestCase):
     @patch("job_search_pipeline.review.subprocess.run")
     def test_reposts_reuse_cached_reviews(self, run):
         run.return_value = completed(AGY_OUTPUT)
-        phash = review.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+        phash = ai_cache.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
         body = " ".join(f"Responsibility number {i} covers building product features with the team." for i in range(40))
-        cached_result = review.parse_verdict(VERDICT, QUOTE + " " + body)
+        cached_result = grading.parse_verdict(VERDICT, QUOTE + " " + body)
         seed = {"https://example.com/jobs/original": {
-            "profile": phash, "result": cached_result, "role": review.role_key("Example", "Engineer"),
-            "jd": review._jd_hash(review.jd_for_review(QUOTE + " " + body)),
-            "sig": review.jd_signature(review.jd_for_review(QUOTE + " " + body))}}
+            "profile": phash, "result": cached_result, "role": role_key("Example", "Engineer"),
+            "jd": ai_cache._jd_hash(grading.jd_for_review(QUOTE + " " + body)),
+            "sig": ai_cache.jd_signature(grading.jd_for_review(QUOTE + " " + body))}}
         exact = dict(JOB, url="https://boards.example.org/123")
         edited = dict(JOB, url="https://www.linkedin.com/jobs/view/999", title="Engineer (Remote)")
         other_role = dict(JOB, url="https://example.com/jobs/other", title="Designer")
@@ -547,17 +557,17 @@ class SpendAndRepostTests(unittest.TestCase):
                                                budget={}, pricing={})
         self.assertEqual(stats["repost_hits"], 2)
         self.assertEqual(run.call_count, 1)  # only the different role is reviewed
-        self.assertEqual(cache[review.normalize_url(edited["url"])]["repost_of"], "https://example.com/jobs/original")
+        self.assertEqual(cache[normalize_url(edited["url"])]["repost_of"], "https://example.com/jobs/original")
         self.assertTrue(all(j.get("verdict") for j in kept))
 
     def test_signature_similarity_separates_edits_from_different_jds(self):
         base = " ".join(f"Sentence {i} about the frontend platform and design systems work." for i in range(60))
         tweaked = base.replace("Sentence 7 ", "Sentence seven ")
         other = " ".join(f"Clause {i} on payroll compliance and warehouse logistics duties." for i in range(60))
-        sig = review.jd_signature(base)
-        self.assertEqual(len(sig), review.SIGNATURE_SIZE)
-        self.assertGreater(review.signature_similarity(sig, review.jd_signature(tweaked)), 0.8)
-        self.assertLess(review.signature_similarity(sig, review.jd_signature(other)), 0.1)
+        sig = ai_cache.jd_signature(base)
+        self.assertEqual(len(sig), ai_cache.SIGNATURE_SIZE)
+        self.assertGreater(ai_cache.signature_similarity(sig, ai_cache.jd_signature(tweaked)), 0.8)
+        self.assertLess(ai_cache.signature_similarity(sig, ai_cache.jd_signature(other)), 0.1)
 
 
 class PostingLengthTests(unittest.TestCase):
@@ -569,13 +579,13 @@ class PostingLengthTests(unittest.TestCase):
         """Where a hire may live is often stated near the end, after the benefits."""
         full = "\n\n".join([self.OPENING, self.REQUIREMENTS, "Generous time off. " * 1000, self.STATES])
         self.assertGreater(len(full), 25000)
-        self.assertEqual(review.jd_for_review(full, self.REQUIREMENTS), full)
+        self.assertEqual(grading.jd_for_review(full, self.REQUIREMENTS), full)
 
     def test_an_oversized_posting_keeps_its_opening_and_requirements(self):
         full = "\n\n".join([self.OPENING, self.REQUIREMENTS, "Generous time off. " * 4000])
-        jd = review.jd_for_review(full, self.REQUIREMENTS)
-        self.assertLessEqual(len(jd), review.JD_CHARS)
-        self.assertTrue(jd.startswith(full[:review.JD_HEAD_CHARS]))
+        jd = grading.jd_for_review(full, self.REQUIREMENTS)
+        self.assertLessEqual(len(jd), grading.JD_CHARS)
+        self.assertTrue(jd.startswith(full[:grading.JD_HEAD_CHARS]))
         self.assertIn(self.REQUIREMENTS.strip(), jd)
 
 
@@ -612,7 +622,7 @@ class TieredTriageFleetTests(unittest.TestCase):
         self.assertEqual(len(skipped), 1)
         self.assertEqual(skipped[0]["url"], job_block["url"])
         self.assertEqual(skipped[0]["verdict"], "skip")
-        self.assertLessEqual(skipped[0]["score"], review.BLOCKER_CAP)
+        self.assertLessEqual(skipped[0]["score"], pay.BLOCKER_CAP)
         self.assertIn("10+ years C++ kernel", skipped[0]["blockers"])
 
     @patch("job_search_pipeline.review.subprocess.run")
@@ -664,13 +674,13 @@ class TieredTriageFleetTests(unittest.TestCase):
         # Turning triage on or off must not throw away full reviews already paid for
         full = {"profile": "h", "result": {"verdict": "apply"}}
         triaged = {"profile": "h", "result": {"verdict": "skip", "triaged_out": True}, "triage": "flash"}
-        self.assertTrue(review._usable(full, "h", ""))
-        self.assertTrue(review._usable(full, "h", "flash"))
-        self.assertTrue(review._usable(triaged, "h", "flash"))
-        self.assertFalse(review._usable(triaged, "h", ""))       # triage off: give it a full review
-        self.assertFalse(review._usable(triaged, "h", "other"))  # new triage model: triage it again
-        self.assertFalse(review._usable(full, "other-profile", ""))
-        self.assertFalse(review._usable("junk", "h", ""))
+        self.assertTrue(ai_cache.usable(full, "h", ""))
+        self.assertTrue(ai_cache.usable(full, "h", "flash"))
+        self.assertTrue(ai_cache.usable(triaged, "h", "flash"))
+        self.assertFalse(ai_cache.usable(triaged, "h", ""))       # triage off: give it a full review
+        self.assertFalse(ai_cache.usable(triaged, "h", "other"))  # new triage model: triage it again
+        self.assertFalse(ai_cache.usable(full, "other-profile", ""))
+        self.assertFalse(ai_cache.usable("junk", "h", ""))
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_turning_triage_on_keeps_full_reviews_and_retriages_old_triage_skips(self, run):
@@ -702,12 +712,12 @@ class TieredTriageFleetTests(unittest.TestCase):
         for bad in ({"max": "TBD"}, {"max": True}, {"max": float("nan")}, {"max": float("inf")}, {"max": 0},
                     {"max": -50}):
             with self.subTest(bad=bad):
-                self.assertEqual(review._salary_text(bad), fallback)
-        self.assertEqual(review._salary_text({"min": "TBD", "max": 180000}), "$180,000 - $180,000")
-        self.assertEqual(review._salary_text({"min": 150000, "max": 180000}), "$150,000 - $180,000")
-        self.assertEqual(review._salary_text({"max": "$150k"}), "$150,000 - $150,000")
-        self.assertEqual(review._salary_text({"min": 50, "max": 70}), "$104,000 - $145,600")
-        self.assertEqual(review._salary_text({"min": 150000}), "from $150,000, no top given in the feed")
+                self.assertEqual(grading._salary_text(bad), fallback)
+        self.assertEqual(grading._salary_text({"min": "TBD", "max": 180000}), "$180,000 - $180,000")
+        self.assertEqual(grading._salary_text({"min": 150000, "max": 180000}), "$150,000 - $180,000")
+        self.assertEqual(grading._salary_text({"max": "$150k"}), "$150,000 - $150,000")
+        self.assertEqual(grading._salary_text({"min": 50, "max": 70}), "$104,000 - $145,600")
+        self.assertEqual(grading._salary_text({"min": 150000}), "from $150,000, no top given in the feed")
 
 
 class PostingArchiveTests(unittest.TestCase):
@@ -728,7 +738,7 @@ class PostingArchiveTests(unittest.TestCase):
 
     def run_archive(self, cache, postings, limit=1000):
         self.enriched.write_text(json.dumps(postings), encoding="utf-8")
-        count = review.archive_postings(cache, str(self.enriched), str(self.archive), limit)
+        count = ai_cache.archive_postings(cache, str(self.enriched), str(self.archive), limit)
         saved = json.loads(self.archive.read_text(encoding="utf-8")) if self.archive.exists() else {}
         return count, saved
 
@@ -757,33 +767,33 @@ class PostingArchiveTests(unittest.TestCase):
 class ReviewBugRegressionTests(unittest.TestCase):
 
     def test_relaxed_triage_rules_invalidate_cached_triage_skips(self):
-        with patch.object(review, "HIDE_THIRD_PARTY", True):
-            tp_skip, _ = review.parse_triage(json.dumps({
+        with patch.object(grading, "HIDE_THIRD_PARTY", True):
+            tp_skip, _ = grading.parse_triage(json.dumps({
                 "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
                 "reason": "Agency", "blockers": [],
             }))
-        pay_skip, _ = review.parse_triage(json.dumps({
+        pay_skip, _ = grading.parse_triage(json.dumps({
             "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": False,
             "pay_min": 120000, "pay_max": 120000, "reason": "Low pay", "blockers": [],
         }))
-        req_skip, _ = review.parse_triage(json.dumps({
+        req_skip, _ = grading.parse_triage(json.dumps({
             "hard_reqs": 0, "level": 2, "logistics_ok": True, "third_party": False,
             "reason": "Missing C++", "blockers": ["C++"],
         }))
         tp_hit = {"profile": "h", "triage": "flash", "result": tp_skip}
         pay_hit = {"profile": "h", "triage": "flash", "result": pay_skip}
         req_hit = {"profile": "h", "triage": "flash", "result": req_skip}
-        with patch.object(review, "HIDE_THIRD_PARTY", False):
-            self.assertFalse(review._usable(tp_hit, "h", "flash"))
-        with patch.object(review, "MIN_SALARY", 110000.0):
-            self.assertFalse(review._usable(pay_hit, "h", "flash"))
-            self.assertTrue(review._usable(req_hit, "h", "flash"))
-        self.assertFalse(review._usable({"profile": "h", "result": None}, "h", ""))
-        self.assertFalse(review._usable({"profile": "h", "result": {}}, "h", ""))
+        with patch.object(grading, "HIDE_THIRD_PARTY", False):
+            self.assertFalse(ai_cache.usable(tp_hit, "h", "flash"))
+        with patch.object(pay, "MIN_SALARY", 110000.0):
+            self.assertFalse(ai_cache.usable(pay_hit, "h", "flash"))
+            self.assertTrue(ai_cache.usable(req_hit, "h", "flash"))
+        self.assertFalse(ai_cache.usable({"profile": "h", "result": None}, "h", ""))
+        self.assertFalse(ai_cache.usable({"profile": "h", "result": {}}, "h", ""))
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_triage_model_equal_to_default_model_does_not_reuse_triage_skips(self, run):
-        req_skip, _ = review.parse_triage(json.dumps({
+        req_skip, _ = grading.parse_triage(json.dumps({
             "hard_reqs": 0, "level": 2, "logistics_ok": True, "third_party": False,
             "reason": "Missing C++", "blockers": ["C++"],
         }))
@@ -803,7 +813,7 @@ class ReviewBugRegressionTests(unittest.TestCase):
         cached_skip = {"verdict": "skip", "score": 25, "reason": "r", "blockers": [],
                        "components": {"hard_reqs": 1, "core_work": 1, "evidence": 1, "level": 0, "logistics_ok": True}}
         kept, skipped, *_ = run_review(
-            [JOB], cache_seed=lambda phash: {JOB["url"]: review.cache_entry(phash, cached_skip, JOB, old_jd)},
+            [JOB], cache_seed=lambda phash: {JOB["url"]: ai_cache.cache_entry(phash, cached_skip, JOB, old_jd)},
         )
         self.assertEqual(run.call_count, 1)
         self.assertEqual(skipped, [])
@@ -811,9 +821,9 @@ class ReviewBugRegressionTests(unittest.TestCase):
 
     @patch("job_search_pipeline.review.subprocess.run")
     def test_non_canonical_cache_url_keys_and_whitespace_model_preserve_valid_reviews(self, run):
-        self.assertEqual(review.resolve_model({"model": "  "}, "anthropic"), "sonnet")
-        self.assertEqual(review.resolve_model({"model": " sonnet "}, "anthropic"), "sonnet")
-        valid_apply = review.parse_verdict(VERDICT, JD)
+        self.assertEqual(ai_cli.resolve_model({"model": "  "}, "anthropic"), "sonnet")
+        self.assertEqual(ai_cli.resolve_model({"model": " sonnet "}, "anthropic"), "sonnet")
+        valid_apply = grading.parse_verdict(VERDICT, JD)
         kept, skipped, *_ = run_review(
             [JOB],
             cache_seed=lambda phash: {"https://Example.com/jobs/123/?utm_source=linkedin": {
@@ -826,23 +836,23 @@ class ReviewBugRegressionTests(unittest.TestCase):
     def test_empty_normalized_jd_does_not_match_unrelated_postings_as_reposts(self):
         non_ascii_a = "フロントエンドエンジニア募集要項と業務内容の詳細説明です。" * 15
         non_ascii_b = "バックエンド基盤開発およびインフラ運用の担当者募集です。" * 15
-        phash = review.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
+        phash = ai_cache.profile_hash("test profile", review.DEFAULT_MODEL, review.PROVIDER)
         cached_skip = {"verdict": "skip", "score": 25, "reason": "r", "blockers": [],
                        "components": {"hard_reqs": 1, "core_work": 1, "evidence": 1, "level": 0, "logistics_ok": True}}
-        repost_cache = {"https://other.example/1": review.cache_entry(
+        repost_cache = {"https://other.example/1": ai_cache.cache_entry(
             phash, cached_skip, {"company": "OtherCo", "title": "DBA"}, non_ascii_a)}
-        self.assertIsNone(review._find_repost(JOB, non_ascii_b, repost_cache, phash))
+        self.assertIsNone(ai_cache.find_repost(JOB, non_ascii_b, repost_cache, phash))
 
     def test_raw_pay_and_band_reject_booleans_and_non_finite_and_parse_formatted_strings(self):
         for bad in (True, False, "nan", "inf", float("nan")):
-            self.assertIsNone(review._band_from_pair(None, bad))
-        self.assertEqual(review._band_from_pair(None, "$150,000"), (150000.0, 150000.0))
-        self.assertEqual(review._band_from_pair(None, "$145.5k"), (145500.0, 145500.0))
-        self.assertEqual(review._band_from_pair(None, "$75/hr"), (156000.0, 156000.0))
+            self.assertIsNone(pay.band_from_pair(None, bad))
+        self.assertEqual(pay.band_from_pair(None, "$150,000"), (150000.0, 150000.0))
+        self.assertEqual(pay.band_from_pair(None, "$145.5k"), (145500.0, 145500.0))
+        self.assertEqual(pay.band_from_pair(None, "$75/hr"), (156000.0, 156000.0))
 
     def test_pay_band_handles_straddling_and_inverted_pay(self):
-        self.assertEqual(review._pay_band({"pay_min": 800, "pay_max": 1200}, None), (800.0, 1200.0))
-        self.assertEqual(review._pay_band({"pay_min": 180000, "pay_max": 140000}, None), (140000.0, 180000.0))
+        self.assertEqual(pay.pay_band({"pay_min": 800, "pay_max": 1200}, None), (800.0, 1200.0))
+        self.assertEqual(pay.pay_band({"pay_min": 180000, "pay_max": 140000}, None), (140000.0, 180000.0))
 
     def test_extract_json_handles_braces_in_prose_and_preserves_fences_in_quotes(self):
         fenced_quote = "Maintain ```json config``` schemas for customer deployments."
@@ -855,17 +865,17 @@ class ReviewBugRegressionTests(unittest.TestCase):
             })
             + "\nDone {end}."
         )
-        parsed = review.parse_verdict(prose_wrapped, fenced_jd)
+        parsed = grading.parse_verdict(prose_wrapped, fenced_jd)
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed["evidence_quote"], fenced_quote)
         self.assertEqual(parsed["score"], 100)
 
     def test_verdict_and_triage_parsers_handle_nulls_booleans_infinity_and_null_jd(self):
-        self.assertIsNone(review.parse_verdict(
+        self.assertIsNone(grading.parse_verdict(
             '{"hard_reqs": true, "core_work": 3, "evidence": 2, "level": 2}', JD))
-        self.assertIsNone(review.parse_verdict(
+        self.assertIsNone(grading.parse_verdict(
             '{"hard_reqs": Infinity, "core_work": 3, "evidence": 2, "level": 2}', JD))
-        parsed = review.parse_verdict(json.dumps({
+        parsed = grading.parse_verdict(json.dumps({
             "hard_reqs": 4, "core_work": 3, "evidence": 2, "level": 2,
             "logistics_ok": "false", "third_party": "true",
             "verdict": None, "reason": None, "blockers": [None, "   ", "Onsite required"],
@@ -875,7 +885,7 @@ class ReviewBugRegressionTests(unittest.TestCase):
         self.assertEqual(parsed["reason"], "")
         self.assertEqual(parsed["blockers"], ["Onsite required"])
 
-        triage_skip, ok = review.parse_triage(json.dumps({
+        triage_skip, ok = grading.parse_triage(json.dumps({
             "hard_reqs": 0, "level": None, "logistics_ok": "false", "third_party": "true",
             "reason": None, "blockers": [None, "  "],
         }))
@@ -883,54 +893,54 @@ class ReviewBugRegressionTests(unittest.TestCase):
         self.assertEqual(triage_skip["reason"], "Pass-1 triage: missing a hard requirement, location or onsite.")
         self.assertEqual(triage_skip["blockers"], [])
         self.assertTrue(triage_skip["third_party"])
-        self.assertFalse(review.quote_in_jd(QUOTE, None))
+        self.assertFalse(grading.quote_in_jd(QUOTE, None))
 
     def test_rescored_and_score_components_agree_with_first_review(self):
-        with patch.object(review, "HIDE_THIRD_PARTY", True), patch.object(review, "CORE_WORK_CAPS", {}):
-            triage_first, ok = review.parse_triage(json.dumps({
+        with patch.object(grading, "HIDE_THIRD_PARTY", True), patch.object(grading, "CORE_WORK_CAPS", {}):
+            triage_first, ok = grading.parse_triage(json.dumps({
                 "hard_reqs": 4, "level": 2, "logistics_ok": True, "third_party": True,
                 "reason": "Agency", "blockers": [],
             }))
             self.assertTrue(ok)
-            triage_cached = review.rescored(triage_first)
+            triage_cached = grading.rescored(triage_first)
             self.assertEqual((triage_first["score"], triage_first["verdict"]), (30, "skip"))
             self.assertEqual((triage_cached["score"], triage_cached["verdict"]), (30, "skip"))
 
-        parsed_ok = review.parse_verdict(VERDICT, JD)
-        self.assertEqual(review.score_components(parsed_ok["components"]), (100, "apply"))
-        parsed_bad_loc = review.parse_verdict(json.dumps(dict(json.loads(VERDICT), logistics_ok=False)), JD)
-        self.assertEqual(review.score_components(parsed_bad_loc["components"]), (30, "skip"))
+        parsed_ok = grading.parse_verdict(VERDICT, JD)
+        self.assertEqual(grading.score_components(parsed_ok["components"]), (100, "apply"))
+        parsed_bad_loc = grading.parse_verdict(json.dumps(dict(json.loads(VERDICT), logistics_ok=False)), JD)
+        self.assertEqual(grading.score_components(parsed_bad_loc["components"]), (30, "skip"))
         zero_parts = {"hard_reqs": 0, "core_work": 0, "evidence": 0, "level": 0}
-        self.assertEqual(review.score_components(zero_parts, pay=(120000.0, 135000.0)), (0, "skip"))
+        self.assertEqual(grading.score_components(zero_parts, pay=(120000.0, 135000.0)), (0, "skip"))
 
         smaller_components = {"hard_reqs": 4, "core_work": 3, "evidence": 2, "level": 2}
-        with patch.object(review, "COMPONENTS", smaller_components), patch.object(review, "MAX_TOTAL", 11):
-            fresh = review.parse_verdict(VERDICT, JD)
-            rescored = review.rescored(parsed_ok)
+        with patch.object(grading, "COMPONENTS", smaller_components), patch.object(grading, "MAX_TOTAL", 11):
+            fresh = grading.parse_verdict(VERDICT, JD)
+            rescored = grading.rescored(parsed_ok)
             self.assertEqual((fresh["score"], fresh["verdict"]), (100, "apply"))
             self.assertEqual((rescored["score"], rescored["verdict"]), (100, "apply"))
 
         low_pay_reply = json.dumps(dict(json.loads(VERDICT), pay_min=120000, pay_max=120000))
-        with patch.object(review, "MIN_SALARY", 130000.0):
-            cached_under_floor = review.parse_verdict(low_pay_reply, JD)
+        with patch.object(pay, "MIN_SALARY", 130000.0):
+            cached_under_floor = grading.parse_verdict(low_pay_reply, JD)
             self.assertIn("pay tops out at $120k", cached_under_floor["blockers"])
-        with patch.object(review, "MIN_SALARY", 100000.0):
-            fresh_relaxed = review.parse_verdict(low_pay_reply, JD)
-            rescored_relaxed = review.rescored(cached_under_floor)
+        with patch.object(pay, "MIN_SALARY", 100000.0):
+            fresh_relaxed = grading.parse_verdict(low_pay_reply, JD)
+            rescored_relaxed = grading.rescored(cached_under_floor)
             self.assertEqual(rescored_relaxed["blockers"], fresh_relaxed["blockers"])
             self.assertEqual(rescored_relaxed["blockers"], [])
-        with patch.object(review, "MIN_SALARY", 130000.0):
-            rescored_tightened = review.rescored(fresh_relaxed)
+        with patch.object(pay, "MIN_SALARY", 130000.0):
+            rescored_tightened = grading.rescored(fresh_relaxed)
             self.assertEqual(rescored_tightened["blockers"], cached_under_floor["blockers"])
 
 
 class PromptTemplateTests(unittest.TestCase):
     def test_braces_in_configured_prompt_text_do_not_break_the_prompt(self):
-        code = ("from job_search_pipeline import review\n"
-                "for template in (review.PROMPT, review.TRIAGE_PROMPT):\n"
+        code = ("from job_search_pipeline.ai import grading\n"
+                "for template in (grading.PROMPT, grading.TRIAGE_PROMPT):\n"
                 "    text = template.format(profile='p', company='c', title='t', location='l', salary='s', jd='j')\n"
                 "    assert 'asks for {react}' in text\n"
-                "assert 'uses {curly} text' in review.PROMPT.format(profile='p', company='c', title='t', location='l', "
+                "assert 'uses {curly} text' in grading.PROMPT.format(profile='p', company='c', title='t', location='l', "
                 "salary='s', jd='j')\n")
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "config.json"
@@ -948,8 +958,8 @@ class EmployerLocationTests(unittest.TestCase):
 
     def test_location_text_puts_the_employer_location_first(self):
         board_only = {"location": "Remote? (unverified) (Illinois, USA)"}
-        self.assertEqual(review.location_text(board_only), "Remote? (unverified) (Illinois, USA)")
-        text = review.location_text(dict(board_only, employer_location="Israel (remote)"))
+        self.assertEqual(grading.location_text(board_only), "Remote? (unverified) (Illinois, USA)")
+        text = grading.location_text(dict(board_only, employer_location="Israel (remote)"))
         self.assertTrue(text.startswith("Israel (remote) (from the employer's own job posting"))
         self.assertIn("job board label: Remote? (unverified) (Illinois, USA)", text)
 
@@ -962,7 +972,7 @@ class EmployerLocationTests(unittest.TestCase):
                         "components": {"hard_reqs": 3, "core_work": 2, "evidence": 3, "level": 2, "logistics_ok": True}}
         _kept, _skipped, _stats, cache, *_ = run_review(
             [located], provider="agy",
-            cache_seed=lambda phash: {JOB["url"]: review.cache_entry(phash, cached_apply, board_job, JD)},
+            cache_seed=lambda phash: {JOB["url"]: ai_cache.cache_entry(phash, cached_apply, board_job, JD)},
         )
         self.assertEqual(run.call_count, 1)
         prompt = run.call_args.args[0][run.call_args.args[0].index("-p") + 1]

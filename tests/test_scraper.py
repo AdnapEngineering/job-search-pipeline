@@ -26,6 +26,7 @@ from job_search_pipeline.core.descriptions import (
     failed,
 )
 from job_search_pipeline.evaluate import evaluate_job_traced
+from job_search_pipeline.rules import location as location_rules
 
 
 class RequirementsWindowTests(unittest.TestCase):
@@ -498,11 +499,10 @@ class FetchJdTests(unittest.TestCase):
         self.assertTrue(desc.endswith("Workplace: On-site"), desc[-60:])
 
     def test_remote_bamboohr_role_with_no_feed_location_passes_the_jd_location_gate(self):
-        from job_search_pipeline import evaluate
         desc = "Build growth experiments in React and TypeScript with our product team. " * 3
-        self.assertFalse(evaluate.jd_location_ok(desc))
-        self.assertTrue(evaluate.jd_location_ok(desc + bs._bamboohr_location_note({"locationType": "1"})))
-        self.assertFalse(evaluate.jd_location_ok(desc + bs._bamboohr_location_note({"locationType": "0"})))
+        self.assertFalse(location_rules.jd_location_ok(desc))
+        self.assertTrue(location_rules.jd_location_ok(desc + bs._bamboohr_location_note({"locationType": "1"})))
+        self.assertFalse(location_rules.jd_location_ok(desc + bs._bamboohr_location_note({"locationType": "0"})))
 
     def test_prescraped_jd_mentioning_current_openings_is_kept(self):
         jd = LONG_JD + " View all current openings at Acme."

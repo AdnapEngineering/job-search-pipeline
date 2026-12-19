@@ -8,8 +8,10 @@ job-search-pipeline/
 │   ├── pipeline.py           run(): the five stages in order, and the CLI flags
 │   ├── sources/              Stage 1: where postings come from
 │   ├── scrape.py             Stage 2: full job descriptions
-│   ├── evaluate.py           Stage 3: rules and keyword score
-│   ├── review.py             Stage 4: AI review
+│   ├── evaluate.py           Stage 3: applies the rules, scores and merges copies
+│   ├── rules/                Stage 3: the rules, by what they read
+│   ├── review.py             Stage 4: plans and runs the AI review
+│   ├── ai/                   Stage 4: prompts and grading, CLIs, budget, cache
 │   ├── direct_links.py       employer ATS lookup: location before review, link before output
 │   ├── outputs/              Stage 5: where matches go
 │   ├── core/                 shared by every stage: config, defaults, .env, URLs, blocklist
@@ -67,8 +69,18 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`sources/watchlist.py`](../job_search_pipeline/sources/watchlist.py) | Stage 1 connector for the companies on the watchlist: every open role on their Ashby, Greenhouse or Lever board, and the roles a Workday career site's search finds for your search terms. |
 | [`sources/job_boards.py`](../job_search_pipeline/sources/job_boards.py) | Stage 1 connector for Remote OK, Jobicy, Himalayas, We Work Remotely, and Hacker News "Who is hiring?". |
 | [`scrape.py`](../job_search_pipeline/scrape.py) | Stage 2 async JD enricher supporting Ashby, Lever, Greenhouse, BambooHR, Workday CXS, and HTML fallback. |
-| [`evaluate.py`](../job_search_pipeline/evaluate.py) | Stage 3 deterministic evaluator, JD logistics/onsite blocker, context-aware requirement parser, and scorer. |
-| [`review.py`](../job_search_pipeline/review.py) | Stage 4 LLM reviewer with SHA-256 caching, verbatim quote verification, and deterministic score calculation. |
+| [`evaluate.py`](../job_search_pipeline/evaluate.py) | Stage 3: puts each posting through the rules in order, drops or scores it, records why it was dropped, and merges copies of a role. |
+| [`rules/location.py`](../job_search_pipeline/rules/location.py) | Stage 3 location rules: remote, onsite, hybrid, state and time zone wording, and foreign places. |
+| [`rules/experience.py`](../job_search_pipeline/rules/experience.py) | Stage 3 years-of-experience rules. |
+| [`rules/skills.py`](../job_search_pipeline/rules/skills.py) | The configured skills and terms, and whether a posting requires them, offers them as one of several, or waives them. |
+| [`rules/requirements.py`](../job_search_pipeline/rules/requirements.py) | Stage 3 clearance, language, specialty and adjacent-role rules, and the order the hard rejects are checked in. |
+| [`rules/scoring.py`](../job_search_pipeline/rules/scoring.py) | The Stage 3 keyword score and the priority signals. |
+| [`rules/wording.py`](../job_search_pipeline/rules/wording.py) | Whether an ask is soft ("nice to have") or sits under a nice-to-have heading; the other rules use it. |
+| [`review.py`](../job_search_pipeline/review.py) | Stage 4: decides which matches need an AI review, runs triage and full reviews in parallel within the budget, and applies the results. |
+| [`ai/grading.py`](../job_search_pipeline/ai/grading.py) | The AI review's prompts and rubric, quote verification, and the Match % and verdict worked out from the model's grades. |
+| [`ai/cli.py`](../job_search_pipeline/ai/cli.py) | Finds and runs the reviewer's CLI (agy, Claude Code or Codex) and reads its reply and token usage. |
+| [`ai/budget.py`](../job_search_pipeline/ai/budget.py) | The AI review's spending caps, prices and spending record (`data/llm_spend.json`). |
+| [`ai/cache.py`](../job_search_pipeline/ai/cache.py) | The cache of reviews already paid for, reuse of a review for a repost, and the archive of reviewed postings. |
 | [`direct_links.py`](../job_search_pipeline/direct_links.py) | Before the AI review, reads the location the employer's own Greenhouse, Lever or Ashby posting gives for job-board roles (Glassdoor by default), since boards can mislabel it; before output, swaps those links for the employer's posting, unless that posting is in another country. |
 | [`outputs/notion.py`](../job_search_pipeline/outputs/notion.py) | Stage 5 Notion database syncer (records synced roles in the blocklists, and looks up unconfirmed pages before creating them again) and Callout dashboard logger. |
 | [`outputs/obsidian.py`](../job_search_pipeline/outputs/obsidian.py) | Stage 5 Obsidian alternative to Notion: one note per new match with Notion-like Properties, plus a run-summary note; records written roles in the blocklists. |
@@ -79,6 +91,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`core/defaults.py`](../job_search_pipeline/core/defaults.py) | The built-in default of every setting, which `config.json` is laid over, and `PERSONAL_KEYS`, the career-specific settings whose template value is a placeholder. |
 | [`core/env.py`](../job_search_pipeline/core/env.py) | Reads `$JOB_SEARCH_ENV_FILE` and `.env` into the environment. |
 | [`core/urls.py`](../job_search_pipeline/core/urls.py) | Canonical URL normalizer (strips tracking parameters, redundant `gh_jid`, and fragments). |
+| [`core/pay.py`](../job_search_pipeline/core/pay.py) | Reads pay bands and works out the Match % cap for pay under `min_salary`, for Stages 3 and 4. |
 | [`core/places.py`](../job_search_pipeline/core/places.py) | US state names and abbreviations, and large US cities, for the rules that read locations. |
 | [`core/blocklist.py`](../job_search_pipeline/core/blocklist.py) | Shared dedup state: `company\|title` role keys plus the URL and role blocklists used by every stage, and the delivery ledger (`data/delivered.json`) of roles written to some outputs but not yet all of them. |
 | [`core/types.py`](../job_search_pipeline/core/types.py) | The fields of a posting (`Job`), by the stage that adds them. |

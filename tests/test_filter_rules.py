@@ -17,10 +17,13 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.evaluate as ev
 import job_search_pipeline.sources.filter as ff
-from job_search_pipeline import review
+from job_search_pipeline.commands.calibrate import reload_rules
+from job_search_pipeline.core import pay
 from job_search_pipeline.core.blocklist import canon_company, role_key
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import ROOT_DIR
+from job_search_pipeline.rules import location as location_rules
+from job_search_pipeline.rules import requirements as requirements_rules
 
 
 def logistics(desc, loc="Remote? (unverified)", ats="Linkedin", remote=False, title="Software Engineer"):
@@ -93,18 +96,18 @@ class LocationTests(unittest.TestCase):
                    "Local team members follow a hybrid schedule.\n\n#LI-Remote\n", "Telework available from EST or CST.",
                    "This is a full-time telework position."):
             with self.subTest(jd=jd):
-                self.assertTrue(ev.jd_location_ok(jd))
+                self.assertTrue(location_rules.jd_location_ok(jd))
         for jd in ("Potential for Telework:\nOn-Site", "Telework\n\nNo", "We are a remote-first team.\n#LI-Hybrid", "#LI-Onsite #LI-AB1",
                    "Must be based in Canada.\n#LI-Remote"):
             with self.subTest(jd=jd):
-                self.assertFalse(ev.jd_location_ok(jd))
+                self.assertFalse(location_rules.jd_location_ok(jd))
 
     def test_home_based_and_any_location_count_as_remote(self):
         for loc in ("United States of America - Home based", "Any location, United States", "Arizona - Home Teleworkers",
                     "Work from Home, United States", "Remote (North America & Europe)"):
             with self.subTest(loc=loc):
                 self.assertTrue(ff.is_valid_location(loc))
-                self.assertEqual(ev._location_reject_reason({}, "engineer", loc.lower()), "")
+                self.assertEqual(location_rules.location_reject_reason({}, "engineer", loc.lower()), "")
         for loc in ("Any location, Canada", "Home based - India", "Anywhere in Latin America", "North America",
                     "Global Services - Bengaluru (Remote)"):
             with self.subTest(loc=loc):
@@ -114,14 +117,14 @@ class LocationTests(unittest.TestCase):
         for loc in ("IND - Hyderabad - Remote", "Warsaw, Remote", "Remote (European Economic Area)", "Taipei City - remote first in Taiwan"):
             with self.subTest(loc=loc):
                 self.assertFalse(ff.is_valid_location(loc, remote_flag=True))
-                self.assertTrue(ev._location_reject_reason({"remote": True}, "engineer", loc.lower()))
+                self.assertTrue(location_rules.location_reject_reason({"remote": True}, "engineer", loc.lower()))
         for loc in ("Dublin, OH or Remote", "San Francisco, Paris, or Remote", "Boston or Remote", "Remote - Berlin or US"):
             with self.subTest(loc=loc):
                 self.assertTrue(ff.is_valid_location(loc))
-                self.assertEqual(ev._location_reject_reason({}, "engineer", loc.lower()), "")
+                self.assertEqual(location_rules.location_reject_reason({}, "engineer", loc.lower()), "")
 
     def test_a_country_in_title_brackets_outranks_a_job_boards_remote_label(self):
-        reason = ev._location_reject_reason
+        reason = location_rules.location_reject_reason
         self.assertTrue(reason({"ats": "Indeed"}, "fbs (mexico) - front-end developer", "remote, usa"))
         self.assertEqual(reason({"ats": "Indeed"}, "engineer (us or canada)", "remote, usa"), "")
         self.assertEqual(reason({"ats": "Indeed"}, "engineer, canada payments", "remote, usa"), "")
@@ -138,7 +141,7 @@ class LocationTests(unittest.TestCase):
             "You should be within 3 hours of ET.": False,
         }.items():
             with self.subTest(jd=jd):
-                self.assertEqual(bool(ev.remote_restriction({}, jd)), hit)
+                self.assertEqual(bool(location_rules.remote_restriction({}, jd)), hit)
         for jd, hit in {
             "THIS OPENING IS AVAILABLE FOR CANDIDATES IN LATIN AMERICA, NOT LIMITED TO ONLY MEXICO.": True,
             "Candidates must be based in one of our talent hub countries (UK, Spain, Kenya and Ghana).": True,
@@ -147,7 +150,7 @@ class LocationTests(unittest.TestCase):
             "We are unable to consider this open to candidates in Canada.": False,
         }.items():
             with self.subTest(jd=jd):
-                self.assertEqual(bool(ev.foreign_remote_match(jd)), hit)
+                self.assertEqual(bool(location_rules.foreign_remote_match(jd)), hit)
 
 
 class SalaryTests(unittest.TestCase):
@@ -177,9 +180,9 @@ class SalaryTests(unittest.TestCase):
               "system. Fully remote in the US. ") * 8
         posting = {"title": "Senior Frontend Engineer", "company": "Acme", "location": "Remote - US", "remote": True,
                    "url": "https://jobs.lever.co/acme/1", "description_full": jd, "description_ai": jd}
-        with unittest.mock.patch.object(review, "MIN_SALARY", 120000.0), \
-                unittest.mock.patch.object(review, "PAY_FLOOR_TAPER_FROM", 80000.0), \
-                unittest.mock.patch.object(review, "BLOCKER_CAP", 30):
+        with unittest.mock.patch.object(pay, "MIN_SALARY", 120000.0), \
+                unittest.mock.patch.object(pay, "PAY_FLOOR_TAPER_FROM", 80000.0), \
+                unittest.mock.patch.object(pay, "BLOCKER_CAP", 30):
             full = ev.evaluate_job_traced(posting)[0]["score"]
             self.assertGreater(full, 65)
             for salary, score in ((None, full), ({"min": 90000}, full), ({"min": 110000, "max": 130000}, full),
@@ -302,31 +305,25 @@ class WorkArrangementTests(unittest.TestCase):
                 self.assertEqual(logistics(desc), want)
 
     def reload_with_location(self, location):
-        """evaluate and sources.filter rebuilt from `location` (restored afterwards by addCleanup)."""
-        import importlib
-
-        def restore():
-            importlib.reload(ff)
-            importlib.reload(ev)
-        self.addCleanup(restore)
+        """The rules rebuilt from `location` (restored afterwards by addCleanup)."""
+        self.addCleanup(reload_rules)
         with unittest.mock.patch.dict(ff._LOC_CFG, {**DEFAULTS["location"], **location}, clear=True):
-            importlib.reload(ff)
-            return importlib.reload(ev)
+            reload_rules()
 
     def test_foreign_lists_follow_the_config(self):
         """A candidate outside the US replaces the US-default foreign lists in config.json."""
         canada = {"allowed_country_pattern": r"\b(canada)\b", "foreign_places": ["united states", "usa"],
                   "foreign_cities": ["seattle"]}
-        reloaded = self.reload_with_location(canada)
-        self.assertTrue(reloaded._location_reject_reason({"remote": True}, "developer", "united states (remote)"))
-        self.assertFalse(reloaded._location_reject_reason({"remote": True}, "developer", "manitoba (remote)"))
-        self.assertIsNotNone(reloaded.foreign_remote_match("This role is remote within the United States."))
-        self.assertIsNone(reloaded.foreign_remote_match("Open to candidates based in Manitoba."))
-        self.assertTrue(logistics_with(reloaded, "Location: Seattle, WA"))
+        self.reload_with_location(canada)
+        self.assertTrue(location_rules.location_reject_reason({"remote": True}, "developer", "united states (remote)"))
+        self.assertFalse(location_rules.location_reject_reason({"remote": True}, "developer", "manitoba (remote)"))
+        self.assertIsNotNone(location_rules.foreign_remote_match("This role is remote within the United States."))
+        self.assertIsNone(location_rules.foreign_remote_match("Open to candidates based in Manitoba."))
+        self.assertTrue(logistics_with(ev, "Location: Seattle, WA"))
 
     def test_foreign_country_in_feed_location_or_title(self):
         def rejected(loc, title="senior full stack engineer"):
-            return bool(ev._location_reject_reason({"remote": True}, title, loc))
+            return bool(location_rules.location_reject_reason({"remote": True}, title, loc))
         self.assertTrue(rejected("sweden (remote)"))
         self.assertTrue(rejected("not specified", "product developer (remote) - manitoba"))
         for us_town in ("dublin, oh", "paris, tx", "vienna, va", "remote - us"):
@@ -438,17 +435,17 @@ class ClearanceTests(unittest.TestCase):
         }
         for text, want in cases.items():
             with self.subTest(text=text):
-                self.assertEqual(bool(ev._clearance_hit(text)), want)
+                self.assertEqual(bool(requirements_rules._clearance_hit(text)), want)
 
     def test_a_clearance_in_a_stand_out_section_is_not_required(self):
-        self.assertFalse(ev._clearance_hit(
+        self.assertFalse(requirements_rules._clearance_hit(
             "**ways to stand out from the crowd**\n\n* ml experience.\n* an active security clearance.\n"))
-        self.assertTrue(ev._clearance_hit("**requirements**\n\n* an active security clearance.\n"))
+        self.assertTrue(requirements_rules._clearance_hit("**requirements**\n\n* an active security clearance.\n"))
 
     def test_ignored_terms_are_let_through_but_real_clearances_still_reject(self):
-        with unittest.mock.patch.object(ev, "_CLEARANCE_IGNORE_TERMS", {"public trust"}):
-            self.assertFalse(ev._clearance_hit("must be able to obtain a public trust"))
-            self.assertTrue(ev._clearance_hit("public trust today, ts/sci within a year"))
+        with unittest.mock.patch.object(requirements_rules, "_CLEARANCE_IGNORE_TERMS", {"public trust"}):
+            self.assertFalse(requirements_rules._clearance_hit("must be able to obtain a public trust"))
+            self.assertTrue(requirements_rules._clearance_hit("public trust today, ts/sci within a year"))
 
     def test_obtainable_clearances_pass_when_enabled_but_held_ones_still_reject(self):
         cases = {
@@ -461,10 +458,10 @@ class ClearanceTests(unittest.TestCase):
             "an active security clearance is required.": True,
             "public trust today, ts/sci within a year": True,
         }
-        with unittest.mock.patch.object(ev, "_CLEARANCE_OBTAINABLE_OK", True):
+        with unittest.mock.patch.object(requirements_rules, "_CLEARANCE_OBTAINABLE_OK", True):
             for text, want in cases.items():
                 with self.subTest(text=text):
-                    self.assertEqual(bool(ev._clearance_hit(text)), want)
+                    self.assertEqual(bool(requirements_rules._clearance_hit(text)), want)
 
 
 if __name__ == "__main__":

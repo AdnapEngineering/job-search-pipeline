@@ -4,8 +4,11 @@ from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
-import job_search_pipeline.evaluate as ev
 from job_search_pipeline.core.config import term_regex
+from job_search_pipeline.rules import experience as experience_rules
+from job_search_pipeline.rules import location as location_rules
+from job_search_pipeline.rules import requirements as requirements_rules
+from job_search_pipeline.rules import skills as skills_rules
 
 
 class WordingTests(unittest.TestCase):
@@ -15,8 +18,8 @@ class WordingTests(unittest.TestCase):
                 self.assertEqual(bool(fn(text)), hit)
 
     def test_clearance_boilerplate_is_not_an_ask(self):
-        with patch.object(ev, "_REJECT_CLEARANCE", True), patch.object(ev, "_CLEARANCE_OBTAINABLE_OK", False):
-            self.check(ev._clearance_hit, {
+        with patch.object(requirements_rules, "_REJECT_CLEARANCE", True), patch.object(requirements_rules, "_CLEARANCE_OBTAINABLE_OK", False):
+            self.check(requirements_rules._clearance_hit, {
                 "know your rights; employee polygraph protection act (eppa) poster": False,
                 "**security clearance type:**\n\nnone/not required\n": False,
                 "security clearance status:\nnot required": False,
@@ -28,8 +31,8 @@ class WordingTests(unittest.TestCase):
             })
 
     def test_written_ranges_count_from_the_bottom(self):
-        with patch.object(ev, "MAX_MIN_YOE", 7):
-            self.check(ev._high_yoe, {
+        with patch.object(experience_rules, "MAX_MIN_YOE", 7):
+            self.check(experience_rules.high_yoe, {
                 "three to eight years of engineering experience": False,
                 "five to ten years of experience": False,
                 "3 to 8 years of experience": False,
@@ -41,8 +44,8 @@ class WordingTests(unittest.TestCase):
             })
 
     def test_the_companys_own_history_is_not_an_ask(self):
-        with patch.object(ev, "MAX_MIN_YOE", 7):
-            self.check(ev._high_yoe, {
+        with patch.object(experience_rules, "MAX_MIN_YOE", 7):
+            self.check(experience_rules.high_yoe, {
                 "for over 20 years, our experience has shaped the industry": False,
                 "our 15 years of experience serving clinics": False,
                 "you have over 10 years of experience": True,
@@ -56,10 +59,10 @@ class WordingTests(unittest.TestCase):
 
     def test_one_language_from_a_list_is_not_a_required_skill(self):
         skill = "ruby"
-        with patch.object(ev, "HARD_EXCLUDE_SKILLS", [skill]), patch.dict(ev._TERM_RES, {skill: term_regex(skill)}), \
-                patch.object(ev, "_ACCEPTED_LANG_RE", term_regex("typescript")):
+        with patch.object(skills_rules, "HARD_EXCLUDE_SKILLS", [skill]), patch.dict(skills_rules._TERM_RES, {skill: term_regex(skill)}), \
+                patch.object(skills_rules, "_ACCEPTED_LANG_RE", term_regex("typescript")):
             def required(text):
-                return [s for s, optional in ev.excluded_skill_mentions(text) if not optional]
+                return [s for s, optional in skills_rules.excluded_skill_mentions(text) if not optional]
             self.check(required, {
                 "fluent in at least one programming language, such as ruby, java, and typescript.": False,
                 "strong ruby and typescript": True,
@@ -80,7 +83,7 @@ class WordingTests(unittest.TestCase):
             })
 
     def test_perks_and_preferences_are_not_onsite_rules(self):
-        self.check(lambda t: ev._onsite_passage(t, (ev._JD_HARD_ONSITE_RE, ev._JD_SOFT_ONSITE_RE)), {
+        self.check(lambda t: location_rules._onsite_passage(t, (location_rules._JD_HARD_ONSITE_RE, location_rules._JD_SOFT_ONSITE_RE)), {
             "Daily lunch, snacks & coffee (in-office only)": False,
             "Commuter benefits (in-office only)": False,
             "This role is remote, but preference is for a hybrid arrangement out of Austin": False,
@@ -93,8 +96,8 @@ class WordingTests(unittest.TestCase):
         })
 
     def test_a_language_that_is_a_plus_is_not_required(self):
-        with patch.object(ev, "_REJECT_FOREIGN_LANG", True):
-            self.check(lambda t: ev._language_hit(t, ""), {
+        with patch.object(requirements_rules, "_REJECT_FOREIGN_LANG", True):
+            self.check(lambda t: requirements_rules._language_hit(t, ""), {
                 "bilingual spanish is a plus": False,
                 "nice to have:\n- fluent in german": False,
                 "- fluent in german\n- react experience is a plus": True,

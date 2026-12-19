@@ -22,6 +22,16 @@ import json
 import os
 import subprocess
 
+from job_search_pipeline.ai.budget import priced_usd
+from job_search_pipeline.ai.cli import (
+    CLI_NAMES,
+    DEFAULT_MODEL,
+    PROVIDER,
+    cli_path,
+    cli_response,
+    extract_json,
+)
+from job_search_pipeline.ai.grading import VERDICTS, rescored
 from job_search_pipeline.commands.init_config import (
     GROUPS,
     INT,
@@ -48,19 +58,7 @@ from job_search_pipeline.evaluate import (
     evaluate_job_traced,
     score_breakdown,
 )
-from job_search_pipeline.review import (
-    CLI_NAMES,
-    DEFAULT_MODEL,
-    PROFILE_PATH,
-    PROVIDER,
-    VERDICTS,
-    cli_path,
-    cli_response,
-    extract_json,
-    priced_usd,
-    profile_text,
-    rescored,
-)
+from job_search_pipeline.review import PROFILE_PATH, profile_text
 
 REVIEW_MIN_SCORE = int(CFG["skills_and_scoring"]["min_review_score"])
 BAND = 10
@@ -412,25 +410,32 @@ def save_calibrated(candidate_cfg, verified_from, changed_keys, path):
         return save_config(path, current)
 
 
+# The modules that read the rules from CFG at import, each after the ones it imports from
+RULE_MODULES = ("sources.filter", "rules.wording", "rules.location", "rules.experience", "rules.skills",
+                "rules.requirements", "rules.scoring", "evaluate")
+
+
+def reload_rules():
+    """Build the Stage 3 rules again from CFG as it is now."""
+    for name in RULE_MODULES:
+        importlib.reload(importlib.import_module(f"job_search_pipeline.{name}"))
+
+
 def replay_with_config(candidate_cfg, labeled):
     """Replay Stage 3 evaluation over `labeled` using `candidate_cfg` in-memory, restoring CFG afterwards."""
     import job_search_pipeline.core.config as cfg_mod
-    import job_search_pipeline.evaluate as ev_mod
-    import job_search_pipeline.sources.filter as ff_mod
 
     merged = cfg_mod.merge_defaults(candidate_cfg)
     saved = copy.deepcopy(cfg_mod.CFG)
     try:
         cfg_mod.CFG.clear()
         cfg_mod.CFG.update(merged)
-        importlib.reload(ff_mod)
-        importlib.reload(ev_mod)
+        reload_rules()
         return analyze(labeled)
     finally:
         cfg_mod.CFG.clear()
         cfg_mod.CFG.update(saved)
-        importlib.reload(ff_mod)
-        importlib.reload(ev_mod)
+        reload_rules()
 
 
 def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT_FRACTION):

@@ -47,7 +47,7 @@ class CalibrateTests(unittest.TestCase):
         low = job("Software Engineer", "https://example.com/low", "Fully remote in the US. Own our funnel and signup. " * 8)
         labeled = [*self.labeled, (low, {"verdict": "apply"})]
         res = [re.compile(p) for p in ("funnel", "signup")]
-        with patch("job_search_pipeline.evaluate.PRIORITY_RES", res), patch("job_search_pipeline.evaluate.PRIORITY_MIN_HITS", 2):
+        with patch("job_search_pipeline.rules.scoring.PRIORITY_RES", res), patch("job_search_pipeline.rules.scoring.PRIORITY_MIN_HITS", 2):
             self.assertEqual(cal.analyze(labeled)["lowest_apply"], cal.analyze(self.labeled)["lowest_apply"])
 
     def test_triage_skips_are_not_calibration_labels(self):
@@ -133,6 +133,15 @@ class CalibrateTests(unittest.TestCase):
         self.assertIn("llm_review.model: not a setting calibration may change; ignored", text)
         self.assertIn("no valid config changes", text)
         self.assertIn("low-scoring STRETCH roles", text)
+
+    def test_every_rule_module_is_reloaded_after_the_ones_it_imports_from(self):
+        package = os.path.dirname(os.path.dirname(os.path.abspath(cal.__file__)))
+        rules = {f"rules.{n[:-3]}" for n in os.listdir(os.path.join(package, "rules")) if n.endswith(".py") and n != "__init__.py"}
+        self.assertEqual(rules, {m for m in cal.RULE_MODULES if m.startswith("rules.")})
+        for i, name in enumerate(cal.RULE_MODULES):
+            with open(os.path.join(package, *name.split(".")) + ".py", encoding="utf-8") as f:
+                imported = re.findall(r"^from job_search_pipeline\.([\w.]+) import", f.read(), flags=re.MULTILINE)
+            self.assertEqual([m for m in imported if m in cal.RULE_MODULES[i:]], [], name)
 
     def test_a_list_can_be_emptied_and_an_unusable_one_is_reported(self):
         cfg = {"skills_and_scoring": {"avoid_keywords": ["php"], "hard_exclude_skills": ["ruby"]}}

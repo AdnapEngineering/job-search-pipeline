@@ -12,6 +12,7 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 import job_search_pipeline.outputs.notion as sync
 import job_search_pipeline.pipeline as run_pipeline
 from job_search_pipeline import review
+from job_search_pipeline.ai import cli as ai_cli
 from job_search_pipeline.core import blocklist
 from job_search_pipeline.core.config import atomic_write_json, load_json
 from job_search_pipeline.core.errors import OutputFailed
@@ -656,8 +657,8 @@ class SummaryLabelTests(_Base):
     def test_skipped_ai_review_is_flagged_in_the_notification(self):
         results = {"top_matches": [match(1, 85)]}
         # The real review, with no claude CLI installed
-        with patch.object(review, "PROVIDER", "anthropic"), patch.object(review, "_LLM_CFG", {}), \
-                patch("job_search_pipeline.review.shutil.which", return_value=None):
+        with patch.object(review, "PROVIDER", "anthropic"), patch.object(ai_cli, "_LLM_CFG", {}), \
+                patch("job_search_pipeline.ai.cli.shutil.which", return_value=None):
             run_pipeline.ai_review(results, 55)
         self.assertIn("claude CLI", results["ai_review_skipped"])
         self.assertNotIn("ai_spend", results)

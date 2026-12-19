@@ -17,6 +17,7 @@ import job_search_pipeline.pipeline as pl
 import job_search_pipeline.sources.filter as ff
 from job_search_pipeline import review
 from job_search_pipeline.outputs.markdown import generate_markdown
+from job_search_pipeline.rules import scoring as scoring_rules
 
 FILLER = " We build accessible SaaS products with React and TypeScript for thousands of customers." * 12
 NOW = datetime.now(UTC).isoformat()
@@ -119,7 +120,7 @@ class StructuredRejectionTests(unittest.TestCase):
                    desc=" Build accessible payments SaaS with React, TypeScript, GraphQL, Node.js and SQL." * 12)
         score = ev.score_breakdown(fits)[0]
         self.assertLess(score, ev.STRONG_FLOOR)
-        self.assertGreaterEqual(score + ev.STRONG_TITLE_POINTS, ev.STRONG_FLOOR)
+        self.assertGreaterEqual(score + scoring_rules.STRONG_TITLE_POINTS, ev.STRONG_FLOOR)
         weak = job(title="Account Manager", desc=" Build SaaS with React and TypeScript." * 12)
         self.assertEqual([e["title"] for e in evaluate([fits, weak])["title_near_misses"]], ["Account Executive"])
 
@@ -213,7 +214,7 @@ class ExplainTests(unittest.TestCase):
     def test_priority_signals_are_named_and_go_to_the_review(self):
         desc = "Fully remote in the US. Own A/B testing, our funnel and signup for members. " * 5
         res = [ev.re.compile(p) for p in ("a/b testing", "funnel", "signup")]
-        with patch.multiple(ev, PRIORITY_RES=res, PRIORITY_MIN_HITS=3, PRIORITY_LABEL="Growth"):
+        with patch.multiple(scoring_rules, PRIORITY_RES=res, PRIORITY_MIN_HITS=3, PRIORITY_LABEL="Growth"):
             posting = job(title="Software Engineer", desc=desc)
             _code, text = self.run_explain([posting], posting["url"])
         self.assertIn("Growth: a/b testing, funnel, signup", text)
