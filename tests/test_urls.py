@@ -1,12 +1,15 @@
 """Canonical URLs: the same posting must normalize to one key across sources, runs and the blocklist."""
 import contextlib
 import io
+import subprocess
+import sys
 import unittest
 from datetime import UTC, datetime
 from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
+from job_search_pipeline.core.env import ROOT_DIR
 from job_search_pipeline.core.urls import (
     is_aggregator_url,
     normalize_url,
@@ -26,6 +29,14 @@ class NormalizeUrlTests(unittest.TestCase):
     def test_tracking_params_go_and_real_ones_stay(self):
         self.assertEqual(normalize_url("https://example.com/jobs/1?ref=hn&trk=abc&TrackingId=9&id=5"),
                          "https://example.com/jobs/1?id=5")
+
+    def test_a_tracking_param_from_the_config_matches_in_any_case(self):
+        code = ("from job_search_pipeline.core.config import CFG; "
+                "CFG['url_normalization']['extra_tracking_params'] = ['utmCustom']; "
+                "from job_search_pipeline.core.urls import normalize_url; "
+                "print(normalize_url('https://example.com/jobs/1?utmCustom=x&id=5'))")
+        result = subprocess.run([sys.executable, "-c", code], cwd=ROOT_DIR, capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.strip(), "https://example.com/jobs/1?id=5")
 
     def test_gh_jid_is_dropped_only_when_the_path_already_names_the_job(self):
         self.assertEqual(normalize_url("https://boards.greenhouse.io/acme/jobs/4753567005?gh_jid=4753567005&gh_src=li"),

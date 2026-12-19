@@ -21,7 +21,11 @@ CRON_PATH = ["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbi
              os.path.expanduser("~/.local/bin")]
 
 # Lists of regexes whose key names don't say "pattern"
-REGEX_LIST_KEYS = {"exclude_companies", "exclude_recruiters", "allow_recruiters"}
+REGEX_LIST_KEYS = {"exclude_companies", "exclude_recruiters", "allow_recruiters", "foreign_places", "foreign_cities"}
+# Patterns the rules put inside a larger one, where a flag such as (?i) can't start them
+COMBINED_REGEX_KEYS = REGEX_LIST_KEYS | {
+    "target_patterns", "strong_target_patterns", "exclude_seniority_patterns", "generic_role_patterns",
+    "local_metro_patterns", "local_metro_exclude_patterns", "country_token_pattern", "yoe_field_terms_pattern"}
 
 # pip package -> import name, for every runtime dependency in pyproject.toml
 DEPENDENCIES = {"requests": "requests", "beautifulsoup4": "bs4", "aiohttp": "aiohttp", "pandas": "pandas",
@@ -76,6 +80,19 @@ def placeholder_issues(cfg, template):
             if (cfg.get(s) or {}).get(k) is not None and (cfg.get(s) or {}).get(k) == (template.get(s) or {}).get(k)]
 
 
+def _regex_error(pattern, combined):
+    """Why `pattern` can't be used, or ''. `combined`: the rules put it inside a larger pattern."""
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        return f"is not a valid regular expression ({e})"
+    try:
+        re.compile(f"(?:x|{pattern})" if combined else pattern)
+    except re.error as e:
+        return f"does not work combined with the setting's other patterns ({e}); write a flag as (?i:...)"
+    return ""
+
+
 def regex_issues(cfg, where=""):
     """"key: error" for every config regex that does not compile (keys naming a pattern, at any depth)."""
     issues = []
@@ -83,16 +100,20 @@ def regex_issues(cfg, where=""):
         path = f"{where}.{key}" if where else key
         if isinstance(value, dict):
             issues += regex_issues(value, path)
+        elif isinstance(value, list) and any(isinstance(item, dict) for item in value):  # e.g. primary_role_groups
+            for i, item in enumerate(value):
+                if isinstance(item, dict):
+                    issues += regex_issues(item, f"{path}[{i}]")
         elif "pattern" in key or key in REGEX_LIST_KEYS:
             items = value if isinstance(value, list) else [value]
             for i, pattern in enumerate(items):
                 if not isinstance(pattern, str) or not pattern:
                     continue
-                try:
-                    re.compile(pattern)
-                except re.error as e:
+                # target_patterns are only joined end to end, so the first may start with a flag
+                combined = key in COMBINED_REGEX_KEYS and not (key == "target_patterns" and i == 0)
+                if error := _regex_error(pattern, combined):
                     label = f"{path}[{i}]" if isinstance(value, list) else path
-                    issues.append(f"{label}: {pattern!r} is not a valid regular expression ({e})")
+                    issues.append(f"{label}: {pattern!r} {error}")
     return issues
 
 

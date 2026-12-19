@@ -33,6 +33,7 @@ from job_search_pipeline.core.config import (
     atomic_write_json,
     get_path,
     load_json,
+    load_state,
 )
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.descriptions import OK, description_of
@@ -71,6 +72,7 @@ TIMEOUT_SECONDS = int(_LLM_CFG["timeout_seconds"])
 WORKERS = int(_LLM_CFG["workers"])
 JD_CHARS = int(_LLM_CFG["jd_chars"])
 JD_HEAD_CHARS = int(_LLM_CFG["jd_head_chars"])
+MIN_JD_CHARS = 200  # a shorter description is never sent to the reviewer
 VERDICTS = ("apply", "stretch", "skip")
 THIRD_PARTY_LABEL = "[Third-party poster]"
 REVIEW_FAILED_LABEL = "[AI review failed, held for retry]"
@@ -701,7 +703,7 @@ def parse_triage(text, salary=None):
 def _triage_one(executable, triage_model, profile, job, jd, salary=None, provider="agy", on_usage=None):
     """Run Pass-1 triage with `triage_model`; returns (early_skip_result_or_None, passed_triage_bool)."""
     jd = jd or ""
-    if len(jd) < 200:
+    if len(jd) < MIN_JD_CHARS:
         return None, False
     prompt = build_prompt(TRIAGE_PROMPT, profile, job, jd, salary)
     try:
@@ -725,7 +727,7 @@ def _review_one(executable, model, profile, job, jd, salary=None, provider="agy"
     """Run one provider review; return the parsed verdict or None on a provider failure.
     on_usage(usage) is called for every reply the CLI completed, parseable or not, since each one was paid for."""
     jd = jd or ""
-    if len(jd) < 200:
+    if len(jd) < MIN_JD_CHARS:
         return None
     prompt = build_prompt(PROMPT, profile, job, jd, salary)
     try:
@@ -818,7 +820,8 @@ def _cap(name, cast=float):
 
 
 def load_spend():
-    entries = load_json(SPEND_PATH, default=[])
+    """The spend ledger. A damaged one raises DamagedStateFile: read as empty, it would reset the daily caps."""
+    entries = load_state(SPEND_PATH, [])
     return entries if isinstance(entries, list) else []
 
 
@@ -996,7 +999,7 @@ def url_key(job):
 
 def _jd_matches(hit, jd):
     """True unless both the cache entry and current input have reviewable JDs that no longer match."""
-    if not jd or len(jd) < 200 or not hit.get("jd"):
+    if not jd or len(jd) < MIN_JD_CHARS or not hit.get("jd"):
         return True
     if hit["jd"] == _jd_hash(jd):
         return True
@@ -1047,7 +1050,7 @@ def _reuse_reposts(misses, jd_by_url, cache, phash, results, triage_model=""):
     for job in misses:
         key = url_key(job)
         jd = jd_by_url.get(key) or ""
-        source = _find_repost(job, jd, cache, phash, triage_model) if key and len(jd) >= 200 else None
+        source = _find_repost(job, jd, cache, phash, triage_model) if key and len(jd) >= MIN_JD_CHARS else None
         if source:
             results[key] = rescored(cache[source]["result"])
             cache[key] = dict(cache[source], repost_of=source)
@@ -1081,7 +1084,7 @@ def _survivors(todo, triage_outs, jd_by_url, triage_model):
         if out is _DEFERRED:
             continue
         early_skip, ok = out
-        if len(jd_by_url.get(url_key(job)) or "") >= 200:  # shorter JDs are never sent to triage
+        if len(jd_by_url.get(url_key(job)) or "") >= MIN_JD_CHARS:  # shorter JDs are never sent to triage
             tried += 1
             failed += not ok
         if early_skip is None:
@@ -1116,6 +1119,8 @@ def _run_reviews(todo, executable, model, profile, jd_by_url, salary_by_url, bud
                 return _DEFERRED
             key = url_key(job)
             jd = jd_by_url.get(key) or ""
+            if len(jd) < MIN_JD_CHARS:  # `review` turns it down without a call, so it must not use up a cap
+                return review(executable, pass_model, profile, job, jd)
             reservation = budget.reserve(prompt_len + len(jd), pass_name, pass_model)
             if reservation is None:
                 return _DEFERRED

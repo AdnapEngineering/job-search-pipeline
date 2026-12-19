@@ -42,7 +42,7 @@ from job_search_pipeline.core.config import (
     CONFIG_PATH,
     load_json,
 )
-from job_search_pipeline.review import PROFILE_PATH
+from job_search_pipeline.review import PROFILE_PATH, profile_text
 
 WORKFLOW_ARGS = globals().get("args") or {}
 phase = globals().get("phase")
@@ -75,8 +75,7 @@ async def run_auto_calibrate():
 
     profile = ""
     if os.path.exists(PROFILE_PATH):
-        with open(PROFILE_PATH, encoding="utf-8") as f:
-            profile = f.read().strip()
+        profile = profile_text().strip()
 
     raw_cfg = load_json(CONFIG_PATH, default={}) or {}
 

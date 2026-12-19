@@ -22,6 +22,7 @@ from job_search_pipeline.review import (
     cli_response,
     extract_json,
     priced_usd,
+    profile_text,
 )
 
 DEFAULT_OUTPUT = os.path.join(ROOT_DIR, "config.draft.json")
@@ -251,8 +252,7 @@ def init_config(sample_urls=(), output=None, force=False, out=print):
             f"{os.path.basename(DEFAULT_OUTPUT)}.")
         return 1
     try:
-        with open(PROFILE_PATH, encoding="utf-8") as f:
-            profile = f.read().strip()
+        profile = profile_text().strip()
     except OSError:
         out(f"{PROFILE_PATH} not found. Copy candidate_profile.example.md to it and describe your background first.")
         return 1

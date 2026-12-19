@@ -7,7 +7,7 @@ from unittest.mock import patch
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 from job_search_pipeline import __main__ as cli
-from job_search_pipeline import pipeline
+from job_search_pipeline import pipeline, review
 from job_search_pipeline.core import blocklist, locks
 from job_search_pipeline.core.config import atomic_write_json
 from job_search_pipeline.core.errors import DamagedStateFile
@@ -34,6 +34,7 @@ class DamagedStateTests(unittest.TestCase):
             (blocklist.APPLIED_COMPANIES_PATH, {}, lambda: blocklist.record_applied_companies(["Acme"])),
             (blocklist.DELIVERED_PATH, {}, lambda: blocklist.record_delivered([{"url": "https://example.com/2"}], "txt")),
             (watchlist.WATCHLIST_PATH, [], watchlist.load_watchlist),
+            (review.SPEND_PATH, [], review.load_spend),
         ):
             with self.subTest(path=path):
                 self.damage(path, clean)
@@ -49,7 +50,8 @@ class DamagedStateTests(unittest.TestCase):
 
     def test_a_damaged_watchlist_or_pending_list_also_stops_the_run_first(self):
         for path, clean, argv in ((watchlist.WATCHLIST_PATH, [], ["--no-notify", "--no-notion"]),
-                                  (notion.PENDING_PATH, {}, ["--no-notify"])):
+                                  (notion.PENDING_PATH, {}, ["--no-notify"]),
+                                  (review.SPEND_PATH, [], ["--no-notify", "--no-notion"])):
             with self.subTest(path=path):
                 self.damage(path, clean)
                 with patch.object(pipeline, "run_stage_script") as stage, patch.object(pipeline, "DEFAULT_DB_ID", "db"), \
@@ -61,8 +63,9 @@ class DamagedStateTests(unittest.TestCase):
     def test_lists_a_run_does_not_use_are_not_checked(self):
         self.damage(watchlist.WATCHLIST_PATH, [])
         self.damage(notion.PENDING_PATH, {})
+        self.damage(review.SPEND_PATH, [])
         with patch.object(pipeline, "run_stage_script", side_effect=InterruptedError), self.assertRaises(InterruptedError):
-            pipeline.run(pipeline.parse_args(["--no-notify", "--no-notion", "--skip-fetch"]))
+            pipeline.run(pipeline.parse_args(["--no-notify", "--no-notion", "--skip-fetch", "--no-llm-review"]))
 
     def test_a_command_ends_with_the_message_not_a_traceback(self):
         self.damage(blocklist.BLOCKLIST_PATH, [])

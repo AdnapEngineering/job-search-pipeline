@@ -67,6 +67,7 @@ from job_search_pipeline.outputs.text_export import (
 )
 from job_search_pipeline.review import (
     PROVIDER,
+    SPEND_PATH,
     Budget,
     reason_for_notion,
     review_matches,
@@ -247,7 +248,8 @@ def build_parser():
     default_min_score = int(_SKILLS_CFG["min_sync_score"])
     default_review_score = int(_SKILLS_CFG["min_review_score"])
 
-    parser = argparse.ArgumentParser(prog="job-search",
+    # No abbreviations: __main__ reads some flags itself, before this, and only knows their full names
+    parser = argparse.ArgumentParser(prog="job-search", allow_abbrev=False,
                                      description="End-to-End Automated Job Search Pipeline",
                                      epilog=COMMANDS_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true",
@@ -631,9 +633,11 @@ class Delivered(NamedTuple):
 
 def deliver(args, matches, txt_path, vault, notion_active, failures):
     """Stage 5: export to .txt / Obsidian / Notion. Each output skips what it already wrote, and a role is
-    blocklisted once every active output has it, so one that fails on one output is retried there next run
-    without being written again to the others."""
-    active_sinks = {name for name, on in (("txt", txt_path), ("obsidian", vault), ("notion", notion_active)) if on}
+    blocklisted once every output has it, so one that fails on one output is retried there next run without being
+    written again to the others. An output that is set up but skipped this run (`rescore` skips Notion) counts too."""
+    active_sinks = {name for name, on in (("txt", txt_path or TEXT_EXPORT_ENABLED),
+                                          ("obsidian", vault or (OBSIDIAN_ENABLED and VAULT_PATH)),
+                                          ("notion", notion_active or DEFAULT_DB_ID)) if on}
     min_score = f" (Min Score: {args.min_score}%)"
     exported_urls, obsidian_urls, synced_urls = [], [], []
     if step(name := "Export to Text File", bool(txt_path), banner_note=min_score):
@@ -680,7 +684,8 @@ def write_reports(args, eval_results, delivered, vault, notion_active, failures)
 
 def run(args):
     notion_active = not args.no_notion and bool(DEFAULT_DB_ID)
-    check_state_files(*([] if args.skip_fetch else [WATCHLIST_PATH]), *([PENDING_PATH] if notion_active else []))
+    check_state_files(*([] if args.skip_fetch else [WATCHLIST_PATH]), *([PENDING_PATH] if notion_active else []),
+                      *([] if args.no_llm_review else [SPEND_PATH]))
     if not args.no_llm_review:
         Budget()  # an unreadable spending cap stops the run here, not after the fetch
     fetch_and_scrape(args)

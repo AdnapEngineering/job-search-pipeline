@@ -12,7 +12,7 @@ DEFAULT_TRACKING_PARAMS = {
     '_ga', '_gl', 'referer', 'sp_ref', 'trk', 'trackingid'
 }
 
-TRACKING_PARAMS = DEFAULT_TRACKING_PARAMS | set(_URL_CFG.get("extra_tracking_params") or [])
+TRACKING_PARAMS = DEFAULT_TRACKING_PARAMS | {p.lower() for p in _URL_CFG.get("extra_tracking_params") or []}
 
 AGGREGATOR_HOSTS = tuple(_URL_CFG["aggregator_hosts"])
 

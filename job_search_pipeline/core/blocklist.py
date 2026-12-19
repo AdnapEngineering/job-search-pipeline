@@ -277,8 +277,8 @@ def record_delivered(jobs: list[Job], sink: str, active_sinks: Iterable[str] = (
     """Note that output `sink` wrote `jobs`, then blocklist every role that each active output now has.
 
     Until then the role stays in the ledger, so a later run retries it only on the outputs that missed it
-    (Notion down, a rejected page) and the others don't write it again. `active_sinks` is this run's outputs;
-    a role written by outputs since turned off is settled by the ones still on."""
+    (Notion down, a rejected page) and the others don't write it again. `active_sinks` is the outputs
+    that are set up, also one this run skips; a role written by outputs since turned off is settled by the ones still on."""
     active = set(active_sinks) | {sink}
     with state_lock():
         ledger = load_delivered()

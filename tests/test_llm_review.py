@@ -487,6 +487,18 @@ class SpendAndRepostTests(unittest.TestCase):
         self.assertEqual(skip["triage_rules"], ["missing a hard requirement", "location or onsite"])
         self.assertEqual(skip["reason"], "Pass-1 triage: missing a hard requirement, location or onsite.")
 
+    @patch("job_search_pipeline.review.subprocess.run")
+    def test_a_description_too_short_to_review_does_not_use_up_the_cap(self, run):
+        run.return_value = completed(AGY_OUTPUT)
+        short = dict(JOB, url="https://example.com/short", title="Short One", score=95)
+        kept, _, stats, *_ = run_review([short, dict(JOB, score=90)], jds={short["url"]: "Too short. " * 10},
+                                        budget={"max_reviews_per_run": 1}, triage_model="")
+        run.assert_called_once()
+        by_url = {j["url"]: j for j in kept}
+        self.assertEqual(by_url[JOB["url"]]["verdict"], "apply")
+        self.assertTrue(by_url[short["url"]]["review_failed"])
+        self.assertEqual((stats["deferred"], stats["stopped_by"]), (0, ""))
+
     def test_triage_calls_do_not_count_against_the_review_cap(self):
         with patch.dict(review._BUDGET_CFG, {"max_reviews_per_run": 2}, clear=True):
             budget = review.Budget()
