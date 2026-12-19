@@ -58,6 +58,7 @@ from job_search_pipeline.review import (
     cli_response,
     extract_json,
     priced_usd,
+    profile_text,
     rescored,
 )
 
@@ -368,6 +369,11 @@ def apply_proposed_changes(base_cfg, reply):
         if val is None:
             continue
         cleaned, issues = clean_value(val, shape)
+        if cleaned is None and not issues:
+            if not val:  # an empty list or map: every entry loosened away, which the replay then judges
+                cleaned = val
+            else:
+                issues = ["no usable value in it; ignored"]
         problems.extend(f"{section}.{key}: {p}" for p in issues)
         if cleaned is not None:
             updated.setdefault(section, {})[key] = cleaned
@@ -456,8 +462,7 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
 
     profile = ""
     if os.path.exists(PROFILE_PATH):
-        with open(PROFILE_PATH, encoding="utf-8") as f:
-            profile = f.read().strip()
+        profile = profile_text().strip()
 
     raw_cfg = load_json(CONFIG_PATH, default={}) or {}
     relevant_cfg = {sec: CFG.get(sec, {}) for sec in ("titles", "skills_and_scoring", "experience")}

@@ -9,6 +9,8 @@ from unittest.mock import patch
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.commands.calibrate as cal
+from job_search_pipeline import review
+from job_search_pipeline.commands import init_config
 
 DESC = (" Build accessible payments SaaS with React, TypeScript, GraphQL, Node.js, SQL and AWS on our"
         " design system. Fully remote in the US." * 12)
@@ -131,6 +133,30 @@ class CalibrateTests(unittest.TestCase):
         self.assertIn("llm_review.model: not a setting calibration may change; ignored", text)
         self.assertIn("no valid config changes", text)
         self.assertIn("low-scoring STRETCH roles", text)
+
+    def test_a_list_can_be_emptied_and_an_unusable_one_is_reported(self):
+        cfg = {"skills_and_scoring": {"avoid_keywords": ["php"], "hard_exclude_skills": ["ruby"]}}
+        updated, changed, _, problems = cal.apply_proposed_changes(
+            cfg, {"changes": {"skills_and_scoring": {"avoid_keywords": [], "hard_exclude_skills": [7]}}})
+        self.assertEqual(updated["skills_and_scoring"], {"avoid_keywords": [], "hard_exclude_skills": ["ruby"]})
+        self.assertEqual(changed, ["skills_and_scoring.avoid_keywords"])
+        self.assertEqual(problems, ["skills_and_scoring.hard_exclude_skills: no usable value in it; ignored"])
+
+    def test_notes_in_the_profile_are_not_sent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "profile.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("Senior engineer\n<!-- private note -->\n")
+            with patch.object(review, "PROFILE_PATH", path), patch.object(cal, "PROFILE_PATH", path), \
+                    patch.object(init_config, "PROFILE_PATH", path), \
+                    patch.object(init_config, "cli_path", return_value="/bin/fake-cli"), \
+                    patch.object(init_config, "cli_response", side_effect=RuntimeError("stop")) as cli:
+                prompts = [self._auto(self._skills("python"))[3]]
+                init_config.init_config(output=os.path.join(tmp, "draft.json"), out=lambda _: None)
+                prompts.append(cli.call_args.args[3])
+        for prompt in prompts:
+            self.assertIn("Senior engineer", prompt)
+            self.assertNotIn("private note", prompt)
 
     def test_auto_calibrate_writes_a_change_that_catches_a_skip(self):
         labeled = [(j, r) if r["verdict"] != "skip" else (job(j["title"], j["url"], DESC + PY), r)

@@ -16,6 +16,7 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 import job_search_pipeline.commands.check as cs
 from job_search_pipeline import pipeline, review
 from job_search_pipeline.commands import setup
+from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import (
     ROOT_DIR,
     effective_env,
@@ -59,6 +60,25 @@ class RegexIssuesTest(unittest.TestCase):
         self.assertTrue(issues[0].startswith("titles.target_patterns[1]: '(unclosed'"))
         self.assertTrue(issues[1].startswith("titles.hn_role_pattern: '[x'"))
         self.assertTrue(issues[2].startswith("companies.exclude_companies[0]"))
+
+    def test_patterns_inside_lists_of_settings_are_checked(self):
+        cfg = {"titles": {"primary_role_groups": [{"label": "ok", "pattern": "a"}, {"label": "bad", "pattern": "(open"}]},
+               "skills_and_scoring": {"specialty_reject_rules": [{"title_pattern": "[x"}]},
+               "location": {"foreign_places": ["(canada"]}}
+        self.assertEqual([i.split(":")[0] for i in cs.regex_issues(cfg)],
+                         ["titles.primary_role_groups[1].pattern", "skills_and_scoring.specialty_reject_rules[0].title_pattern",
+                          "location.foreign_places[0]"])
+
+    def test_a_leading_flag_is_reported_only_where_patterns_are_combined(self):
+        flagged = ["(?i)staff"]
+        [issue] = cs.regex_issues({"titles": {"exclude_seniority_patterns": flagged, "exclude_role_patterns": flagged,
+                                              "target_patterns": flagged}})
+        self.assertTrue(issue.startswith("titles.exclude_seniority_patterns[0]: '(?i)staff' does not work combined"))
+        self.assertEqual(len(cs.regex_issues({"titles": {"target_patterns": ["engineer", *flagged]}})), 1)
+        self.assertEqual(cs.regex_issues({"titles": {"exclude_seniority_patterns": ["(?i:staff)"]}}), [])
+
+    def test_the_built_in_patterns_pass(self):
+        self.assertEqual(cs.regex_issues(DEFAULTS), [])
 
     def test_bad_regex_check_reports_instead_of_crashing(self):
         with tempfile.TemporaryDirectory() as tmp:

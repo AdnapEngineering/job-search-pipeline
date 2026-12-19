@@ -1,5 +1,7 @@
 """The `job-search` entry point: where each command goes, and the short names for the documented flag combinations."""
 import builtins
+import contextlib
+import io
 import os
 import subprocess
 import sys
@@ -11,6 +13,7 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 from job_search_pipeline import __main__ as entry
 from job_search_pipeline.commands import check, setup
 from job_search_pipeline.core.env import LOOKBACK_ENV, ROOT_DIR
+from job_search_pipeline.pipeline import parse_args
 
 
 class ShortcutTests(unittest.TestCase):
@@ -41,6 +44,13 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual(entry.lookback_days_arg(["--lookback-days=14"]), "14")
         for argv in (["--lookback-days", "0"], ["--lookback-days"], ["--lookback-days", "two"]):
             self.assertIsNone(entry.lookback_days_arg(argv), argv)
+
+    def test_an_abbreviated_flag_is_refused_rather_than_half_read(self):
+        # "--lookback 30" was accepted by the parser but never seen by lookback_days_arg, so it did nothing
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            parse_args(["--lookback", "30"])
+        self.assertIn("--lookback", err.getvalue())
+        self.assertEqual(parse_args(["--lookback-days", "30"]).lookback_days, 30)
 
     def test_output_is_written_line_by_line_also_into_a_log_file(self):
         # A first search is often run with its output going to a log; without this the log stays empty for minutes

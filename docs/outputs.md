@@ -84,7 +84,7 @@ APPLY: Strong skill alignment (keyword score 85%)
 
 Change `status` or add your own notes freely: an existing note is never overwritten. To get a table like the Notion database, create a Base (or a Dataview `TABLE company, role, match, status FROM #job-prospect SORT match DESC`). Each run also rewrites `<folder>/Job Search Run Summary.md` with the same counts, top matches and recent runs as the Notion Callout (`--no-obsidian-log` skips it).
 
-Written roles go into the same blocklists as Notion and the `.txt` export. When several outputs are on, a role is blocklisted once every one of them has it: one that fails to reach Notion is retried there next run, and no output writes it twice (the waiting roles are kept in `data/delivered.json`, next to the blocklist). `--check` reports whether the vault folder exists and is writable.
+Written roles go into the same blocklists as Notion and the `.txt` export. When several outputs are on, a role is blocklisted once every one of them has it: one that fails to reach Notion is retried there next run, and no output writes it twice (the waiting roles are kept in `data/delivered.json`, next to the blocklist). The same goes for an output that is set up but skipped for one run (`--no-notion`, or `rescore`, which includes it): it gets the role on its next run. `--check` reports whether the vault folder exists and is writable.
 
 ## Without Notion
 
@@ -94,7 +94,7 @@ To turn off Notion:
 
 | Scope | How |
 | :--- | :--- |
-| One run | Pass `--no-notion` (skips both the database sync and the run-summary Callout). Pass `--no-notion-log` to keep the sync but skip only the Callout. |
+| One run | Pass `--no-notion` (skips both the database sync and the run-summary Callout; the next run without it syncs those matches). Pass `--no-notion-log` to keep the sync but skip only the Callout. |
 | Permanently | Leave `notion.database_id` empty in `config.json` and don't set `NOTION_DATABASE_ID` / `NOTION_TOKEN`. Both Notion steps then skip themselves with a notice, and no token is needed. |
 
 Matches still reach the [HTML digest](#html-digest) with no setup. To also write them to a `.txt` file, turn it on in `config.json`:

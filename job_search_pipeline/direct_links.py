@@ -29,7 +29,8 @@ from job_search_pipeline.sources.filter import is_abroad
 log = logging.getLogger("job_search_pipeline.direct_links")
 
 RESOLVE_HOSTS = tuple(h.lower() for h in CFG["url_normalization"]["resolve_direct_hosts"])
-ATS_NAMES = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby"}
+ATS_NAMES = {"greenhouse": "Greenhouse", "lever": "Lever", "lever_eu": "Lever", "ashby": "Ashby"}
+_GUESSED_ATS = ("greenhouse", "lever", "ashby")  # Lever's EU boards are read only when a link names one
 
 _NON_ALNUM_RE = re.compile(r'[^a-z0-9]+')
 _LEGAL_SUFFIX_RE = re.compile(r'[,\s]+(?:inc|llc|ltd|corp|corporation|co|company|plc|gmbh|lp)\.?$', re.IGNORECASE)
@@ -59,7 +60,7 @@ def board_from_url(url):
         if parts and parts[0] not in ('embed', 'v1'):
             return ('greenhouse', parts[0].lower())
     elif host.endswith('lever.co') and parts:
-        return ('lever', parts[0].lower())
+        return ('lever_eu' if host.endswith('.eu.lever.co') else 'lever', parts[0].lower())
     elif host.endswith('ashbyhq.com') and parts:
         return ('ashby', parts[0].lower())
     return None
@@ -142,8 +143,9 @@ def fetch_board(ats, slug):
         jobs = data.get('jobs') if isinstance(data, dict) else None
         return None if jobs is None else [(j.get('title', ''), j.get('absolute_url', ''), greenhouse_location(j))
                                           for j in jobs if isinstance(j, dict)]
-    if ats == 'lever':
-        data = _board_reply(f'https://api.lever.co/v0/postings/{q}?mode=json')
+    if ats in ('lever', 'lever_eu'):
+        host = 'api.eu.lever.co' if ats == 'lever_eu' else 'api.lever.co'
+        data = _board_reply(f'https://{host}/v0/postings/{q}?mode=json')
         return None if not isinstance(data, list) else [(j.get('text', ''), j.get('hostedUrl', ''), lever_location(j))
                                                          for j in data if isinstance(j, dict)]
     if ats == 'ashby':
@@ -196,7 +198,7 @@ class Resolver:
         """[((ats, slug), trusted)]: boards already seen for the company first, then guessed slugs."""
         out = {board: True for board in self.boards.get(company_key(job.get('company')), [])}
         for slug, trusted in slug_guesses(job.get('company'), job.get('company_site')):
-            for ats in ATS_NAMES:
+            for ats in _GUESSED_ATS:
                 out[(ats, slug)] = out.get((ats, slug), False) or trusted
         return list(out.items())
 

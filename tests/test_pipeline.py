@@ -14,6 +14,7 @@ import requests
 import job_search_pipeline.evaluate as ev
 import job_search_pipeline.pipeline as run_pipeline
 from job_search_pipeline import review
+from job_search_pipeline.core import blocklist
 from job_search_pipeline.core.config import ROOT_DIR, display_path
 from job_search_pipeline.outputs.html_digest import page_data
 
@@ -235,6 +236,21 @@ class OutputWiringTests(unittest.TestCase):
                     patch.object(run_pipeline, "record_application_stages") as record:
                 self.written(*flags)
                 self.assertEqual(record.call_count, read)
+
+    def test_an_output_skipped_for_one_run_still_gets_the_role_later(self):
+        job = {"company": "Skipped Sink Co", "title": "Engineer", "url": "https://example.com/skipped/1", "score": 90}
+        self.addCleanup(blocklist.atomic_write_json, blocklist.DELIVERED_PATH, {})
+        self.addCleanup(blocklist.remove_from_blocklist, [job["url"]])
+        self.addCleanup(blocklist.remove_from_role_blocklist, blocklist.job_keys(job))
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            path = os.path.join(tmp, "matches.txt")
+            args = run_pipeline.parse_args(["--no-notion", "--txt-output", path])
+            for db_id, waiting in (("db", [job]), ("", [])):  # with Notion not set up there is nothing to wait for
+                with self.subTest(db_id=db_id), patch.object(run_pipeline, "DEFAULT_DB_ID", db_id):
+                    run_pipeline.deliver(args, [job], path, None, False, [])
+                    self.assertEqual(blocklist.select_new_matches([job], 80, sink="txt"), [])
+                    self.assertEqual(blocklist.select_new_matches([job], 80, sink="notion"), waiting)
+                blocklist.atomic_write_json(blocklist.DELIVERED_PATH, {})
 
     def test_one_failing_output_does_not_cost_the_others(self):
         outputs = ("export_jobs_to_text", "sync_jobs_to_obsidian", "sync_jobs_to_notion", "write_digest",

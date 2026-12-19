@@ -2,10 +2,12 @@
 import contextlib
 import io
 import unittest
+from unittest.mock import patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.outputs.notion as sync
+from job_search_pipeline import direct_links
 from job_search_pipeline.core import blocklist
 from job_search_pipeline.core.config import atomic_write_json, load_json
 from job_search_pipeline.direct_links import (
@@ -50,9 +52,22 @@ class BoardFromUrl(unittest.TestCase):
         self.assertEqual(board_from_url("https://boards.greenhouse.io/embed/job_app?for=Acme&token=1"),
                          ("greenhouse", "acme"))
         self.assertEqual(board_from_url("https://jobs.lever.co/acme/abc-123"), ("lever", "acme"))
+        self.assertEqual(board_from_url("https://jobs.eu.lever.co/acme/abc-123"), ("lever_eu", "acme"))
         self.assertEqual(board_from_url("https://jobs.ashbyhq.com/netboxlabs/b3d5"), ("ashby", "netboxlabs"))
         self.assertIsNone(board_from_url(GD))
         self.assertIsNone(board_from_url("https://careers.vandelay.example/jobs?gh_jid=1"))
+
+
+class LeverHosts(unittest.TestCase):
+    def test_an_eu_board_is_read_from_the_eu_api_and_never_guessed(self):
+        for ats, host in (("lever", "api.lever.co"), ("lever_eu", "api.eu.lever.co")):
+            with self.subTest(ats=ats), patch.object(direct_links, "_board_reply", return_value=[]) as reply:
+                self.assertEqual(direct_links.fetch_board(ats, "acme"), [])
+                reply.assert_called_once_with(f"https://{host}/v0/postings/acme?mode=json")
+        eu = ("lever_eu", "acmerobotics")
+        self.assertNotIn(eu, dict(Resolver().candidates(job())))
+        known = known_boards([job(url="https://jobs.eu.lever.co/acmerobotics/1")])
+        self.assertTrue(dict(Resolver(known).candidates(job()))[eu])
 
 
 class SlugGuesses(unittest.TestCase):

@@ -15,6 +15,7 @@ import job_search_pipeline.evaluate as ev
 import job_search_pipeline.outputs.html_digest as digest
 import job_search_pipeline.pipeline as pl
 import job_search_pipeline.sources.filter as ff
+from job_search_pipeline import review
 from job_search_pipeline.outputs.markdown import generate_markdown
 
 FILLER = " We build accessible SaaS products with React and TypeScript for thousands of customers." * 12
@@ -282,7 +283,8 @@ class InitConfigTests(unittest.TestCase):
             with open(profile, "w") as f:
                 f.write("Frontend engineer, 6 years, React and TypeScript.")
             usage = {"input": 1000, "cached": 0, "output": 500, "usd": 0.01}
-            with patch.object(ic, "PROFILE_PATH", profile), patch.object(ic, "cli_path", return_value="/bin/true"), \
+            with patch.object(ic, "PROFILE_PATH", profile), patch.object(review, "PROFILE_PATH", profile), \
+                    patch.object(ic, "cli_path", return_value="/bin/true"), \
                     patch.object(ic, "cli_response", return_value=(REPLY, usage)) as cli:
                 lines = []
                 code = ic.init_config([], output=output, out=lines.append)
@@ -297,7 +299,7 @@ class InitConfigTests(unittest.TestCase):
 
     def test_missing_profile_is_reported(self):
         lines = []
-        with patch.object(ic, "PROFILE_PATH", "/nonexistent/profile.md"):
+        with patch.object(review, "PROFILE_PATH", "/nonexistent/profile.md"):
             self.assertEqual(ic.init_config([], out=lines.append), 1)
         self.assertIn("not found", lines[0])
 
