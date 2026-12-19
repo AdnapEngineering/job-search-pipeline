@@ -31,7 +31,7 @@ from job_search_pipeline.ai.cli import (
     cli_response,
     extract_json,
 )
-from job_search_pipeline.ai.grading import VERDICTS, rescored
+from job_search_pipeline.ai.grading import VERDICTS, fenced, rescored
 from job_search_pipeline.commands.init_config import (
     GROUPS,
     INT,
@@ -474,7 +474,7 @@ def auto_calibrate(output=None, apply_in_place=False, out=print, holdout=HOLDOUT
     prompt = AUTO_CALIBRATE_PROMPT.format(
         profile=profile or "(no candidate_profile.md)",
         current_config=json.dumps(relevant_cfg, indent=2),
-        telemetry=json.dumps(telemetry, indent=2),
+        telemetry=fenced(json.dumps(telemetry, indent=2)),
     )
 
     out(f"\n[Auto-Calibrate · Stage 2] Proposing rule updates with {PROVIDER}"

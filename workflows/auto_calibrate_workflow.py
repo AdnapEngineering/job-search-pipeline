@@ -22,6 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) if "__file__"
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+from job_search_pipeline.ai.grading import fenced
 from job_search_pipeline.commands.calibrate import (
     DEFAULT_CALIBRATED_OUTPUT,
     HOLDOUT_FRACTION,
@@ -96,7 +97,7 @@ async def run_auto_calibrate():
                 "Return the COMPLETE replacement value for any key you modify in `skills_and_scoring`.\n\n"
                 f"CANDIDATE PROFILE:\n{profile}\n\n"
                 f"CURRENT skills_and_scoring:\n{json.dumps(CFG.get('skills_and_scoring', {}), indent=2)}\n\n"
-                f"CALIBRATION TELEMETRY:\n{json.dumps(telemetry, indent=2)}"
+                f"CALIBRATION TELEMETRY:\n{fenced(json.dumps(telemetry, indent=2))}"
             ),
             "schema": {
                 "type": "object",
@@ -121,7 +122,7 @@ async def run_auto_calibrate():
                 f"CANDIDATE PROFILE:\n{profile}\n\n"
                 f"CURRENT titles:\n{json.dumps(CFG.get('titles', {}), indent=2)}\n\n"
                 f"CURRENT experience:\n{json.dumps(CFG.get('experience', {}), indent=2)}\n\n"
-                f"CALIBRATION TELEMETRY:\n{json.dumps(telemetry, indent=2)}"
+                f"CALIBRATION TELEMETRY:\n{fenced(json.dumps(telemetry, indent=2))}"
             ),
             "schema": {
                 "type": "object",

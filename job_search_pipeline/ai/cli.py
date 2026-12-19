@@ -23,6 +23,33 @@ CLI_NAMES = {"agy": "agy", "anthropic": "claude", "openai": "codex"}
 PROVIDER_MODELS = {"agy": "gemini-4-hydrogen-medium", "anthropic": "sonnet", "openai": ""}
 TIMEOUT_SECONDS = int(_LLM_CFG["timeout_seconds"])
 
+# agy has no flag that turns its tools off, and by default it reads any file and runs commands it judges safe without
+# asking. A posting is a stranger's text, so agy runs as this agent, which has no file, command, web or subagent
+# tools. agy exits with an error when it cannot load the agent, rather than falling back to its default one.
+AGY_AGENT = "posting-reviewer"
+AGY_AGENT_FILE = f"""---
+name: {AGY_AGENT}
+description: Answers from the text of the prompt alone, with no tools.
+mainAgent: true
+subagent: false
+excludeDefaultComponents: true
+inheritMcp: false
+tools: []
+---
+
+# Role
+
+Answer from the text of the prompt alone.
+"""
+# The second layer, should an agy update give the agent tools again. It is not enough alone: agy has no rule
+# that blocks web search, which could carry the profile out in a query.
+AGY_SETTINGS = json.dumps({
+    "agentMode": "",  # "" is Default; unset is Auto, which approves tool calls by itself
+    "allowNonWorkspaceAccess": False,
+    "permissions": {"allow": [], "deny": ["command(*)", "read_file(*)", "write_file(*)", "read_url(*)",
+                                          "execute_url(*)", "mcp(*)"]},
+})
+
 
 def cli_path(provider):
     """The provider's CLI executable, or None if absent. Raises ValueError for an unknown provider."""
@@ -116,10 +143,19 @@ def _usage(provider, source):
     return {"input": uncached, "cached": cached, "output": output, "usd": usd}
 
 
+def _write_agy_agent(cwd):
+    """Put the tool-free agent where agy looks for a workspace's own agents."""
+    folder = os.path.join(cwd, ".agents", "agents", AGY_AGENT)
+    os.makedirs(folder)
+    with open(os.path.join(folder, "agent.md"), "w", encoding="utf-8") as f:
+        f.write(AGY_AGENT_FILE)
+
+
 def cli_response(executable, provider, model, prompt, timeout=None):
-    """Run a CLI in an empty directory; returns (final response text, usage dict or None)."""
+    """Run a CLI in a new temporary directory; returns (final response text, usage dict or None)."""
     if provider == "agy":
-        command = [executable, "-p", prompt, "--model", model, "--output-format", "json"]
+        command = [executable, "-p", prompt, "--model", model, "--output-format", "json",
+                   "--agent", AGY_AGENT, "--sandbox", "--disable-slash-commands", "--settings", AGY_SETTINGS]
         stdin = None
     elif provider == "anthropic":
         command = [executable, "-p", "--model", model, "--output-format", "json",
@@ -133,6 +169,8 @@ def cli_response(executable, provider, model, prompt, timeout=None):
     else:
         raise ValueError("unsupported CLI provider")
     with tempfile.TemporaryDirectory() as cwd:
+        if provider == "agy":
+            _write_agy_agent(cwd)
         result = subprocess.run(command, input=stdin, capture_output=True, text=True,
                                 timeout=timeout or TIMEOUT_SECONDS, cwd=cwd, check=False)
     if result.returncode != 0:

@@ -19,6 +19,7 @@ from job_search_pipeline.ai.cli import (
     cli_response,
     extract_json,
 )
+from job_search_pipeline.ai.grading import fenced
 from job_search_pipeline.commands.check import PLACEHOLDER_KEYS
 from job_search_pipeline.core.config import EXAMPLE_CONFIG_PATH, ROOT_DIR, load_json
 from job_search_pipeline.core.descriptions import description_of
@@ -142,7 +143,7 @@ def _samples_block(urls, out=print):
     if not blocks:
         return ""
     return ("\nSAMPLE POSTINGS THE CANDIDATE WOULD WANT\n"
-            + "\n\n".join(f"--- Sample {i + 1} ---\n{b}" for i, b in enumerate(blocks)) + "\n")
+            + fenced("\n\n".join(f"--- Sample {i + 1} ---\n{b}" for i, b in enumerate(blocks))) + "\n")
 
 
 def _regex_ok(pattern):
