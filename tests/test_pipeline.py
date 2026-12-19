@@ -13,7 +13,7 @@ import requests
 
 import job_search_pipeline.evaluate as ev
 import job_search_pipeline.pipeline as run_pipeline
-from job_search_pipeline import review
+from job_search_pipeline.ai import budget as ai_budget
 from job_search_pipeline.core import blocklist
 from job_search_pipeline.core.config import ROOT_DIR, display_path
 from job_search_pipeline.outputs.html_digest import page_data
@@ -278,7 +278,7 @@ class OutputWiringTests(unittest.TestCase):
         self.assertIn(results["output_failures"][0], page_data(results, {}, "now", 80)["warnings"])
 
     def test_an_unreadable_spending_cap_stops_the_run_before_the_fetch(self):
-        with patch.dict(review._BUDGET_CFG, {"max_usd_per_day": "$5"}), \
+        with patch.dict(ai_budget._BUDGET_CFG, {"max_usd_per_day": "$5"}), \
                 patch.object(run_pipeline, "fetch_and_scrape") as fetch, \
                 self.assertRaisesRegex(ValueError, "max_usd_per_day"):
             run_pipeline.run(run_pipeline.parse_args([]))

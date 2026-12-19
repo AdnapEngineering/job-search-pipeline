@@ -16,13 +16,17 @@ from job_search_pipeline.core.blocklist import (
     record_exported,
     select_new_matches,
 )
+from job_search_pipeline.rules import experience as experience_rules
+from job_search_pipeline.rules import location as location_rules
+from job_search_pipeline.rules import scoring as scoring_rules
+from job_search_pipeline.rules import skills as skills_rules
 
 FILLER = " We build accessible SaaS products with React and TypeScript for thousands of customers." * 12
 
 
 class YearsOfExperienceTests(unittest.TestCase):
     def rejected(self, text):
-        return ev._high_yoe(text.lower()) is not None
+        return experience_rules.high_yoe(text.lower()) is not None
 
     def test_a_range_counts_as_its_lower_bound(self):
         for text in ("5-8+ years of software engineering experience",
@@ -31,7 +35,7 @@ class YearsOfExperienceTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(self.rejected(text))
         self.assertTrue(self.rejected("8–12+ years of professional software development experience."))
-        self.assertEqual(ev._max_min_yoe("6–10+ years of experience in full stack development."), 6)
+        self.assertEqual(experience_rules.max_min_yoe("6–10+ years of experience in full stack development."), 6)
 
     def test_a_figure_for_another_level_is_ignored(self):
         self.assertFalse(self.rejected("5+ years of experience for senior engineer, 8+ years for staff engineer"))
@@ -62,7 +66,7 @@ class RemoteRestrictionTests(unittest.TestCase):
     def blocked(self, desc="A fully remote role.", **job):
         job = {"title": "Frontend Engineer", "location": "Remote", "ats": "Greenhouse", "remote": True,
                "description_full": desc, **job}
-        return ev.jd_logistics_block(job)
+        return location_rules.jd_logistics_block(job)
 
     def test_remote_limited_to_another_state_in_title_or_feed_location(self):
         self.assertTrue(self.blocked(title="Full Stack Senior Software Engineer (Remote - CA)"))
@@ -124,8 +128,8 @@ class RemoteRestrictionTests(unittest.TestCase):
         self.assertFalse(self.blocked("Must be based in pt-BR locales."))
 
     def test_rules_are_off_without_a_configured_home(self):
-        with unittest.mock.patch.object(ev, "_HOME_STATES", set()), \
-                unittest.mock.patch.object(ev, "_HOME_TIMEZONES", set()):
+        with unittest.mock.patch.object(location_rules, "_HOME_STATES", set()), \
+                unittest.mock.patch.object(location_rules, "_HOME_TIMEZONES", set()):
             self.assertFalse(self.blocked("Applicants must reside in MA, IN, or TX.", location="Remote - Texas"))
 
 
@@ -237,7 +241,7 @@ class PrioritySignalTests(unittest.TestCase):
     GROWTH = "Fully remote in the US. Own A/B testing across our funnel and improve signup for members. " * 4
 
     def setUp(self):
-        patcher = unittest.mock.patch.multiple(ev, PRIORITY_RES=self.RES, PRIORITY_MIN_HITS=3, PRIORITY_LABEL="Growth")
+        patcher = unittest.mock.patch.multiple(scoring_rules, PRIORITY_RES=self.RES, PRIORITY_MIN_HITS=3, PRIORITY_LABEL="Growth")
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -263,7 +267,7 @@ class PrioritySignalTests(unittest.TestCase):
                 self.assertEqual(self.evaluate(**posting)[1]["rejected_by"], rule)
 
     def test_off_by_default(self):
-        with unittest.mock.patch.object(ev, "PRIORITY_RES", []):
+        with unittest.mock.patch.object(scoring_rules, "PRIORITY_RES", []):
             self.assertEqual(self.evaluate(self.GROWTH)[1]["rejected_by"], "secondary_floor")
 
     def test_the_flag_survives_merging_copies_of_a_role(self):
@@ -285,56 +289,56 @@ class StackCreditTests(unittest.TestCase):
 
 class KeywordWeightTests(unittest.TestCase):
     def score(self, desc, optional=()):
-        return ev._keyword_score("software engineer", desc, desc, [], False, list(optional))[0]
+        return scoring_rules.keyword_score("software engineer", desc, desc, [], False, list(optional))[0]
 
     def test_core_strength_weights_override_the_flat_points(self):
         desc = "we use react and java."
-        with unittest.mock.patch.object(ev, "CORE_STRENGTH_WEIGHTS", {}):
+        with unittest.mock.patch.object(scoring_rules, "CORE_STRENGTH_WEIGHTS", {}):
             flat = self.score(desc)
-        with unittest.mock.patch.object(ev, "CORE_STRENGTH_WEIGHTS", {"react": 8, "java": 3}):
+        with unittest.mock.patch.object(scoring_rules, "CORE_STRENGTH_WEIGHTS", {"react": 8, "java": 3}):
             self.assertEqual(self.score(desc), flat + (8 - 5) + (3 - 5))
 
     def test_grouped_synonyms_count_once_at_their_best_weight(self):
         desc = "we care about accessibility (wcag 2.2)."
         keywords = {"accessibility": 10, "wcag": 15}
-        with unittest.mock.patch.object(ev, "FOCUS_KEYWORDS", keywords), \
-                unittest.mock.patch.object(ev, "DOMAIN_SCORE_CAP", 100):
-            with unittest.mock.patch.object(ev, "_FOCUS_GROUP_OF", {}):
+        with unittest.mock.patch.object(scoring_rules, "FOCUS_KEYWORDS", keywords), \
+                unittest.mock.patch.object(scoring_rules, "DOMAIN_SCORE_CAP", 100):
+            with unittest.mock.patch.object(scoring_rules, "_FOCUS_GROUP_OF", {}):
                 ungrouped = self.score(desc)
-            with unittest.mock.patch.object(ev, "_FOCUS_GROUP_OF", {"accessibility": 0, "wcag": 0}):
+            with unittest.mock.patch.object(scoring_rules, "_FOCUS_GROUP_OF", {"accessibility": 0, "wcag": 0}):
                 self.assertEqual(self.score(desc), ungrouped - 10)
-                reasons = ev._keyword_score("software engineer", desc, desc, [], False, [])[1]
+                reasons = scoring_rules.keyword_score("software engineer", desc, desc, [], False, [])[1]
                 self.assertEqual([r for r in reasons if r in ("Accessibility", "Wcag")], ["Accessibility"])
 
     def test_asking_for_the_most_years_allowed_costs_points(self):
-        with unittest.mock.patch.object(ev, "TOP_YOE_PENALTY", 6):
-            asks = {n: self.score(f"we use react. {n}+ years of experience.") for n in (ev.MAX_MIN_YOE - 1, ev.MAX_MIN_YOE)}
-        self.assertEqual(asks[ev.MAX_MIN_YOE - 1], self.score("we use react."))
-        self.assertEqual(asks[ev.MAX_MIN_YOE], self.score("we use react.") - 6)
+        with unittest.mock.patch.object(scoring_rules, "TOP_YOE_PENALTY", 6):
+            asks = {n: self.score(f"we use react. {n}+ years of experience.") for n in (experience_rules.MAX_MIN_YOE - 1, experience_rules.MAX_MIN_YOE)}
+        self.assertEqual(asks[experience_rules.MAX_MIN_YOE - 1], self.score("we use react."))
+        self.assertEqual(asks[experience_rules.MAX_MIN_YOE], self.score("we use react.") - 6)
 
     def test_optional_excluded_skills_are_penalized_per_skill_up_to_the_cap(self):
         desc = "we use react."
         base = self.score(desc)
         self.assertEqual(self.score(desc, ["rust"]), base - 5)
         self.assertEqual(self.score(desc, ["rust", "rust", "golang"]), base - 10)
-        self.assertEqual(self.score(desc, ["rust", "golang", "c++", "ruby"]), base - ev.SOFT_SKILL_PENALTY_CAP)
+        self.assertEqual(self.score(desc, ["rust", "golang", "c++", "ruby"]), base - scoring_rules.SOFT_SKILL_PENALTY_CAP)
 
 
 class AlternativeMentionTests(unittest.TestCase):
     def test_aliases_fold_into_the_longer_name(self):
-        self.assertEqual(ev.distinct_skills(["ruby", "ruby on rails", "c#", ".net", "asp.net", "ruby"]),
+        self.assertEqual(skills_rules.distinct_skills(["ruby", "ruby on rails", "c#", ".net", "asp.net", "ruby"]),
                          ["ruby on rails", "c#", "asp.net"])
 
     def test_a_framework_listed_beside_react_is_not_penalized(self):
-        with unittest.mock.patch.object(ev, "PENALIZED_KEYWORDS", {"vue": 5}):
+        with unittest.mock.patch.object(scoring_rules, "PENALIZED_KEYWORDS", {"vue": 5}):
             for text in ("proficient with react, vue, angular or similar.",
                          "at least one modern framework (react, vue, angular, etc)"):
                 with self.subTest(text=text):
-                    self.assertFalse(ev._penalized_mention("vue", [], text))
-            self.assertTrue(ev._penalized_mention("vue", [], "our app is built in vue 3 with pinia."))
+                    self.assertFalse(skills_rules.penalized_mention("vue", [], text))
+            self.assertTrue(skills_rules.penalized_mention("vue", [], "our app is built in vue 3 with pinia."))
 
     def test_desire_to_learn_is_a_soft_ask(self):
-        self.assertEqual(list(ev.excluded_skill_mentions("* experience in or desire to learn rust\n")),
+        self.assertEqual(list(skills_rules.excluded_skill_mentions("* experience in or desire to learn rust\n")),
                          [("rust", True)])
 
 
@@ -411,10 +415,10 @@ class TermRegexTests(unittest.TestCase):
             self.assertFalse(term_regex(term).search(text), (term, text))
 
     def test_focus_keywords_do_not_weaken_whole_term_matching(self):
-        self.assertFalse(ev._has("java", "javascript engineer"))
-        self.assertTrue(ev._has("java", "java engineer"))
-        self.assertTrue(ev._has_focus("design system", "design systematically"))
-        self.assertFalse(ev._has("design system", "design systematically"))
+        self.assertFalse(skills_rules._has("java", "javascript engineer"))
+        self.assertTrue(skills_rules._has("java", "java engineer"))
+        self.assertTrue(skills_rules.has_focus("design system", "design systematically"))
+        self.assertFalse(skills_rules._has("design system", "design systematically"))
 
 
 if __name__ == "__main__":

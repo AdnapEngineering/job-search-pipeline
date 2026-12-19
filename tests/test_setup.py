@@ -142,7 +142,7 @@ class GuidedSetupTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.read_config()["experience"]["spoken_languages"], ["chinese", "spanish"])
         self.assert_config_runs(
-            "from job_search_pipeline.evaluate import _language_hit; "
+            "from job_search_pipeline.rules.requirements import _language_hit; "
             "assert not _language_hit('fluent mandarin required.', ''); "
             "assert not _language_hit('fluency in german or spanish required.', ''); "
             "assert _language_hit('fluent french required.', ''); "

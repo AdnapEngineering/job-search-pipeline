@@ -12,7 +12,8 @@ import requests
 
 import job_search_pipeline.commands.check as cs
 import job_search_pipeline.outputs.notion as sync
-from job_search_pipeline import review
+from job_search_pipeline.ai import budget as ai_budget
+from job_search_pipeline.ai import cli as ai_cli
 from job_search_pipeline.core.env import (
     ROOT_DIR,
     effective_env,
@@ -150,7 +151,7 @@ class NotionCheckTest(unittest.TestCase):
 
 class AiReviewCheckTest(unittest.TestCase):
     def check(self, llm, cli, has_profile=True):
-        with patch.object(review, "cli_path", return_value=cli), \
+        with patch.object(ai_cli, "cli_path", return_value=cli), \
                 patch.object(cs, "missing_under_cron", return_value=False):
             return results(cs.check_ai_review, {"llm_review": llm}, has_profile)
 
@@ -177,7 +178,7 @@ class AiReviewCheckTest(unittest.TestCase):
 
 class BudgetCheckTest(unittest.TestCase):
     def check(self, budget):
-        with patch.object(review, "_BUDGET_CFG", budget):
+        with patch.object(ai_budget, "_BUDGET_CFG", budget):
             return results(cs.check_budget, budget)
 
     def test_caps_that_would_not_work_are_reported(self):

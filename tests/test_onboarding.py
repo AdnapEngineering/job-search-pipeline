@@ -15,6 +15,7 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.commands.check as cs
 from job_search_pipeline import pipeline, review
+from job_search_pipeline.ai import cli as ai_cli
 from job_search_pipeline.commands import setup
 from job_search_pipeline.core.defaults import DEFAULTS
 from job_search_pipeline.core.env import (
@@ -309,6 +310,7 @@ class UneditedProfileTest(unittest.TestCase):
     def test_unedited_copy_is_not_sent_to_the_reviewer(self):
         stats = {}
         with (patch.object(review, "cli_path", return_value="/test/cli"),
+              patch.object(ai_cli, "cli_path", return_value="/test/cli"),
               patch.object(review, "PROFILE_PATH", review.EXAMPLE_PROFILE_PATH),
               patch.object(review.subprocess, "run", side_effect=AssertionError("no review of the example")),
               contextlib.redirect_stderr(io.StringIO())):

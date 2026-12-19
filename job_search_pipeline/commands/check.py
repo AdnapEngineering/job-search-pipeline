@@ -185,8 +185,8 @@ def check_profile(report, config):
 
 def check_budget(report, budget):
     """Report spending caps that would not work: a name the review doesn't read, or a value that isn't a number."""
+    from job_search_pipeline.ai.budget import Budget
     from job_search_pipeline.core.defaults import DEFAULTS
-    from job_search_pipeline.review import Budget
     if not isinstance(budget, dict):
         report.add(FAIL, "AI review", f"llm_review.budget must be a JSON object ({{...}}), not {budget!r}")
         return
@@ -200,12 +200,12 @@ def check_budget(report, budget):
 
 def check_ai_review(report, cfg, has_profile):
     llm = cfg.get("llm_review") or {}
-    import job_search_pipeline.review as llm_review
+    from job_search_pipeline.ai import cli as ai_cli
     check_budget(report, llm.get("budget") or {})
     auto = (llm.get("provider") or "auto").strip().lower() == "auto"
-    provider = llm_review.resolve_provider(llm)
+    provider = ai_cli.resolve_provider(llm)
     try:
-        executable = llm_review.cli_path(provider)
+        executable = ai_cli.cli_path(provider)
     except ValueError as e:
         report.add(FAIL, "AI review", str(e))
         return False
@@ -220,14 +220,14 @@ def check_ai_review(report, cfg, has_profile):
                                           "in llm_review, or pick another provider (or \"auto\")")
         return False
     detail = f"{provider}{' (auto-detected)' if auto else ''} via {executable}"
-    model = llm_review.resolve_model(llm, provider)
+    model = ai_cli.resolve_model(llm, provider)
     detail += f" (model {model})" if model else " (the CLI's default model)"
     if not has_profile:
         report.add(WARN, "AI review", f"{detail} found, but skipped until candidate_profile.md exists")
         return False
     report.add(OK, "AI review", detail)
     if missing_under_cron(llm, provider, executable):
-        key = f"llm_review.{llm_review.CLI_NAMES[provider]}_path"
+        key = f"llm_review.{ai_cli.CLI_NAMES[provider]}_path"
         report.add(WARN, "AI review", f"{executable} is not on the PATH run_job_search.sh uses under cron, so a "
                                       f"scheduled run would skip the AI review; if you schedule it, set {key} "
                                       f"to \"{executable}\"")
@@ -236,10 +236,10 @@ def check_ai_review(report, cfg, has_profile):
 
 def missing_under_cron(llm, provider, executable):
     """True when run_job_search.sh, with cron's PATH, would not find the CLI that was found here."""
-    import job_search_pipeline.review as llm_review
-    if llm.get(f"{llm_review.CLI_NAMES[provider]}_path"):
+    from job_search_pipeline.ai import cli as ai_cli
+    if llm.get(f"{ai_cli.CLI_NAMES[provider]}_path"):
         return False
-    if provider == "agy" and executable == os.path.expanduser(llm_review.DEFAULT_AGY):
+    if provider == "agy" and executable == os.path.expanduser(ai_cli.DEFAULT_AGY):
         return False
     return shutil.which(os.path.basename(executable), path=os.pathsep.join(CRON_PATH)) is None
 

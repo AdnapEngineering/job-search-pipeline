@@ -30,13 +30,12 @@ from job_search_pipeline.core.config import (
 from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.urls import is_aggregator_url, normalize_url
-from job_search_pipeline.evaluate import (
+from job_search_pipeline.rules.location import (
     JD_HYBRID_ONSITE_RE,
     JD_US_REMOTE_RE,
-    distinct_skills,
-    excluded_skill_mentions,
     hard_onsite_passage,
 )
+from job_search_pipeline.rules.skills import distinct_skills, excluded_skill_mentions
 from job_search_pipeline.sources.filter import (
     FILTERED_JOBS_PATH,
     LOOKBACK_DAYS,

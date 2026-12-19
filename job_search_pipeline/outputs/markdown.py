@@ -102,9 +102,8 @@ def generate_markdown(result):
         lines.extend(f"- ⚠️ {w}" for w in health["warnings"])
 
     if result.get("ai_spend"):
-        from job_search_pipeline.review import (
-            spend_line,  # deferred: notion.py and obsidian.py need skip_reason, not the review stage
-        )
+        # Deferred: notion.py and obsidian.py need skip_reason, not the review stage
+        from job_search_pipeline.ai.budget import spend_line
         lines.extend(["", "### AI Review Spend", "", spend_line(result["ai_spend"])])
 
     return "\n".join(lines)

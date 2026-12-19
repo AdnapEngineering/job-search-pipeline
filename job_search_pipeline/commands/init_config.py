@@ -10,20 +10,19 @@ import re
 import subprocess
 import sys
 
-from job_search_pipeline.commands.check import PLACEHOLDER_KEYS
-from job_search_pipeline.core.config import EXAMPLE_CONFIG_PATH, ROOT_DIR, load_json
-from job_search_pipeline.core.descriptions import description_of
-from job_search_pipeline.review import (
+from job_search_pipeline.ai.budget import priced_usd
+from job_search_pipeline.ai.cli import (
     CLI_NAMES,
     DEFAULT_MODEL,
-    PROFILE_PATH,
     PROVIDER,
     cli_path,
     cli_response,
     extract_json,
-    priced_usd,
-    profile_text,
 )
+from job_search_pipeline.commands.check import PLACEHOLDER_KEYS
+from job_search_pipeline.core.config import EXAMPLE_CONFIG_PATH, ROOT_DIR, load_json
+from job_search_pipeline.core.descriptions import description_of
+from job_search_pipeline.review import PROFILE_PATH, profile_text
 
 DEFAULT_OUTPUT = os.path.join(ROOT_DIR, "config.draft.json")
 TIMEOUT_SECONDS = 600

@@ -15,7 +15,7 @@ from job_search_pipeline.core.blocklist import company_key, company_match, role_
 from job_search_pipeline.core.config import CFG
 from job_search_pipeline.core.posting_age import days_open
 from job_search_pipeline.core.source_history import SOURCE_LABELS
-from job_search_pipeline.evaluate import role_group
+from job_search_pipeline.rules.scoring import role_group
 from job_search_pipeline.tracker import (
     INTERVIEW,
     INTERVIEW_STAGES,
