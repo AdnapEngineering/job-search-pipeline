@@ -47,7 +47,7 @@ STAGE1_CHECKS = {
     "company": "Company (companies.exclude_companies / exclude_recruiters)",
     "location": "Location (location.*)",
     "title": "Title (titles.*)",
-    "salary": "Pay (compensation.min_salary)",
+    "salary": "Pay (compensation.min_salary / pay_floor_taper_from)",
 }
 
 

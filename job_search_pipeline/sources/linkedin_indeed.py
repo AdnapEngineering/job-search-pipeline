@@ -40,9 +40,9 @@ from job_search_pipeline.evaluate import (
 from job_search_pipeline.sources.filter import (
     FILTERED_JOBS_PATH,
     LOOKBACK_DAYS,
-    MIN_SALARY,
     is_local_metro,
     is_valid_company,
+    is_valid_salary,
     jobspy_site,
     names_foreign_place,
 )
@@ -458,12 +458,8 @@ def _row_to_job(row, counts=None):
 
     sal_min = row.get("min_amount")
     sal_max = row.get("max_amount")
-    if MIN_SALARY > 0 and pd.notna(sal_max):
-        try:
-            if float(sal_max) < MIN_SALARY:
-                return _dropped(counts, "salary")
-        except (TypeError, ValueError):
-            pass
+    if pd.notna(sal_max) and not is_valid_salary({"salary": {"max": sal_max}}):
+        return _dropped(counts, "salary")
 
     score, reasons = score_job(title, desc)
     if score == 0:

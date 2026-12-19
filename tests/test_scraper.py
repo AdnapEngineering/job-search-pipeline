@@ -25,6 +25,7 @@ from job_search_pipeline.core.descriptions import (
     expired,
     failed,
 )
+from job_search_pipeline.evaluate import evaluate_job_traced
 
 
 class RequirementsWindowTests(unittest.TestCase):
@@ -123,23 +124,23 @@ class GetJsonTests(unittest.TestCase):
 
 
 class _Recorder:
-    """A session that answers every GET with `status` and records the URLs asked for."""
+    """A session that answers every GET with `status` and `payload`, and records the URLs asked for."""
 
-    def __init__(self, status):
-        self.status, self.urls = status, []
+    def __init__(self, status, payload=None):
+        self.status, self.payload, self.urls = status, {} if payload is None else payload, []
 
     def get(self, url, **kwargs):
         self.urls.append(url)
-        return _Response(self.status, {})
+        return _Response(self.status, self.payload)
 
 
 class WorkdayTests(unittest.TestCase):
     URL = "https://acme.wd5.myworkdayjobs.com/en-US/careers_site/job/Remote/Engineer_R1"
 
-    def fetch(self, status):
+    def fetch(self, status, payload=None):
         bs._api_failures.clear()
         bs._api_failure_reasons.clear()
-        session = _Recorder(status)
+        session = _Recorder(status, payload)
         result = asyncio.run(bs._fetch_workday(session, self.URL, bs.urlparse(self.URL), "Acme"))
         return result, session.urls
 
@@ -153,6 +154,51 @@ class WorkdayTests(unittest.TestCase):
         result, urls = self.fetch(404)
         self.assertIsNone(result)
         self.assertEqual(len(urls), 3)
+
+    def test_a_posting_workday_has_taken_down_is_expired_and_not_a_failure(self):
+        result, urls = self.fetch(403, {"errorCode": "S22", "httpStatus": 403, "message": "permission denied"})
+        self.assertEqual((result.status, result.text), (EXPIRED, ""))
+        self.assertEqual(len(urls), 1)
+        self.assertEqual(bs._api_failures, {})
+
+    def test_a_taken_down_posting_is_dropped_by_the_rules_not_listed_for_manual_review(self):
+        row = {"url": self.URL, "title": "Frontend Engineer", "company": "Acme", "location": "Remote", "jd_status": FAILED}
+        session = _Recorder(403, {"errorCode": "S22"})
+        out = asyncio.run(bs.process_job(asyncio.Semaphore(1), session, row))
+        self.assertEqual(evaluate_job_traced(out)[1]["rejected_by"], "expired")
+
+    def test_any_other_403_is_a_failure_to_retry(self):
+        for payload in ({"errorCode": "S99"}, {}, ["S22"], ValueError("an HTML block page")):
+            with self.subTest(payload=payload):
+                result, urls = self.fetch(403, payload)
+                self.assertIsNone(result)
+                self.assertEqual(len(urls), 1)
+                self.assertEqual(bs._api_failure_reasons, {"HTTP 403": 1})
+
+    def test_another_postings_failure_on_the_same_host_does_not_cost_this_one_its_description(self):
+        class Slow(_Response):
+            async def __aenter__(self):
+                await failed_first.wait()
+                return self
+
+        class Failing(_Response):
+            async def __aexit__(self, *exc):
+                failed_first.set()  # counted by now, while the other posting is still waiting for its reply
+                return False
+
+        class Session:
+            def get(self, url, **kwargs):
+                return Failing(500) if url.endswith("Engineer_R2") else Slow(200, {"jobPostingInfo": {"jobDescription": LONG_JD}})
+
+        async def both():
+            urls = [self.URL, self.URL.replace("Engineer_R1", "Engineer_R2")]
+            return await asyncio.gather(*(bs._fetch_workday(Session(), u, urlparse(u), "Acme") for u in urls))
+
+        failed_first = asyncio.Event()
+        with patch.dict(bs._api_failures, clear=True), patch.dict(bs._api_failure_reasons, clear=True):
+            good, bad = asyncio.run(asyncio.wait_for(both(), 5))
+        self.assertIn("accessible product features", good.text)
+        self.assertIsNone(bad)
 
     def test_any_language_prefix_is_skipped_to_find_the_site(self):
         for prefix, site in (("en-US/", "careers_site"), ("fr-CA/", "careers_site"), ("de/", "careers_site"),

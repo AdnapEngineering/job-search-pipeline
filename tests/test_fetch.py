@@ -368,11 +368,22 @@ class JobspySiteTests(unittest.TestCase):
         row = {"site": "indeed", "job_url": "https://www.indeed.com/viewjob?jk=3", "title": "Frontend Engineer",
                "company": "Acme", "location": "Remote", "is_remote": True, "min_amount": 120000.0,
                "max_amount": float("nan"), "description": "Fully remote in the US. Build React and TypeScript apps."}
-        with patch.object(fi, "MIN_SALARY", 150000.0), patch.object(ff, "MIN_SALARY", 150000.0), \
+        with patch.object(ff, "MIN_SALARY", 150000.0), \
                 patch.object(ff, "load_json", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
             job = fi._row_to_job(pd.Series(row))
             self.assertEqual(job["salary"], {"min": 120000})
             self.assertEqual(ff.merge_with_existing([job], {}, set()), [job])
+
+    def test_a_band_the_pay_taper_covers_is_kept(self):
+        row = {"site": "indeed", "job_url": "https://www.indeed.com/viewjob?jk=4", "title": "Frontend Engineer",
+               "company": "Acme", "location": "Remote", "is_remote": True, "min_amount": 100000.0, "max_amount": 118000.0,
+               "description": "Fully remote in the US. Build React and TypeScript apps."}
+        for taper_from, kept in ((0.0, False), (80000.0, True), (119000.0, False)):
+            counts = {}
+            with self.subTest(taper_from=taper_from), patch.object(ff, "MIN_SALARY", 120000.0), \
+                    patch.object(ff, "PAY_FLOOR_TAPER_FROM", taper_from):
+                self.assertEqual(bool(fi._row_to_job(pd.Series(row), counts)), kept)
+                self.assertEqual(counts.get("dropped", {}), {} if kept else {"salary": 1})
 
     def test_a_missing_location_is_not_shown_as_nan(self):
         row = {"site": "glassdoor", "job_url": "https://www.glassdoor.com/job-listing/j?jl=2", "title": "Frontend Engineer",

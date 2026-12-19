@@ -50,6 +50,7 @@ BASE_CHUNK_URL = _SOURCES_CFG["github_feed_base_chunk_url"]
 CHUNK_CONCURRENCY = int(_SOURCES_CFG["chunk_concurrency"])
 LOOKBACK_DAYS = int(_SOURCES_CFG["lookback_days"])
 MIN_SALARY = float(_COMP_CFG["min_salary"])
+PAY_FLOOR_TAPER_FROM = float(_COMP_CFG["pay_floor_taper_from"])
 
 def _unique(items):
     return list(dict.fromkeys(i for i in items if i))
@@ -251,6 +252,12 @@ def is_valid_title(title):
     return not title_reject_reason(title)
 
 
+def _lowest_top_band():
+    """The lowest top of a pay band Stage 1 keeps: min_salary, or pay_floor_taper_from when that softens it. A band
+    between the two goes on, with its Match % capped on the taper (review.pay_floor_cap)."""
+    return PAY_FLOOR_TAPER_FROM if 0 < PAY_FLOOR_TAPER_FROM < MIN_SALARY else MIN_SALARY
+
+
 def is_valid_salary(job):
     if MIN_SALARY <= 0:
         return True
@@ -266,7 +273,7 @@ def is_valid_salary(job):
     except (TypeError, ValueError):
         return True
 
-    return top_band >= MIN_SALARY
+    return top_band >= _lowest_top_band()
 
 
 def is_valid_company(company):
@@ -287,7 +294,7 @@ PREFILTER_RULES = {
     "company": "Company excluded (companies.exclude_companies / exclude_recruiters)",
     "location": "Location not remote or local metro (location.*)",
     "title": "Title rules (titles.*)",
-    "salary": "Top of pay band under compensation.min_salary",
+    "salary": "Top of pay band under compensation.min_salary (or pay_floor_taper_from, when set below it)",
     "keyword_score": "No target-title or skill signal (LinkedIn/Indeed keyword gate)",
     "closed": "LinkedIn job page says it is no longer accepting applications",
     "malformed": "Row the filters could not read",

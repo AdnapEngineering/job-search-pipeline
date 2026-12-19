@@ -365,6 +365,11 @@ def pay_floor_cap(pay):
     return round(BLOCKER_CAP + (100 - BLOCKER_CAP) * share)
 
 
+def listed_pay_cap(salary):
+    """pay_floor_cap for the pay a source lists ({"min", "max"}), or 100 when it gives no top."""
+    return pay_floor_cap(_pay_band({}, salary))
+
+
 def extract_json(text, prefer_key=None):
     """The JSON object in a model reply, tolerating code fences and stray prose; None when there isn't one."""
     if not isinstance(text, str):

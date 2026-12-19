@@ -16,7 +16,7 @@ import logging
 import re
 import sys
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import parse_qs, urlparse
 from weakref import WeakKeyDictionary
 
@@ -157,22 +157,47 @@ def _note_api_failure(url, why):
     _api_failure_reasons[why] = _api_failure_reasons.get(why, 0) + 1
 
 
-async def _get_json(session, url, headers=None, timeout=None):
-    """GET that returns a parsed JSON object, or None when the API has no such posting (404/410) or the call
-    fails. Network errors, bad JSON and unexpected statuses are logged and counted, since the caller then
-    falls back to HTML scraping; anything else (a bug) is raised."""
+class _Reply(NamedTuple):
+    """What one ATS API call came to: the JSON object, or why there is none. All empty when the API has no such
+    posting, or answered with something other than an object."""
+    data: dict | None = None
+    failed: bool = False  # rate-limited, down, or not JSON: says nothing about the posting
+    closed: bool = False  # the API says the posting is no longer public
+
+
+async def _error_code(response):
+    """The `errorCode` in an API's error reply, or '' when it has none."""
+    try:
+        data = await response.json(content_type=None)
+    except ValueError:
+        return ''
+    return data.get('errorCode') or '' if isinstance(data, dict) else ''
+
+
+async def _request_json(session, url, headers=None, timeout=None, closed_code=None):
+    """GET a JSON object from an ATS API, as a _Reply. Network errors, bad JSON and unexpected statuses are logged and
+    counted, since the caller then falls back to HTML scraping; anything else (a bug) is raised. A 403 carrying
+    `closed_code` is the API's answer that the posting closed, not a failure."""
     try:
         async with session.get(url, headers=headers or HTML_HEADERS, timeout=timeout or _TIMEOUT_SHORT) as r:
             if r.status == 200:
                 data = await r.json(content_type=None)
-                return data if isinstance(data, dict) else None
-            if r.status not in (404, 410):
-                _note_api_failure(url, f"HTTP {r.status}")
+                return _Reply(data if isinstance(data, dict) else None)
+            if r.status in (404, 410):
+                return _Reply()
+            if closed_code and r.status == 403 and await _error_code(r) == closed_code:
+                return _Reply(closed=True)
+            _note_api_failure(url, f"HTTP {r.status}")
     except TimeoutError:
         _note_api_failure(url, "timeout")
     except (aiohttp.ClientError, ValueError) as e:
         _note_api_failure(url, type(e).__name__)
-    return None
+    return _Reply(failed=True)
+
+
+async def _get_json(session, url, headers=None, timeout=None):
+    """The JSON object at `url`, or None when the API has no such posting or the call fails (see _request_json)."""
+    return (await _request_json(session, url, headers, timeout)).data
 
 
 # Board-wide API replies, per session: an ATS that only answers for a whole board is asked once a run, and jobs
@@ -325,6 +350,8 @@ def _bamboohr_location_note(opening):
     return f"\n\nWorkplace: {kind}" + (f" ({', '.join(place)})" if place else '')
 
 
+# The errorCode of Workday's 403 for a posting it knows but no longer shows. An id it never had is a 404 with S21.
+_WORKDAY_CLOSED_CODE = 'S22'
 _LOCALE_RE = re.compile(r'[a-z]{2}(?:-[A-Z]{2})?')  # the first part of a Workday URL's path, in some links
 
 
@@ -340,11 +367,13 @@ async def _fetch_workday(session, url, parsed, company):
     job_slug = parts[-1]
     for cxs_site in (site, tenant, 'careers'):
         cxs_url = f'https://{netloc}/wday/cxs/{tenant}/{cxs_site}/job/{job_slug}'
-        failures_before = _api_failures.get(netloc, 0)
-        data = await _get_json(session, cxs_url, headers=JSON_HEADERS, timeout=_TIMEOUT_WORKDAY)
-        if _api_failures.get(netloc, 0) > failures_before:
+        reply = await _request_json(session, cxs_url, headers=JSON_HEADERS, timeout=_TIMEOUT_WORKDAY,
+                                    closed_code=_WORKDAY_CLOSED_CODE)
+        if reply.closed:
+            return expired("Workday no longer shows the posting")
+        if reply.failed:
             return None  # rate-limited or down: the other site patterns would fail the same way
-        info = (data or {}).get('jobPostingInfo')
+        info = (reply.data or {}).get('jobPostingInfo')
         desc = clean_html(info.get('jobDescription') if isinstance(info, dict) else '')
         if len(desc) > _MIN_API_DESC_LEN:
             return Description(desc, posted=iso_day(info.get('startDate')), locations=_workday_locations(info))
