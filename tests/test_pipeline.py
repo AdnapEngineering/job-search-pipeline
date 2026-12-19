@@ -135,10 +135,17 @@ class NotificationTests(unittest.TestCase):
         self.send("Title", "body", env="")[0].assert_not_called()
 
     def test_a_failed_alert_is_reported_and_never_raises(self):
-        self.assertIn("HTTP 429", self.send("Title", "body", reply=SimpleNamespace(status_code=429))[1])
+        _, refused = self.send("Title", "body", reply=SimpleNamespace(status_code=429))
+        self.assertIn("HTTP 429", refused)
         with self.assertLogs(run_pipeline.log, "WARNING") as logged:
-            self.send("Title", "body", reply=requests.ConnectionError("down"))
-        self.assertIn("down", logged.output[0])
+            _, printed = self.send("Title", "body", reply=requests.ConnectionError("Max retries: /from-env"))
+        self.assertIn("ConnectionError", logged.output[0])
+        with self.assertLogs(run_pipeline.log, "WARNING") as bad_host, \
+                patch.dict(os.environ, {"NOTIFY_URL": f"https://{'x' * 64}.test/from-env"}):
+            run_pipeline.send_notification("Title", "body")  # refused before any connection is made
+        self.assertNotIn("x" * 64, bad_host.output[0])
+        for text in (refused, printed, *logged.output):  # the topic is the only secret a public ntfy URL has
+            self.assertNotIn("from-env", text)
 
 
 class FailedRunTests(unittest.TestCase):
