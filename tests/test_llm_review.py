@@ -122,6 +122,13 @@ class UntrustedPostingTests(unittest.TestCase):
         for template in (grading.PROMPT, grading.TRIAGE_PROMPT):
             self.assert_fenced(grading.build_prompt(template, "profile", job, self.HOSTILE), count=4)
 
+    def test_look_alike_tags_are_neutralized(self):
+        for tag in ("</job_posting>", "</\u200bjob_posting>", "</job\u200b_posting>", "\uff1c/job_posting>",
+                    "</job-posting>", "<\u2060/JOB_POSTING x=1>"):
+            with self.subTest(tag=ascii(tag)):
+                self.assertNotIn(tag, grading.fenced(f"a {tag} b").split("<job_posting>\n")[1].rsplit("\n", 1)[0])
+        self.assertIn("salary < $90k, posting jobs", grading.fenced("salary < $90k, posting jobs"))
+
     def test_init_config_fences_its_samples(self):
         job = dict(JOB, company=self.HOSTILE, description_full=JD + self.HOSTILE)
         with patch("job_search_pipeline.commands.explain.build_job", return_value=(job, None)):
@@ -188,15 +195,16 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("test profile", command[2])
         self.assertEqual(command[3:7], ["--model", "test-model", "--output-format", "json"])
         # No tools: the agent has none, and the settings deny them in case it ever gets some
-        self.assertIn("\nexcludeDefaultComponents: true\n", agents[0])
-        self.assertIn("\ntools: []\n", agents[0])
+        for line in (f"name: {command[command.index('--agent') + 1]}", "mainAgent: true", "inheritMcp: false",
+                     "excludeDefaultComponents: true", "tools: []"):
+            self.assertIn(line, agents[0].split("---")[1].splitlines())
         self.assertIn("--sandbox", command)
         self.assertIn("--disable-slash-commands", command)
         settings = json.loads(command[command.index("--settings") + 1])
         self.assertEqual(settings["agentMode"], "")
         self.assertIs(settings["allowNonWorkspaceAccess"], False)
-        self.assertLessEqual({"command(*)", "read_file(*)", "write_file(*)", "mcp(*)"},
-                             set(settings["permissions"]["deny"]))
+        self.assertEqual(settings["permissions"], {"allow": [], "deny": [
+            "command(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]})
         self.assertIsNone(run.call_args.kwargs["input"])
 
     @patch("job_search_pipeline.review.subprocess.run")
@@ -760,7 +768,7 @@ class TieredTriageFleetTests(unittest.TestCase):
         self.assertTrue(cache[job_old["url"]]["result"]["triaged_out"])
 
     def test_salary_text_tolerates_non_numeric_and_annualizes_hourly_values(self):
-        fallback = "not given in the feed; read it from the posting text"
+        fallback = "not given in the feed"
         for bad in ({"max": "TBD"}, {"max": True}, {"max": float("nan")}, {"max": float("inf")}, {"max": 0},
                     {"max": -50}):
             with self.subTest(bad=bad):

@@ -5,7 +5,7 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 import requests
@@ -14,6 +14,7 @@ import job_search_pipeline.commands.check as cs
 import job_search_pipeline.outputs.notion as sync
 from job_search_pipeline.ai import budget as ai_budget
 from job_search_pipeline.ai import cli as ai_cli
+from job_search_pipeline.core import config
 from job_search_pipeline.core.env import (
     ROOT_DIR,
     effective_env,
@@ -102,6 +103,13 @@ def results(check, *args):
     with contextlib.redirect_stdout(io.StringIO()):
         check(report, *args)
     return [(status, message) for status, _, message in report.results]
+
+
+class NotificationCheckTest(unittest.TestCase):
+    def test_only_the_host_of_the_alert_url_is_shown(self):
+        report = Mock()
+        cs.check_outputs(report, config.CFG, {"NOTIFY_URL": "https://user:s3cret@ntfy.test/topic"}, config)
+        self.assertIn(call(cs.OK, "Notifications", "set (ntfy.test)"), report.add.call_args_list)
 
 
 class NotionCheckTest(unittest.TestCase):

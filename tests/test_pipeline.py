@@ -140,6 +140,10 @@ class NotificationTests(unittest.TestCase):
         with self.assertLogs(run_pipeline.log, "WARNING") as logged:
             _, printed = self.send("Title", "body", reply=requests.ConnectionError("Max retries: /from-env"))
         self.assertIn("ConnectionError", logged.output[0])
+        with self.assertLogs(run_pipeline.log, "WARNING") as bad_host, \
+                patch.dict(os.environ, {"NOTIFY_URL": f"https://{'x' * 64}.test/from-env"}):
+            run_pipeline.send_notification("Title", "body")  # refused before any connection is made
+        self.assertNotIn("x" * 64, bad_host.output[0])
         for text in (refused, printed, *logged.output):  # the topic is the only secret a public ntfy URL has
             self.assertNotIn("from-env", text)
 

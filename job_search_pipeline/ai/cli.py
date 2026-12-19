@@ -26,7 +26,7 @@ TIMEOUT_SECONDS = int(_LLM_CFG["timeout_seconds"])
 # agy has no flag that turns its tools off, and by default it reads any file and runs commands it judges safe without
 # asking. A posting is a stranger's text, so agy runs as this agent, which has no file, command, web or subagent
 # tools. agy exits with an error when it cannot load the agent, rather than falling back to its default one.
-AGY_AGENT = "posting-reviewer"
+AGY_AGENT = "job-search-posting-reviewer"
 AGY_AGENT_FILE = f"""---
 name: {AGY_AGENT}
 description: Answers from the text of the prompt alone, with no tools.

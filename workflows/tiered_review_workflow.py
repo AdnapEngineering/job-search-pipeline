@@ -131,6 +131,7 @@ async def run_tiered_review():
     fresh = {}
 
     if batch:
+        # Roles give a number, not the company or title: a posting's own text stays inside the prompt's fence
         phase(f"2. Pass-1 Triage Fleet ({TRIAGE_TIER})")
         triage_replies = await parallel(
             batch,
@@ -138,7 +139,7 @@ async def run_tiered_review():
                 build_prompt(TRIAGE_PROMPT, profile, job, jd_by_url.get(url_key(job)) or "",
                              salary_by_url.get(url_key(job))),
                 schema=TRIAGE_SCHEMA,
-                role=f"Triage · {job.get('company', 'Unknown')} — {job.get('title', 'Role')[:35]}",
+                role=f"Triage · job {batch.index(job) + 1}",
                 model=TRIAGE_TIER,
             ),
         )
@@ -164,7 +165,7 @@ async def run_tiered_review():
                     build_prompt(PROMPT, profile, job, jd_by_url.get(url_key(job)) or "",
                                  salary_by_url.get(url_key(job))),
                     schema=DEEP_RUBRIC_SCHEMA,
-                    role=f"Deep Review · {job.get('company', 'Unknown')} — {job.get('title', 'Role')[:35]}",
+                    role=f"Deep Review · job {batch.index(job) + 1}",
                     model=DEEP_TIER,
                 ),
             )

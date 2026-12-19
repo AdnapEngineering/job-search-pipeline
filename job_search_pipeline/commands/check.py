@@ -378,7 +378,7 @@ def check_outputs(report, cfg, env, config):
         report.add(OK, "Outputs", ", ".join(outputs) + " (plus Notion and Obsidian, when on)")
     notify = env.get("NOTIFY_URL") or cfg["notifications"]["notify_url"]
     if notify:
-        report.add(OK, "Notifications", f"set ({urlparse(notify).netloc or 'custom URL'})")
+        report.add(OK, "Notifications", f"set ({urlparse(notify).hostname or 'custom URL'})")
     else:
         report.add(OFF, "Notifications", "off (no NOTIFY_URL); results are only in the outputs above")
 

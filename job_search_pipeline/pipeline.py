@@ -192,7 +192,7 @@ def send_notification(title: str, message: str, priority: int = PRIORITY_DEFAULT
             print(f"[Notification] Sent: {title}")
         else:
             print(f"[Notification] Not sent: HTTP {res.status_code}")
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:  # ValueError: a host name urllib3 refuses
         # The error text holds the URL, and whoever knows an ntfy topic can read it
         log.warning(f"[Notification] Failed to send notification: {type(e).__name__}")
 
