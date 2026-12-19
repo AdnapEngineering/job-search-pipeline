@@ -10,7 +10,7 @@ The endpoints each source uses, with `curl` commands for looking at their live r
 - Manifest URL: `https://riley-dorrington.github.io/job-board-data/data/chunks/jobs_manifest.json`
 - Chunk base URL: `https://riley-dorrington.github.io/job-board-data/data/chunks/`
 - Contents: gzipped JSON chunks, updated daily (`jobs_chunk_0.json.gz`, `jobs_chunk_1.json.gz`, ...) holding over a million postings scraped directly from company ATS boards (Workday, iCIMS, Greenhouse, Paylocity, Lever, BambooHR, Ashby, Workable and Join). It only covers the companies the aggregator knows about, so some postings on those ATSs are missing, and ATSs outside that list (SmartRecruiters, JazzHR, UKG, Dover, ...) are not covered at all. Rows carry title, company, location and link but no description; Stage 2 fetches that.
-- Pay: the feed's `p25`/`median`/`p75` figures are market estimates for the job title, not the posting's own pay, so `min_salary` ignores them. Only a posting's own `max` is held to the floor, so one that states just a minimum ("From $120,000") is kept.
+- Pay: the feed's `p25`/`median`/`p75` figures are market estimates for the job title, not the posting's own pay, so `min_salary` ignores them. Only a posting's own `max` is held to the floor (`pay_floor_taper_from` instead, when set), so one that states just a minimum ("From $120,000") is kept.
 - Caching: the feed publishes one snapshot a day, so Stage 1 saves the rows that pass its filters (plus the ATS index used to re-point LinkedIn/Indeed reposts) in `data/github_feed_cache.json` (path `paths.github_feed_cache`). Later runs fetch only the manifest and reuse that result while its `last_updated` and your `config.json` are unchanged. A new snapshot, any config edit or a run where a chunk failed to download pulls the full feed again; deleting the file forces it.
 - Failures: a chunk that times out is asked for once more, then left for the next run (the summary says how many failed, and a partial pull is not cached). A row the filters can't read is skipped and counted under `malformed`; a chunk where most rows can't be read counts as failed, since the feed's format has then changed. The job boards work the same way.
 
@@ -214,6 +214,7 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
      | jq '.jobPostingInfo | {title, location, additionalLocations, timeType, jobDescription}'
    ```
    - A role posted in several places reaches the feed with a location of only "2 Locations", and some roles reach it with none ("Not specified"). Stage 1 lets both through as unspecified, and Stage 2 replaces the location with the reply's `location` and `additionalLocations`, so the location rules judge the real places. When the reply has none, the `jd_location` rule reads the description instead.
+   - A 403 with `"errorCode": "S22"` is how Workday answers for a posting it has taken down, so the role is marked expired. An unknown job ID is a 404 with `S21`, and any other 403 counts as a failed call and is tried again next run.
 
 </details>
 

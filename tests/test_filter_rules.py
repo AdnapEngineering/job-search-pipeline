@@ -153,6 +153,18 @@ class SalaryTests(unittest.TestCase):
             self.assertFalse(ff.is_valid_salary({"salary": {"min": 100000, "max": 140000}}))
             self.assertTrue(ff.is_valid_salary({"salary": {"min": 100000}}))
 
+    def test_the_pay_taper_lowers_the_floor_to_where_it_starts(self):
+        def kept(top):
+            return ff.is_valid_salary({"salary": {"max": top}})
+        with unittest.mock.patch.object(ff, "MIN_SALARY", 120000.0):
+            with unittest.mock.patch.object(ff, "PAY_FLOOR_TAPER_FROM", 80000.0):
+                self.assertEqual([kept(t) for t in (79999, 80000, 118000, 120000)], [False, True, True, True])
+            # Off, or not below min_salary: the review ignores it too
+            for taper_from in (0.0, 120000.0, 150000.0):
+                with self.subTest(taper_from=taper_from), \
+                        unittest.mock.patch.object(ff, "PAY_FLOOR_TAPER_FROM", taper_from):
+                    self.assertEqual([kept(t) for t in (118000, 120000)], [False, True])
+
     def test_a_salary_that_is_not_a_band_is_unstated(self):
         # Such a row is saved while min_salary is 0; raising the floor then crashed every fetch at the merge
         saved = {"title": "Frontend Engineer", "company": "Acme", "url": "https://jobs.lever.co/acme/1",
