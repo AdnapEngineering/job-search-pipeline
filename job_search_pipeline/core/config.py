@@ -76,13 +76,18 @@ def atomic_write_json(path: str, data: Any, indent: int = 2) -> None:
 
 
 def merge_defaults(cfg: dict[str, Any]) -> dict[str, Any]:
-    """`cfg` laid over DEFAULTS: a section's keys override the default ones; anything else replaces whole."""
+    """`cfg` laid over DEFAULTS: a section's keys override the default ones; anything else replaces whole.
+
+    Except llm_review.budget, which is merged cap by cap: setting one cap must not turn another one off."""
     merged: dict[str, Any] = copy.deepcopy(DEFAULTS)
     for key, value in cfg.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key].update(copy.deepcopy(value))
         else:
             merged[key] = copy.deepcopy(value)
+    budget = merged["llm_review"].get("budget") if isinstance(merged["llm_review"], dict) else None
+    if isinstance(budget, dict):
+        merged["llm_review"]["budget"] = {**DEFAULTS["llm_review"]["budget"], **budget}
     return merged
 
 
