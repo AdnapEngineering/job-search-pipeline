@@ -40,7 +40,12 @@ from job_search_pipeline.core.descriptions import (
     expired,
     failed,
 )
-from job_search_pipeline.core.http import HTML_HEADERS, JSON_HEADERS, log_failure
+from job_search_pipeline.core.http import (
+    HTML_HEADERS,
+    JSON_HEADERS,
+    log_failure,
+    public_socket,
+)
 from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.places import UNSPECIFIED_LOCATIONS, is_location_count
 from job_search_pipeline.core.posting_age import earliest, iso_day
@@ -623,7 +628,7 @@ async def main():
     print(f"Fetching descriptions: {len(jobs_to_scrape):,} jobs (concurrency: {SCRAPE_CONCURRENCY})...")
 
     semaphore = asyncio.Semaphore(SCRAPE_CONCURRENCY)
-    connector = aiohttp.TCPConnector(limit=50, limit_per_host=10, ttl_dns_cache=300)
+    connector = aiohttp.TCPConnector(limit=50, limit_per_host=10, ttl_dns_cache=300, socket_factory=public_socket)
 
     async with aiohttp.ClientSession(connector=connector) as session:
         tasks = [_process_job_safely(semaphore, session, j) for j in jobs_to_scrape]

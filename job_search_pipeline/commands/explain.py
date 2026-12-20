@@ -16,6 +16,7 @@ from job_search_pipeline.core.blocklist import (
 )
 from job_search_pipeline.core.config import CFG, get_path, load_json
 from job_search_pipeline.core.descriptions import description_of
+from job_search_pipeline.core.http import public_socket
 from job_search_pipeline.core.posting_age import posted_on
 from job_search_pipeline.core.types import due_for_review
 from job_search_pipeline.core.urls import is_web_url, normalize_url, parse_url
@@ -76,7 +77,8 @@ def company_from_url(url):
 
 async def _scrape(job):
     from job_search_pipeline.scrape import fetch_jd, save_description
-    async with aiohttp.ClientSession() as session:
+    connector = aiohttp.TCPConnector(socket_factory=public_socket)
+    async with aiohttp.ClientSession(connector=connector) as session:
         save_description(job, await fetch_jd(session, job))
 
 

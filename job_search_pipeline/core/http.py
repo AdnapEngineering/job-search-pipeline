@@ -2,6 +2,8 @@
 
 Stage 1's feed download and Stage 2 fetch many pages at once with aiohttp and use only the headers from here.
 """
+import errno
+import ipaddress
 import logging
 import socket
 import ssl
@@ -46,6 +48,23 @@ def post_json(url: str, payload: Any, timeout: float = 30) -> Any:
 def get_text(url: str, timeout: float = 30) -> str:
     """The page or feed at `url`, read as UTF-8 whatever the server calls it. Raises OSError when it can't be read."""
     return _get(url, _FEED_HEADERS, timeout).content.decode('utf-8', errors='replace')
+
+
+def _is_public(address: str) -> bool:
+    """True for an internet address: not this computer, the local network or another reserved range."""
+    ip = ipaddress.ip_address(address.partition('%')[0])  # an IPv6 address can carry a "%eth0" zone
+    return ip.is_global and not ip.is_multicast
+
+
+def public_socket(addr_info: tuple[Any, Any, int, str, tuple[Any, ...]]) -> socket.socket:
+    """The socket_factory of every aiohttp connector that opens posting links: refuses addresses that aren't public.
+
+    Postings are written by strangers, and their links can redirect. This runs just before each connection, with the
+    address the host name resolved to, so it covers redirects and public names that point at a private address."""
+    family, kind, proto, _, sockaddr = addr_info
+    if not _is_public(sockaddr[0]):
+        raise OSError(errno.EACCES, f"refused: {sockaddr[0]} is not a public address")
+    return socket.socket(family=family, type=kind, proto=proto)
 
 
 def log_failure(log: logging.Logger, what: str, error: BaseException) -> None:
