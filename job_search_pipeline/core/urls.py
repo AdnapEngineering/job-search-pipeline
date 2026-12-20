@@ -34,8 +34,9 @@ def parse_url(url: str | None) -> ParseResult:
 
 
 def is_web_url(url: str | None) -> bool:
-    """True for a URL that can be parsed and names a site, so it can be fetched and opened."""
-    return bool(parse_url(url).netloc)
+    """True for an http(s) URL that names a site, so it can be fetched and is safe to show as a link."""
+    parsed = parse_url(url)
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
 
 
 def normalize_url(url: str) -> str:

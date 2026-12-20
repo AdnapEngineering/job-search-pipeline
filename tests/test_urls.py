@@ -75,9 +75,13 @@ class MalformedUrlTests(unittest.TestCase):
         self.assertEqual(parse_url("https://[bad/x").netloc, "")
         self.assertEqual([is_web_url(u) for u in ("https://[bad/x", "", None, "https://a.test/1")],
                          [False, False, False, True])
+        for url in ("javascript://a.test/%0aalert(1)", "file://host/etc/passwd", "ftp://a.test/1", "//a.test/1"):
+            with self.subTest(url=url):
+                self.assertFalse(is_web_url(url))
+        self.assertTrue(is_web_url("HTTP://a.test/1"))
         now = datetime.now(UTC).isoformat()
         rows = [{"url": u, "company": "Acme", "title": f"Engineer {n}", "first_seen": now}
-                for n, u in enumerate(("https://[bad/x", "https://a.test/1"))]
+                for n, u in enumerate(("https://[bad/x", "javascript://a.test/%0aalert(1)", "https://a.test/1"))]
         with patch.object(ff, "load_json", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual([j["url"] for j in ff.merge_with_existing(rows, {}, set())], ["https://a.test/1"])
 

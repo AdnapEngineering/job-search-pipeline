@@ -45,6 +45,19 @@ class MergeDefaultsTest(unittest.TestCase):
         merged = config.merge_defaults({"llm_review": {"components": {"hard_reqs": 4}}})
         self.assertEqual(merged["llm_review"]["components"], {"hard_reqs": 4})
 
+    def test_setting_one_budget_cap_keeps_the_others(self):
+        merged = config.merge_defaults({"llm_review": {"budget": {"max_usd_per_day": 1.5}}})
+        self.assertEqual(merged["llm_review"]["budget"], {**DEFAULTS["llm_review"]["budget"], "max_usd_per_day": 1.5})
+        self.assertEqual(merged["llm_review"]["budget"]["max_reviews_per_run"], 30)
+
+    def test_a_budget_cap_can_be_turned_off(self):
+        merged = config.merge_defaults({"llm_review": {"budget": {"max_reviews_per_run": 0}}})
+        self.assertEqual(merged["llm_review"]["budget"]["max_reviews_per_run"], 0)
+
+    def test_a_budget_that_is_not_an_object_is_left_for_check_to_report(self):
+        merged = config.merge_defaults({"llm_review": {"budget": 5}})
+        self.assertEqual(merged["llm_review"]["budget"], 5)
+
     def test_does_not_alias_defaults(self):
         merged = config.merge_defaults({})
         merged["sources"]["search_terms"].append("x")
