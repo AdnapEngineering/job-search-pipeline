@@ -203,9 +203,12 @@ def other_state_patterns(places):
         others = [c.lower() for c in US_STATES if c != code]
         others += [n.replace(" ", r"\s+") for c, n in US_STATES.items() if c != code]
         name, state = "|".join(names), "|".join(sorted(others, key=len, reverse=True))
+        # In "Seattle, WA, Portland, OR" the state before the name is the last city's
+        home = "|".join((code.lower(), US_STATES[code].replace(" ", r"\s+")))
+        at_home = f"(?!\\s*[,-]?\\s*(?:{home})\\b)"
         patterns.append(f"(?:(?:{name})\\s*[,-]?\\s*(?:{state})"
-                        f"|(?:{name})(?:[\\s-]+\\w+){{1,2}}\\s*[,-]\\s*(?:{state})"
-                        f"|(?:{state})\\s*[,-]\\s*(?:{name}))")
+                        f"|(?:{name})(?!\\s+(?:or|and)\\b)(?:[\\s-]+\\w+){{1,2}}\\s*[,-]\\s*(?:{state})"
+                        f"|(?:{state})\\s*[,-]\\s*(?:{name}){at_home})")
     return patterns
 
 

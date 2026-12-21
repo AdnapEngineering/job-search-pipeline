@@ -113,6 +113,20 @@ class LocationTests(unittest.TestCase):
             with self.subTest(loc=loc):
                 self.assertFalse(ff.is_valid_location(loc))
 
+    def test_a_url_path_that_names_a_foreign_city_is_abroad(self):
+        for path, abroad in {
+            "/hiring/job/IN---Bengaluru---Office/Senior-Engineer_R1": True,
+            "/careers/job/Chennai-Tamil-Nadu/Engineer": True,
+            "/careers/job/Remote-Canada/Engineer": True,
+            "/careers/job/Dublin-OH/Engineer": False,
+            "/careers/job/OH---Dublin/Engineer": False,
+            "/careers/job/Paris-Texas/Engineer": False,
+            "/careers/job/US-Remote/Engineer": False,
+            "/careers/123": False,
+        }.items():
+            with self.subTest(path=path):
+                self.assertEqual(ff.url_path_abroad(path), abroad)
+
     def test_a_remote_role_based_in_a_foreign_city_is_abroad(self):
         for loc in ("IND - Hyderabad - Remote", "Warsaw, Remote", "Remote (European Economic Area)", "Taipei City - remote first in Taiwan"):
             with self.subTest(loc=loc):

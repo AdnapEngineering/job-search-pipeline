@@ -96,6 +96,21 @@ def is_abroad(loc):
         names_home_country(loc) or _US_STATE_RE.search(loc) or is_local_metro(loc))
 
 
+_URL_STATE_CODE = r'(?:' + '|'.join(s for s in US_STATES if s not in ('in', 'de')) + r')'
+
+
+def url_path_abroad(path):
+    """True when a posting URL's path names a foreign place, or a foreign city with no US state or city beside it: slugs
+    lose the comma of "Dublin, OH", so a state code right before or after the city counts too."""
+    words = re.sub(r'[\W_]+', ' ', (path or '').lower())
+    if names_foreign_place(words):
+        return True
+    city = FOREIGN_CITY_RE.search(words)
+    return bool(city) and not (
+        names_home_country(words) or _US_STATE_RE.search(words)
+        or re.search(rf'\b{_URL_STATE_CODE} $', words[:city.start()]) or re.match(rf' {_URL_STATE_CODE}\b', words[city.end():]))
+
+
 def is_only_abroad(loc):
     """is_abroad for an employer's own list of locations, which can mix countries: one US place in the list ("London;
     New York, NY") keeps the role."""

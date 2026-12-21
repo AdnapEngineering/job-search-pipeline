@@ -41,9 +41,9 @@ from job_search_pipeline.rules.skills import distinct_skills, excluded_skill_men
 from job_search_pipeline.sources.filter import (
     STRONG_TARGET_RE,
     is_current,
-    names_foreign_place,
     names_only_home_country,
     title_reject_reason,
+    url_path_abroad,
 )
 
 _SKILLS_CFG = CFG["skills_and_scoring"]
@@ -154,9 +154,8 @@ def _evaluate(job, gate, breakdown):
 
     if fetched.status != OK or len(desc) < 100:
         # The URL path only: hosts such as job-boards.eu.greenhouse.io also list US roles
-        url_words = re.sub(r'[-_/.]+', ' ', parse_url(job.get('url')).path.lower())
-        gate("foreign_url", f"URL path names a foreign place: {url_words.strip()[:80]!r}"
-             if names_foreign_place(url_words) else '')
+        path = parse_url(job.get('url')).path
+        gate("foreign_url", f"URL path names a foreign place: {path[:80]!r}" if url_path_abroad(path) else '')
         return {"category": "Manual Review", "score": 0, "reason": "Failed scrape / missing description"}
 
     # No feed location, or just the country: keep only when the JD itself says eligible remote or local metro

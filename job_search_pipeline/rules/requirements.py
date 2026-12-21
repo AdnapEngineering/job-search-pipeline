@@ -24,9 +24,11 @@ _AVOID_KEYWORDS_PATTERN = re.compile(
     r'|(?:obtain|maintain|hold)(?: and maintain)? (?:an? )?(?:active )?(?:u\.?s\.? )?(?:government |security |secret )?clearance)\b'
 )
 _CLEARANCE_NEGATION_RE = re.compile(r"\b(?:no|not|without|doesn't|does not)\b[^.\n]{0,25}$")
-# "Security clearance type: none/not required": a form field saying there is no requirement
+# "Security clearance type: none/not required": a form field saying there is no requirement. Also the sentence "a security
+# clearance is not required", unless it only says when ("not required to apply")
 _CLEARANCE_NONE_AFTER_RE = re.compile(
-    r"^(?:\s+(?:type|status|level|requirements?|required|to start))*[\s*_:–-]*(?:none(?!theless)|not (?:required|applicable)|n/a\b|no\s*(?:\n|$))")
+    r"^(?:\s+(?:type|status|level|requirements?|required|to start))*[\s*_:–-]*(?:none(?!theless)|not (?:required|applicable)|n/a\b|no\s*(?:\n|$))"
+    r"|^\s+(?:is|are) not (?:required|needed|necessary)\b(?!\s+(?:to (?:apply|start|begin)|at|on|initially|before|until)\b)")
 # Matched clearance wording to let through, e.g. ["public trust"] (a background check, not a clearance)
 _CLEARANCE_IGNORE_TERMS = {t.lower() for t in (_EXP_CFG.get("clearance_ignore_terms") or [])}
 # clearance_obtainable_ok: let through a clearance the candidate would obtain later ("willingness to pursue
