@@ -1,4 +1,5 @@
 """Stage 3 wording rules: phrasings that once dropped a good posting, next to the real asks that must still drop."""
+import re
 import unittest
 from unittest.mock import patch
 
@@ -28,6 +29,10 @@ class WordingTests(unittest.TestCase):
                 "security clearance required: secret": True,
                 "security clearance level:\npublic trust or higher": True,
                 "security clearance\nno phone calls please": True,
+                "security clearance is not required.": False,
+                "a security clearance is not needed for this role": False,
+                "security clearance is not required to apply, but you must hold one within 90 days": True,
+                "security clearance is required, a degree is not required": True,
             })
 
     def test_written_ranges_count_from_the_bottom(self):
@@ -42,6 +47,21 @@ class WordingTests(unittest.TestCase):
                 "8+ years of experience": True,
                 "you will join a team of five\n- 8+ years of software engineering experience": True,
             })
+
+    def test_secondary_years_are_judged_by_the_whole_ask(self):
+        with patch.object(experience_rules, "MAX_MIN_YOE", 7), patch.object(experience_rules, "MAX_MIN_SECONDARY_YOE", 2), \
+                patch.object(experience_rules, "_SECONDARY_YOE_CONTEXT_RE", re.compile("backend")), \
+                patch.object(experience_rules, "_PRIMARY_YOE_CONTEXT_RE", re.compile("web applications?|full-stack")):
+            self.check(experience_rules.high_yoe, {
+                "5+ years building production web applications, with deep experience in a typed node backend": False,
+                "5+ years as a full-stack engineer, with some backend work": False,
+                "5+ years of backend experience": True,
+                "5+ years as a backend engineer": True,
+                "2+ years as a backend engineer": False,
+                "5+ years of professional software experience\nbackend services in java": False,
+            })
+            self.assertEqual(experience_rules.high_yoe("5+ years as a backend engineer")[1],
+                             '"5+ years as a backend engineer": 5 years > max 2')
 
     def test_the_companys_own_history_is_not_an_ask(self):
         with patch.object(experience_rules, "MAX_MIN_YOE", 7):
@@ -77,6 +97,12 @@ class WordingTests(unittest.TestCase):
                 "many engineers switched from other languages like swift and ruby": False,
                 "desire to work with the following technologies: node, ruby, react": False,
                 "ruby is required. a degree is not required": True,
+                "java/ruby reading proficiency \u2014 helpful, not required": False,
+                "experience with ruby and postgres (our core stack), or the ability to ramp up on them fast.": False,
+                "must know ruby; elixir is helpful, not required": True,
+                "must know ruby, elixir helpful but not required": True,
+                "expert in ruby and the ability to learn quickly": True,
+                "expert in ruby.\njava, or the ability to learn it": True,
                 "own ruby services. previous java experience is not required": True,
                 "desire to work with customers.\nexpert in ruby": True,
                 "experience with one large system. you write ruby and typescript": True,

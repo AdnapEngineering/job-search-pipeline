@@ -192,6 +192,10 @@ class SetupSpellingTest(unittest.TestCase):
                     "dundee township, il", "vancouver-or"):
             self.assertTrue(exclude.search(loc), loc)
         self.assertFalse(exclude.search("portland office in or near downtown"))
+        # A comma-separated list, where the state before the name belongs to the city before it
+        for loc in ("seattle, wa, portland, or", "boise, id, portland, oregon, usa", "austin, tx, vancouver, wa",
+                    "portland or seattle, wa", "portland and boise, id"):
+            self.assertFalse(exclude.search(loc), loc)
 
     def test_city_without_a_state_gets_no_exclusions(self):
         self.assertEqual(setup.other_state_patterns(setup.local_places("Austin", ["Round Rock"])), [])

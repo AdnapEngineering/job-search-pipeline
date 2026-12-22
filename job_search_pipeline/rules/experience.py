@@ -120,12 +120,14 @@ def high_yoe(text):
         if years > MAX_MIN_YOE:
             return "max_min_yoe", f'"{phrase}": {years} years > max {MAX_MIN_YOE}'
         if _SECONDARY_YOE_CONTEXT_RE:
-            context = re.split(r'[\n.;•]', text[m.end():m.end() + 100])[0]
+            # From the number on: the match itself can take in the words that say which kind ("5+ years building production
+            # web" of "... web applications", "5+ years as a backend")
+            context = re.split(r'[\n.;•]', text[m.start(1):m.end() + 100])[0]
             if (years > MAX_MIN_SECONDARY_YOE
                     and _SECONDARY_YOE_CONTEXT_RE.search(context)
                     and not (_PRIMARY_YOE_CONTEXT_RE and _PRIMARY_YOE_CONTEXT_RE.search(context))):
                 return ("max_min_secondary_yoe",
-                        f'"{phrase}{context[:60].rstrip()}": {years} years > max {MAX_MIN_SECONDARY_YOE}')
+                        f'"{context[:m.end() - m.start(1) + 60].strip()}": {years} years > max {MAX_MIN_SECONDARY_YOE}')
     return None
 
 

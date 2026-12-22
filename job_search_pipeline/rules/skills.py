@@ -96,6 +96,12 @@ _BACKGROUND_OR_WISH_BEFORE_RE = re.compile(
     r"|(?:desire|willing(?:ness)?|excited|interest(?:ed)?) (?:to work|in working) with)\b[^.\n]{0,80}$")
 
 
+# "PHP reading proficiency, helpful, not required", "Ruby (our core stack), or the ability to ramp up on it fast"
+_SKILL_OPTIONAL_AFTER_RE = re.compile(
+    r"^(?:[^.,;\n]{0,50}\bhelpful,? (?:but |and )?not (?:strictly )?required\b"
+    r"|[^.;\n]{0,60}\bor (?:the |an )?(?:ability|willingness) to (?:ramp up|get up to speed|learn (?:it|them)|pick (?:it|them) up)\b)")
+
+
 def _waived_skills(desc, skills):
     """The skills a posting says experience isn't needed in ("previous Elixir experience is not required")."""
     if _STACK_WAIVED_RE.search(desc):
@@ -106,12 +112,14 @@ def _waived_skills(desc, skills):
 
 def excluded_skill_mentions(desc):
     """Yield (skill, optional) for each hard-exclude skill mention. A mention is optional when it is a
-    soft ask, waived, or offered as an alternative to an accepted skill ("Skill A or Skill B")."""
+    soft ask, waived, said to be learnable on the job, or offered as an alternative to an accepted skill ("Skill A or
+    Skill B")."""
     waived = _waived_skills(desc, HARD_EXCLUDE_SKILLS)
     for skill in HARD_EXCLUDE_SKILLS:
         for m in _TERM_RES[skill].finditer(desc):
             yield skill, (skill in waived
                           or _BACKGROUND_OR_WISH_BEFORE_RE.search(desc[max(0, m.start() - 120):m.start()]) is not None
+                          or _SKILL_OPTIONAL_AFTER_RE.search(desc[m.end():m.end() + 100]) is not None
                           or _offered_as_alternative(match_window(desc, m)) or _in_example_list(desc, m)
                           or is_soft_ask(desc, m))
 
