@@ -10,7 +10,7 @@ Work through these steps in order. Ask the person whenever an answer is theirs t
 
 ### 1. Check the tools
 
-`git --version` and `uv --version` must both work. If uv is missing, point the person to the install steps in the [README Quickstart](README.md#quickstart). uv downloads a suitable Python itself, so don't install Python separately.
+`git --version` and `uv --version` must both work. If uv is missing, point the person to the [install steps](docs/setup.md#install-git-and-uv). uv downloads a suitable Python itself, so don't install Python separately.
 
 The first `uv run` needs internet: it downloads Python and the dependencies into `.venv`. If it fails with a DNS or connection error, your sandbox is probably blocking the network. Ask the person to allow network access for that command, or to run `uv sync` once themselves, then carry on. After that, setup works offline.
 
@@ -96,7 +96,7 @@ The first search doesn't need this file; the AI review does. It grades every pos
 
 - **AI review** sends the profile and job details to the person's AI CLI provider and uses their subscription or account. Tell them that and point them to the spending caps in [Configuration](docs/configuration.md#ai-review-spend-and-caps) before running without `--no-llm-review`. By default a run reviews at most 30 postings (`llm_review.budget.max_reviews_per_run`); every other cap is off.
 - **Notion and ntfy** need tokens in `.env`. The person adds secrets themselves: never ask them to paste a token into the chat, and never write one into a tracked file. See [Outputs](docs/outputs.md). Once the token is in place and they have shared a page with the integration, `uv run job-search notion-setup --parent 'PAGE LINK'` creates the database and saves its ID; every run creates another one, so run it once. If they copy `.env.example`, tell them to uncomment only the lines they use: every line ships commented out, and a line left at its example value is ignored (`--check` warns about it). An ntfy topic is public, so it needs a long, random name.
-- **Scheduling** with cron is in the README ([Cron](README.md#cron)). Set it up only if they ask. If `--check` warns that cron would not find the AI CLI, set its full path in `llm_review` (`claude_path`, `codex_path` or `agy_path`).
+- **Scheduling** with cron is in [Setup](docs/setup.md#scheduled-runs). Set it up only if they ask. If `--check` warns that cron would not find the AI CLI, set its full path in `llm_review` (`claude_path`, `codex_path` or `agy_path`).
 
 ## Changing the code
 

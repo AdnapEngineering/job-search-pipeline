@@ -56,7 +56,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`pyproject.toml`](../pyproject.toml) | Package metadata, the runtime dependency ranges and the `dev` group (ruff, mypy), the optional `job-search` command, and ruff and mypy settings. |
 | [`uv.lock`](../uv.lock) | The exact versions of every dependency, written by `uv lock`; `uv sync`, `run_job_search.sh` and CI install from it. |
 | [`tests/`](../tests) | Unit and regression tests, run against the generic `tests/fixtures/search_config.json`. |
-| [`docs/`](../docs) | These pages, and the README's image (`digest.png` is rendered from made-up data). |
+| [`docs/`](../docs) | These pages, starting with [Setup](setup.md), and the README's image (`digest.png` is rendered from made-up data). |
 
 **In [`job_search_pipeline/`](../job_search_pipeline)**, in run order, then the shared helpers and the other commands
 
