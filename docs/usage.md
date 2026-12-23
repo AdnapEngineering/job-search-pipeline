@@ -23,12 +23,12 @@ A command goes first, before any flags (`uv run job-search --help` lists them to
 
 | Flag | Description |
 | :--- | :--- |
-| `--check` | Check the setup and exit without running (same as `uv run python -m job_search_pipeline.commands.check`); it runs before the pipeline modules load, so a config pattern that is not a valid regex is reported by key instead of crashing; see [Checking the setup](../README.md#checking-the-setup). |
+| `--check` | Check the setup and exit without running (same as `uv run python -m job_search_pipeline.commands.check`); it runs before the pipeline modules load, so a config pattern that is not a valid regex is reported by key instead of crashing; see [Checking the setup](setup.md#checking-the-setup). |
 | `--explain URL` | Trace one posting through the Stage 1 filters, every Stage 3 rule and the score breakdown, then exit; see [Why was a posting dropped?](#why-was-a-posting-dropped). `--title`, `--company` and `--location` fill in a posting the pipeline has not seen; `--rescrape` fetches its description again. |
 | `--calibrate` | Replay the current Stage 3 rules and keyword score over the postings the AI reviewer has already graded, with no LLM calls, then exit; see [Tuning the rules against past reviews](#tuning-the-rules-against-past-reviews). |
 | `--auto-calibrate` | Run the 3-stage calibration agent workflow (**Mine → Propose → Replay & Verify**) against cached AI reviews, write `config.calibrated.json`, then exit; `--calibrate-output PATH` writes elsewhere, `--holdout FRACTION` sets the share of reviews kept from the agent for verification (default 0.3), and `--apply` updates `config.json` in place once verified. |
 | `--triage-model MODEL` | Run Stage 4 AI review as a two-pass fleet: `MODEL` (overrides `llm_review.triage_model`) screens all candidates in parallel for hard blockers in Pass 1 before the primary `llm_review.model` runs deep rubric grading on survivors in Pass 2. |
-| `--init-config [URL ...]` | Draft the career-specific settings from `candidate_profile.md` (and up to 3 sample postings) with the AI reviewer's CLI, write them to `config.draft.json`, then exit; see [Your config and profile](../README.md#your-config-and-profile). `--init-output PATH` writes elsewhere; `--force` overwrites an existing file there. |
+| `--init-config [URL ...]` | Draft the career-specific settings from `candidate_profile.md` (and up to 3 sample postings) with the AI reviewer's CLI, write them to `config.draft.json`, then exit; see [Your config and profile](setup.md#your-config-and-profile). `--init-output PATH` writes elsewhere; `--force` overwrites an existing file there. |
 | `--lookback-days N` | Look back `N` days for postings this run, instead of `sources.lookback_days`: what a first search (30 days) or a run after a long break needs. The postings it finds are kept for `N` days, through later re-scores and AI reviews, even when the runs after it look back less far. |
 | `--skip-fetch` | Skip Stage 1 (`sources/filter.py`) and reuse `data/filtered_jobs.json`. |
 | `--skip-scrape` | Skip Stage 2 (`scrape.py`) and reuse `data/enriched_jobs.json`. |
@@ -52,6 +52,25 @@ source's filters **before deduplication**, so they can add up to more than the c
 unique URLs across its configured sites; final deduplication happens when the sources are merged. The Evaluate
 counts add up to the jobs evaluated: top matches, manual reviews, duplicate copies of a role merged into one, and
 rule drops.
+
+## Examples
+
+```bash
+# Preview: fetch and score, with no AI review, nothing sent and no role marked as output (still writes the digest)
+uv run job-search --no-llm-review --no-notion --no-obsidian --no-txt-export --no-notify --md-output data/latest_job_summary.md
+
+# Re-evaluate already-scraped jobs after tweaking config.json, with the AI review (`rescore` is the same without it)
+uv run job-search --skip-fetch --skip-scrape --no-notion --no-notify --md-output data/latest_job_summary.md
+
+# Skip the LLM review step (use Stage 3 keyword scores only)
+uv run job-search --no-llm-review --min-score 75
+
+# Two-pass AI review fleet: use a fast model for Pass-1 blocker triage before Pass-2 deep grading
+uv run job-search --triage-model haiku
+
+# Auto-calibrate Stage 3 rules against cached AI reviews (Mine -> Propose -> Replay & Verify)
+uv run job-search --auto-calibrate
+```
 
 ## Why was a posting dropped?
 
