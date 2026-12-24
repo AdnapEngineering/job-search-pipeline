@@ -68,7 +68,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`sources/linkedin_indeed.py`](../job_search_pipeline/sources/linkedin_indeed.py) | Stage 1 LinkedIn, Indeed & Glassdoor scraper (`python-jobspy`): LinkedIn job-page cache and per-run page cap, 429 detection, cooldowns after a block, optional proxy, and remote evidence checks. |
 | [`sources/watchlist.py`](../job_search_pipeline/sources/watchlist.py) | Stage 1 connector for the companies on the watchlist: every open role on their Ashby, Greenhouse or Lever board, and the roles a Workday career site's search finds for your search terms. |
 | [`sources/job_boards.py`](../job_search_pipeline/sources/job_boards.py) | Stage 1 connector for Remote OK, Jobicy, Himalayas, We Work Remotely, and Hacker News "Who is hiring?". |
-| [`scrape.py`](../job_search_pipeline/scrape.py) | Stage 2 async JD enricher supporting Ashby, Lever, Greenhouse, BambooHR, Workday CXS, and HTML fallback. |
+| [`scrape.py`](../job_search_pipeline/scrape.py) | Stage 2 async JD enricher supporting Ashby, Lever, Greenhouse, BambooHR, Workday CXS, Workable, and HTML fallback. |
 | [`evaluate.py`](../job_search_pipeline/evaluate.py) | Stage 3: puts each posting through the rules in order, drops or scores it, records why it was dropped, and merges copies of a role. |
 | [`rules/location.py`](../job_search_pipeline/rules/location.py) | Stage 3 location rules: remote, onsite, hybrid, state and time zone wording, and foreign places. |
 | [`rules/experience.py`](../job_search_pipeline/rules/experience.py) | Stage 3 years-of-experience rules. |

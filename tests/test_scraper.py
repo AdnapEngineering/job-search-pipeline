@@ -321,9 +321,10 @@ class StoredJdTests(unittest.TestCase):
 
 
 class _RoutedResponse(_Response):
-    def __init__(self, status=200, payload=None, text="", final_path=None, error=None):
+    def __init__(self, status=200, payload=None, text="", final_path=None, error=None, headers=None):
         super().__init__(status, payload, error)
         self._text = text
+        self.headers = headers or {}
         self.history = [object()] if final_path else []
         self.url = SimpleNamespace(path=final_path)
 
@@ -513,6 +514,181 @@ class FetchJdTests(unittest.TestCase):
         self.assertEqual(out["description_full"], jd)
         self.assertEqual(session.requested, [])
 
+
+class WorkableTests(unittest.TestCase):
+    """The feed's Workable links (/j/{id}) name no company, and Workable's board API wants its account name, which only
+    the link's redirect gives."""
+    SHORT = "https://apply.workable.com/j/AB12CD34EF"
+    BOARD = "https://apply.workable.com/api/v1/widget/accounts/acme-inc?details=true"
+    POSTING = {"shortcode": "AB12CD34EF", "description": LONG_JD, "published_on": "2026-12-18", "telecommuting": True}
+
+    def setUp(self):
+        for counter in (bs._api_failures, bs._api_failure_reasons):
+            clean = patch.dict(counter, clear=True)
+            clean.start()
+            self.addCleanup(clean.stop)
+
+    def redirect(self, location="/acme-inc/j/AB12CD34EF", status=301):
+        return _RoutedResponse(status, headers={"Location": location})
+
+    def board(self, *postings):
+        return _RoutedResponse(payload={"name": "Acme", "jobs": list(postings)})
+
+    def fetch(self, routes, url=SHORT):
+        session = _RoutedSession(routes)
+        return asyncio.run(bs.fetch_jd(session, {"url": url, "company": "Acme"})), session.requested
+
+    def fetch_many(self, session, urls):
+        async def go():
+            return await asyncio.gather(*(bs.fetch_jd(session, {"url": u, "company": "Acme"}) for u in urls))
+        return asyncio.run(asyncio.wait_for(go(), 5))
+
+    def test_a_short_link_is_followed_to_the_companys_board(self):
+        other = {**self.POSTING, "shortcode": "ZZ99ZZ99ZZ", "description": "<p>Another role entirely</p>" * 9}
+        desc, requested = self.fetch({self.SHORT: self.redirect(), self.BOARD: self.board(other, self.POSTING)})
+        self.assertEqual((desc.status, desc.posted), (OK, "2026-12-18"))
+        self.assertIn("design team", desc.text)
+        self.assertEqual(requested, [self.SHORT, self.BOARD])
+
+    def test_a_link_that_names_the_account_needs_no_redirect(self):
+        for url in ("https://apply.workable.com/acme-inc/j/AB12CD34EF/",
+                    "https://apply.workable.com/acme-inc/j/ab12cd34ef/apply/"):
+            with self.subTest(url=url):
+                desc, requested = self.fetch({self.BOARD: self.board(self.POSTING)}, url)
+                self.assertEqual(desc.status, OK)
+                self.assertEqual(requested, [self.BOARD])
+
+    def place(self, country, **where):
+        return {**self.POSTING, "locations": [{"country": country, "city": "", "region": None, **where}]}
+
+    def evaluate(self, feed_location, *entries):
+        row = {"url": self.SHORT, "title": "Frontend Engineer", "company": "Acme", "ats": "Workable", "remote": True,
+               "location": feed_location}
+        session = _RoutedSession({self.SHORT: self.redirect(), self.BOARD: self.board(*entries)})
+        out = asyncio.run(bs.process_job(asyncio.Semaphore(1), session, row))
+        return out, (evaluate_job_traced(out)[1] or {}).get("rejected_by")
+
+    def test_every_place_a_role_is_posted_in_is_read(self):
+        # The board repeats a role for each place, so reading one entry could make a US role look foreign
+        for entries in ([self.place("United States"), self.place("Canada")], [self.place("Canada"), self.place("United States")]):
+            out, rejected_by = self.evaluate("Remote, United States (+1 more)", *entries)
+            self.assertEqual(set(out["employer_location"].split("; ")), {"United States", "Canada"})
+            self.assertNotEqual(rejected_by, "location")
+
+    def test_a_role_posted_only_abroad_is_dropped_though_the_feed_gives_a_country_code(self):
+        out, rejected_by = self.evaluate("Remote, PK (+1 more)", self.place("Pakistan", city="Karachi", region="Sindh"),
+                                         self.place("Serbia"))
+        self.assertEqual(out["employer_location"], "Karachi, Sindh, Pakistan; Serbia")
+        self.assertEqual(rejected_by, "location")
+
+    def test_the_country_georgia_is_not_read_as_the_us_state(self):
+        out, rejected_by = self.evaluate("Remote, GE (+1 more)", self.place("Georgia", countryCode="GE"),
+                                         self.place("Serbia", countryCode="RS"))
+        self.assertEqual((out["employer_location"], rejected_by), ("GE; Serbia", "location"))
+        out, rejected_by = self.evaluate("Atlanta, GA, United States", self.place("United States", countryCode="US", city="Atlanta", region="Georgia"))
+        self.assertEqual(out["employer_location"], "Atlanta, Georgia, United States")
+        self.assertNotEqual(rejected_by, "location")
+
+    def test_a_missing_feed_location_is_filled_in(self):
+        out, _ = self.evaluate("Not specified", self.place("United States", city="Austin", region="Texas"))
+        self.assertEqual(out["location"], "Austin, Texas, United States")
+
+    def test_odd_places_do_not_crash(self):
+        for places in (None, [], [None, {"country": None}]):
+            desc, _ = self.fetch({self.SHORT: self.redirect(), self.BOARD: self.board({**self.POSTING, "locations": places})})
+            self.assertEqual((desc.status, desc.locations), (OK, ""))
+
+    def test_only_a_remote_role_gets_a_workplace_line(self):
+        for remote in (True, False, None):
+            with self.subTest(remote=remote):
+                desc, _ = self.fetch({self.SHORT: self.redirect(),
+                                      self.BOARD: self.board({**self.POSTING, "telecommuting": remote})})
+                self.assertEqual(desc.text.endswith("Workplace: Remote"), remote is True)
+                self.assertEqual("Workplace" in desc.text, remote is True)
+
+    def test_a_closed_posting_is_expired_and_not_a_failure(self):
+        other = {**self.POSTING, "shortcode": "ZZ99ZZ99ZZ"}
+        for routes in ({self.SHORT: self.redirect("/oops", 302)}, {self.SHORT: _RoutedResponse(404)},
+                       {self.SHORT: self.redirect(), self.BOARD: self.board(other)}):
+            with self.subTest(routes=list(routes)):
+                desc, _ = self.fetch(routes)
+                self.assertEqual((desc.status, desc.text), (EXPIRED, ""))
+                self.assertEqual(bs._api_failures, {})
+
+    def test_a_board_that_lists_nothing_does_not_mean_the_posting_closed(self):
+        for board in (self.board(), _RoutedResponse(404), _RoutedResponse(payload={"jobs": None})):
+            with self.subTest(board=board):
+                desc, _ = self.fetch({self.SHORT: self.redirect(), self.BOARD: board})
+                self.assertEqual(desc.status, FAILED)
+
+    def test_a_failed_request_is_counted_and_the_empty_page_is_not_scraped(self):
+        for routes, requested in (({self.SHORT: _RoutedResponse(429)}, [self.SHORT]),
+                                  ({self.SHORT: _RoutedResponse(error=TimeoutError())}, [self.SHORT]),
+                                  ({self.SHORT: self.redirect("/somewhere-new")}, [self.SHORT]),
+                                  ({self.SHORT: self.redirect("/j/AB12CD34EF/")}, [self.SHORT]),
+                                  ({self.SHORT: self.redirect(), self.BOARD: _RoutedResponse(429)}, [self.SHORT, self.BOARD])):
+            with self.subTest(requested=requested), patch.dict(bs._api_failures, clear=True):
+                desc, asked = self.fetch(routes)
+                self.assertEqual(desc.status, FAILED)  # so the next run tries it again
+                self.assertEqual(asked, requested)
+                self.assertEqual(bs._api_failures, {"apply.workable.com": 1})
+
+    def test_a_companys_other_postings_cost_no_more_requests(self):
+        ids = [f"AB12CD34E{n}" for n in range(5)]
+        session = _RoutedSession({f"https://apply.workable.com/j/{ids[0]}": self.redirect(f"/acme-inc/j/{ids[0]}"),
+                                  self.BOARD: self.board(*({**self.POSTING, "shortcode": i} for i in ids))})
+        found = self.fetch_many(session, [f"https://apply.workable.com/j/{i}" for i in ids])
+        self.assertEqual({d.status for d in found}, {OK})
+        self.assertEqual(len(session.requested), 2)
+
+    def test_boards_are_asked_for_one_at_a_time(self):
+        running, most = 0, 0
+
+        class Slow(_Response):
+            async def __aenter__(self):
+                nonlocal running, most
+                running += 1
+                most = max(most, running)
+                await asyncio.sleep(0)
+                return self
+
+            async def __aexit__(self, *exc):
+                nonlocal running
+                running -= 1
+                return False
+
+        class Session:
+            def get(self, url, **kwargs):
+                account = url.split("/accounts/")[1].split("?")[0]
+                return Slow(200, {"jobs": [{**WorkableTests.POSTING, "shortcode": account}]})
+
+        found = self.fetch_many(Session(), [f"https://apply.workable.com/ACME{n}/j/ACME{n}" for n in range(6)])
+        self.assertEqual({d.status for d in found}, {OK})
+        self.assertEqual(most, 1)
+
+    def test_a_site_that_keeps_refusing_is_left_alone_for_the_rest_of_the_run(self):
+        session = _Recorder(429)
+        found = self.fetch_many(session, [f"https://apply.workable.com/acme/j/ID{n}" for n in range(10)])
+        self.assertEqual({d.status for d in found}, {FAILED})
+        self.assertEqual(len(session.urls), bs._WORKABLE_MAX_FAILURES)
+
+    def test_scattered_failures_do_not_stop_the_run(self):
+        class Session:
+            asked = 0
+
+            def get(self, url, **kwargs):
+                self.asked += 1
+                job_id = url.split("/accounts/")[1].split("?")[0]
+                return _Response(500) if self.asked % 2 else _Response(200, {"jobs": [{**WorkableTests.POSTING, "shortcode": job_id}]})
+
+        found = self.fetch_many(Session(), [f"https://apply.workable.com/ID{n}/j/ID{n}" for n in range(12)])
+        self.assertEqual(sum(d.status == OK for d in found), 6)
+
+    def test_other_workable_pages_are_scraped_as_before(self):
+        url = "https://acme.workable.com/jobs/12345"
+        desc, requested = self.fetch({url: _RoutedResponse(text="<p>" + LONG_JD + "</p>")}, url)
+        self.assertIn("design team", desc.text)
+        self.assertEqual(requested, [url])
 
 
 class HtmlFallbackTests(unittest.TestCase):

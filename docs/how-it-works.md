@@ -22,7 +22,7 @@
 │    • Fetches each new posting's full description; ones that failed with    │
 │      an error last time are tried again.                                   │
 │    • Queries structured JSON APIs first (Ashby, Lever, Greenhouse,         │
-│      BambooHR, Workday CXS) before HTML fallback.                          │
+│      BambooHR, Workday CXS, Workable) before HTML fallback.                │
 │    • Detects closed/expired postings, separates requirements sections      │
 │      from company boilerplate, and extracts matched skills.                │
 └─────────────────────────────────────┬──────────────────────────────────────┘
