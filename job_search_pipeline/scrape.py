@@ -1,8 +1,8 @@
 """Stage 2: enrich filtered jobs with full job descriptions.
 
 Already-enriched jobs are skipped. Each posting is fetched from its ATS's public
-JSON API when one is recognized (Ashby, Lever, Greenhouse, BambooHR, Workday CXS),
-falling back to scraping the HTML page. Closed or expired postings are marked so
+JSON API when one is recognized (Ashby, Lever, Greenhouse, BambooHR, Workday CXS,
+Workable), falling back to scraping the HTML page. Closed or expired postings are marked so
 later stages can drop them.
 
 Job-board rows (Indeed, Glassdoor and others) arrive with their description, so they are not fetched again. When one
@@ -394,6 +394,101 @@ def _workday_locations(info):
     return '; '.join(dict.fromkeys(p.strip() for p in places if isinstance(p, str) and p.strip()))
 
 
+_WORKABLE = 'https://apply.workable.com'
+_WORKABLE_PATH_RE = re.compile(r'/(?:([^/]+)/)?j/(\w+)(?:/|$)')  # /j/{id}, or /{account}/j/{id}
+_WORKABLE_CLOSED_PATH = '/oops'  # where the link of a posting that is gone leads
+_WORKABLE_MAX_FAILURES = 3
+
+
+class _WorkableBoards:
+    """What one run has read from Workable, which throttles callers that hurry: a lock to ask for one thing at a time,
+    every posting on the boards read so far, and how many requests in a row have failed."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.postings = {}  # id -> its entries: a board lists a role once for each place it is posted in
+        self.failures = 0
+
+
+_workable_boards: WeakKeyDictionary[Any, _WorkableBoards] = WeakKeyDictionary()
+
+
+async def _workable_redirect(session, url):
+    """The path a Workable link redirects to, '' when Workable has no such link, or None when the request failed."""
+    try:
+        async with session.get(url, headers=HTML_HEADERS, timeout=_TIMEOUT_SHORT, allow_redirects=False) as r:
+            if r.status in (404, 410):
+                return ''
+            path = urlparse(r.headers.get('Location') or '').path
+            posting = _WORKABLE_PATH_RE.match(path)
+            if path == _WORKABLE_CLOSED_PATH or (posting and posting[1]):
+                return path
+            _note_api_failure(url, f"HTTP {r.status}")
+    except TimeoutError:
+        _note_api_failure(url, "timeout")
+    except (aiohttp.ClientError, ValueError) as e:
+        _note_api_failure(url, type(e).__name__)
+    return None
+
+
+async def _workable_board(session, account, job_id):
+    """The _Reply holding every posting on the board that has `job_id`. The board is asked for by the company's account
+    name, which the feed's links (/j/{id}) leave out; the link's redirect gives it."""
+    if not account:
+        path = await _workable_redirect(session, f'{_WORKABLE}/j/{job_id}')
+        if path is None:
+            return _Reply(failed=True)
+        found = _WORKABLE_PATH_RE.match(path)
+        if not found:
+            return _Reply(closed=True)
+        account = found[1]
+    return await _request_json(session, f'{_WORKABLE}/api/v1/widget/accounts/{account}?details=true', headers=JSON_HEADERS)
+
+
+async def _fetch_workable(session, url, parsed, company):
+    """Workable's public board API: one request brings every posting a company has. Its API for a single posting refuses
+    after a hundred or so. Whatever comes of it is final for this run, since the page itself holds no text without
+    JavaScript; a posting that could not be read is tried again next run."""
+    link = _WORKABLE_PATH_RE.match(parsed.path)
+    if parsed.netloc.lower() != 'apply.workable.com' or not link:
+        return None
+    job_id = link[2].upper()
+    boards = _workable_boards.setdefault(session, _WorkableBoards())
+    async with boards.lock:
+        if job_id not in boards.postings:
+            if boards.failures >= _WORKABLE_MAX_FAILURES:
+                return failed("Workable kept refusing requests this run")
+            reply = await _workable_board(session, link[1], job_id)
+            boards.failures = boards.failures + 1 if reply.failed else 0
+            if reply.closed:
+                return expired("Workable no longer shows the posting")
+            postings: dict[str, list[dict]] = {}
+            for entry in (reply.data or {}).get('jobs') or []:
+                if isinstance(entry, dict):
+                    postings.setdefault(str(entry.get('shortcode')).upper(), []).append(entry)
+            if not postings:  # not proof that the posting closed: its link still works
+                return failed("could not read the company's Workable board")
+            boards.postings.update(postings)
+        entries = boards.postings.get(job_id)
+    if not entries:
+        return expired("no longer on the company's Workable board")
+    posting = entries[0]
+    desc = clean_html(posting.get('description'))
+    if len(desc) <= _MIN_API_DESC_LEN:
+        return _NO_DESCRIPTION
+    note = workplace_note('remote' if posting.get('telecommuting') is True else None)
+    return Description(desc + note, posted=iso_day(posting.get('published_on')), locations=_workable_locations(entries))
+
+
+def _workable_locations(entries):
+    """Every place a Workable role is posted in, countries spelled out ("Karachi, Sindh, Pakistan; United States").
+    The country Georgia is left as its code, "GE": spelled out, it would read as the US state."""
+    places = [{**place, 'country': 'GE'} if place.get('countryCode') == 'GE' else place
+              for entry in entries for place in entry.get('locations') or [] if isinstance(place, dict)]
+    names = (', '.join(str(place[k]) for k in ('city', 'region', 'country') if place.get(k)) for place in places)
+    return '; '.join(dict.fromkeys(name for name in names if name))
+
+
 _DATE_POSTED_RE = re.compile(r'"datePosted"\s*:\s*"([^"]+)"')
 
 
@@ -467,7 +562,7 @@ async def _fetch_html(session, url, path):
 
 
 # Structured ATS JSON APIs, tried in order before falling back to HTML scraping
-_ATS_FETCHERS = (_fetch_ashby, _fetch_lever, _fetch_greenhouse, _fetch_bamboohr, _fetch_workday)
+_ATS_FETCHERS = (_fetch_ashby, _fetch_lever, _fetch_greenhouse, _fetch_bamboohr, _fetch_workday, _fetch_workable)
 
 
 async def fetch_jd(session, job):
@@ -519,6 +614,10 @@ def save_description(job, desc):
     feed_location = (job.get('location') or '').strip()
     if desc.locations and (feed_location.lower() in UNSPECIFIED_LOCATIONS or is_location_count(feed_location)):
         job['location'] = desc.locations
+    elif desc.locations and (job.get('ats') or '').lower() == 'workable':
+        # The feed cuts these to "Remote, PK (+5 more)": a country code the location rules can't read, and the United
+        # States may be one of the 5
+        job['employer_location'] = desc.locations
     if desc.posted:
         job['posted'] = earliest(job.get('posted'), desc.posted)
     if desc.detail:

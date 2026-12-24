@@ -171,7 +171,7 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 
 ## Job descriptions from ATS APIs
 
-[`scrape.py`](../job_search_pipeline/scrape.py) gets descriptions from the public JSON APIs of Ashby, Lever, Greenhouse, BambooHR and Workday, and parses the page's HTML for other career sites. Job-board rows already carry a description; when one links to a Greenhouse, Lever or Ashby posting, only the employer's location is read from that API.
+[`scrape.py`](../job_search_pipeline/scrape.py) gets descriptions from the public JSON APIs of Ashby, Lever, Greenhouse, BambooHR, Workday and Workable, and parses the page's HTML for other career sites. Job-board rows already carry a description; when one links to a Greenhouse, Lever or Ashby posting, only the employer's location is read from that API.
 
 <details>
 <summary><code>curl</code> commands for each ATS</summary>
@@ -216,6 +216,19 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
    - A role posted in several places reaches the feed with a location of only "2 Locations", and some roles reach it with none ("Not specified"). Stage 1 lets both through as unspecified, and Stage 2 replaces the location with the reply's `location` and `additionalLocations`, so the location rules judge the real places. When the reply has none, the `jd_location` rule reads the description instead.
    - A 403 with `"errorCode": "S22"` is how Workday answers for a posting it has taken down, so the role is marked expired. An unknown job ID is a 404 with `S21`, and any other 403 counts as a failed call and is tried again next run.
 
+6. **Workable board API**
+   - URL pattern: `https://apply.workable.com/api/v1/widget/accounts/{account}?details=true`
+   ```bash
+   curl -sI "https://apply.workable.com/j/<job_id>" | grep -i '^location'   # /<account>/j/<job_id>
+   curl -sL "https://apply.workable.com/api/v1/widget/accounts/<account>?details=true" \
+     | jq '.jobs[0] | {title, shortcode, telecommuting, published_on, description}'
+   ```
+   - The feed's links (`https://apply.workable.com/j/{job_id}`) don't name the company, so one is followed first to learn its account name. The reply holds every role on the company's board, so its other roles cost no more requests.
+   - Workable throttles callers that hurry, so it is asked for one thing at a time, and left alone for the rest of the run after 3 failed requests in a row. The first run to meet a few hundred Workable roles spends about a minute on them. Roles that could not be read are tried again next run. The page itself holds no text without JavaScript, so there is no HTML fallback.
+   - A role whose link leads to `/oops`, or that is missing from its company's board, is marked expired. A board that lists nothing is not taken as proof of that: the role goes to manual review.
+   - The feed cuts a Workable role's places to one, with a country code (`Remote, PK (+5 more)`). The board repeats the role for each place with the country spelled out, so all of them are saved as `employer_location`, and a role posted only abroad is dropped.
+   - `telecommuting` is added to the description as `Workplace: Remote`. The board doesn't tell hybrid from on-site, so nothing is added for the others.
+
 </details>
 
 ## Posting dates
@@ -229,6 +242,7 @@ Every role carries two dates. `first_seen` is when a source first noticed it, an
 | Lever | `createdAt`, when the posting was created |
 | BambooHR | `datePosted` |
 | Workday | `startDate` |
+| Workable | `published_on` |
 | iCIMS, Paylocity and other career pages | `datePosted` in the page's [JobPosting](https://schema.org/JobPosting) markup |
 | Indeed, Glassdoor | The board's date, or the employer's when the row links to an earlier Greenhouse, Lever or Ashby posting |
 | Remote OK, Jobicy, Himalayas, We Work Remotely, Hacker News | The post's own date |
