@@ -39,10 +39,10 @@ ROW_LIMIT = 200
 PREVIOUS_URLS_KEEP = 5
 
 _MATCH_FIELDS = ("company", "title", "location", "posted", "score", "keyword_score", "verdict", "blockers",
-                 "third_party", "review_failed", "review_deferred", "priority")
+                 "third_party", "review_failed", "review_deferred", "priority", "direct_link_note")
 
 
-def _match_record(job, now, synced, exported):
+def _match_record(job, now, synced, exported, in_obsidian=False):
     rec = {k: job.get(k) for k in _MATCH_FIELDS if job.get(k) not in (None, "", [])}
     rec["url"] = job.get("url")
     # keyword_reason is the pre-review text; `reason` may already carry the Notion review labels
@@ -59,6 +59,8 @@ def _match_record(job, now, synced, exported):
         rec["synced"] = True
     if exported:
         rec["exported"] = True
+    if in_obsidian:
+        rec["obsidian"] = True
     rec["last_seen"] = now
     return rec
 
@@ -69,7 +71,7 @@ def _record_keys(rec):
 
 
 @state_lock()  # so a `job-search dismiss` during the run is not overwritten
-def update_store(eval_results, synced_urls=(), exported_urls=(), now=None):
+def update_store(eval_results, synced_urls=(), exported_urls=(), now=None, obsidian_urls=()):
     """Merge this run's open matches into the store and return it (keyed by canonical URL).
 
     A match whose URL is new but whose role keys (company|title, description key) belong to a stored record not
@@ -81,6 +83,7 @@ def update_store(eval_results, synced_urls=(), exported_urls=(), now=None):
         store = {}
     synced = {normalize_url(u) for u in synced_urls}
     exported = {normalize_url(u) for u in exported_urls}
+    noted = {normalize_url(u) for u in obsidian_urls}
     applied = load_applied_companies()
     jobs = [(normalize_url(job["url"]), job) for job in eval_results.get("top_matches", []) if job.get("url")]
     # URLs already stored first, so a record still open under its own URL is never taken over by a repost
@@ -97,7 +100,8 @@ def update_store(eval_results, synced_urls=(), exported_urls=(), now=None):
                 previous = [moved, *[u for u in old.get("previous_urls") or [] if u != key]][:PREVIOUS_URLS_KEEP]
         old = old or {}
         previous = previous or old.get("previous_urls") or []
-        rec = _match_record(job, now, key in synced or old.get("synced"), key in exported or old.get("exported"))
+        rec = _match_record(job, now, key in synced or old.get("synced"), key in exported or old.get("exported"),
+                            key in noted or old.get("obsidian"))
         rec["first_seen"] = old.get("first_seen") or now
         rec["keys"] = sorted(job_keys(job))
         if old.get("status"):  # set by `job-search dismiss` / `applied`
@@ -235,6 +239,7 @@ a { color: var(--accent); }
 .head .co { color: var(--muted); font-weight: 500; }
 .sub { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .reason { font-size: 14px; overflow-wrap: anywhere; }
+.check { margin-top: 4px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .chip { background: var(--chip); border-radius: 999px; padding: 1px 9px; font-size: 12px; }
 .chip.gap { background: var(--warn-bg); color: var(--warn); }
@@ -386,6 +391,7 @@ summary { cursor: pointer; font-weight: 600; }
       m.priority ? el("span", {cls: "badge", text: m.priority}) : null,
       m.third_party ? el("span", {cls: "badge", text: "Third-party poster"}) : null,
       m.synced ? el("span", {cls: "badge", text: "In Notion"}) : null,
+      m.obsidian ? el("span", {cls: "badge", text: "In Obsidian"}) : m.exported ? el("span", {cls: "badge", text: "Exported"}) : null,
       m.applied_company ? el("span", {cls: "badge", text: "Applied at " + title(m.applied_company) + " before"}) : null,
       (m.previous_urls || []).length ? el("span", {cls: "badge", text: "Reposted",
         title: "Seen before under " + m.previous_urls.join(", ")}) : null,
@@ -403,7 +409,7 @@ summary { cursor: pointer; font-weight: 600; }
       el("div", {cls: "score " + tier(m.score), text: m.score + "%", title: "Match score"}),
       el("div", {cls: "head"}, [el("span", {cls: "co", text: title(m.company) + " · "}), m.title || "Untitled role"]),
       sub,
-      el("div", {cls: "reason"}, [m.reason || "", chips]),
+      el("div", {cls: "reason"}, [m.reason || "", m.direct_link_note ? el("div", {cls: "check", text: m.direct_link_note}) : null, chips]),
       actions
     ]);
   }

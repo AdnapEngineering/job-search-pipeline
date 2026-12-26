@@ -73,6 +73,7 @@ link: "https://example.com/jobs/123"
 date_added: 2026-11-16
 originally_posted: 2026-11-12
 status: Prospect
+applied: false
 tags:
   - job-prospect
 ---
@@ -82,7 +83,11 @@ tags:
 APPLY: Strong skill alignment (keyword score 85%)
 ```
 
-Change `status` or add your own notes freely: an existing note is never overwritten. To get a table like the Notion database, create a Base (or a Dataview `TABLE company, role, match, status FROM #job-prospect SORT match DESC`). Each run also rewrites `<folder>/Job Search Run Summary.md` with the same counts, top matches and recent runs as the Notion Callout (`--no-obsidian-log` skips it).
+Change `status` or add your own notes freely: an existing note is never overwritten.
+
+**Roles at companies you already applied to.** Tick a note's `applied` property (Obsidian shows it as a checkbox), or set `status` to `Applied`. Every run with Obsidian on reads the notes in the folder and its subfolders and remembers those companies, just as it does for [ticked Notion rows](#notion), so a later role there starts with `[Applied at this company before]` even after you delete the note. Notes written before this property existed can use `status`.
+
+To get a table like the Notion database, create a Base (or a Dataview `TABLE company, role, match, status FROM #job-prospect SORT match DESC`). Each run also rewrites `<folder>/Job Search Run Summary.md` with the same counts, top matches and recent runs as the Notion Callout (`--no-obsidian-log` skips it).
 
 Written roles go into the same blocklists as Notion and the `.txt` export. When several outputs are on, a role is blocklisted once every one of them has it: one that fails to reach Notion is retried there next run, and no output writes it twice (the waiting roles are kept in `data/delivered.json`, next to the blocklist). The same goes for an output that is set up but skipped for one run (`--no-notion`, or `rescore`, which includes it): it gets the role on its next run. `--check` reports whether the vault folder exists and is writable.
 
@@ -114,7 +119,7 @@ uv run job-search --no-notion --txt-output ~/Documents/job_matches.txt
 ./run_job_search.sh --no-notion --txt-output ~/Documents/job_matches.txt --md-output data/latest_job_summary.md
 ```
 
-Each run appends a timestamped block containing only matches at or above `--min-score` that haven't been output before:
+Each run appends a timestamped block containing only matches at or above `--min-score` that haven't been output before. `Why` starts with `[Applied at this company before]` for a company you already applied to, and a `Careers page` line says what the [careers-page check](configuration.md) found:
 
 ```text
 ===== Job Search Run 2026-11-13 09:25 — 2 new match(es) (min score 80%) =====
@@ -146,7 +151,7 @@ open data/digest.html       # macOS
 explorer.exe "$(wslpath -w data/digest.html)"   # Windows (WSL)
 ```
 
-It lists matches in three groups: **New this run**, **Still open** (seen before and again now), and **Earlier** (no longer in the run because the posting closed or was already sent to Notion, Obsidian or the `.txt` export; kept for `keep_days`). A repost of a listed role under a new URL (the same company and title, or the same description) takes over the earlier card, keeping its first-seen date and a **Reposted** badge, instead of showing up as new. Each card shows the Match %, the AI verdict and reason, the gaps, how long ago the employer posted it (or "Posting date unknown"), and badges for roles open 30 days or more, [priority signals](configuration.md#priority-signals), third-party posters, roles already in Notion, and held reviews. Among equal scores, the newest posting comes first. Search, a minimum-match filter and a "hide third-party" toggle sit at the top. Below the matches are this run's AI-filtered roles, location drops, failed scrapes, title-rule near misses (roles a title pattern dropped although their keyword score would reach `strong_floor` with the points a target title earns: a title to add, or a sign the pattern is too broad) and the [drop counts per rule](usage.md#why-was-a-posting-dropped), plus source counts, source warnings and AI review spend.
+It lists matches in three groups: **New this run**, **Still open** (seen before and again now), and **Earlier** (no longer in the run because the posting closed or was already sent to Notion, Obsidian or the `.txt` export; kept for `keep_days`). A repost of a listed role under a new URL (the same company and title, or the same description) takes over the earlier card, keeping its first-seen date and a **Reposted** badge, instead of showing up as new. Each card shows the Match %, the AI verdict and reason, the gaps, how long ago the employer posted it (or "Posting date unknown"), and badges for roles open 30 days or more, [priority signals](configuration.md#priority-signals), third-party posters, roles already in Notion, Obsidian or the `.txt` export, and held reviews. A role checked on the company's careers page shows what was found there. Among equal scores, the newest posting comes first. Search, a minimum-match filter and a "hide third-party" toggle sit at the top. Below the matches are this run's AI-filtered roles, location drops, failed scrapes, title-rule near misses (roles a title pattern dropped although their keyword score would reach `strong_floor` with the points a target title earns: a title to add, or a sign the pattern is too broad) and the [drop counts per rule](usage.md#why-was-a-posting-dropped), plus source counts, source warnings and AI review spend.
 
 **Mark applied** and **Hide** remember your choice in that browser only (local storage), and follow the role when it is reposted. To make them stick, the page lists the matching commands above the matches, with a Copy button; run them in the pipeline folder:
 
@@ -156,7 +161,7 @@ uv run job-search applied 'URL' ['URL' ...]          # the same, and remember th
 uv run job-search dismiss --undo 'URL'               # let a role come back (applied --undo also forgets the company)
 ```
 
-Both add the role's URL and its `company|title` and description keys to the blocklists, so every later run and every output skips it, and save the choice in the match store, so the digest shows it in every browser. A company marked applied tags its later roles: "Applied at … before" on the digest card, and `[Applied at this company before]` in Notion. Each command works on any posting URL from the digest, Notion or Obsidian; one that isn't among recent matches is blocked by URL only. The matches behind the page are kept in `paths.digest_store` (`data/digest_matches.json`), so the page keeps matches from earlier runs even though each run only finds new ones.
+Both add the role's URL and its `company|title` and description keys to the blocklists, so every later run and every output skips it, and save the choice in the match store, so the digest shows it in every browser. A company marked applied tags its later roles: "Applied at … before" on the digest card, and `[Applied at this company before]` in Notion, Obsidian and the `.txt` export. Each command works on any posting URL from the digest, Notion or Obsidian; one that isn't among recent matches is blocked by URL only. The matches behind the page are kept in `paths.digest_store` (`data/digest_matches.json`), so the page keeps matches from earlier runs even though each run only finds new ones.
 
 To open the page from your phone, serve the folder (for example `python3 -m http.server -d data 8080` on your home network, or any static host) and set `html_digest.url` to its address. The push notification then opens the digest when tapped; without a `url`, the notification shows the file path.
 

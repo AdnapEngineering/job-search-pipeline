@@ -7,7 +7,7 @@ BambooHR and so on) is the employer's own posting. Any other link, a job board's
 2. Its careers page, reached from the website the job board or Workable gives, and the job lists that page links to.
 
 A role is never dropped here. It gets a note ("Listed on ...", "Not found on ...", "Couldn't confirm ..."), shown in
-Notion and Obsidian under Why It Matches. Many careers pages draw their list with JavaScript, so "not found" is said only when a
+every output. Many careers pages draw their list with JavaScript, so "not found" is said only when a
 board or job list was read; a page that shows no role either way is "couldn't confirm".
 """
 import asyncio
