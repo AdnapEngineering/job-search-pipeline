@@ -397,6 +397,19 @@ def applied_note(job: Job) -> str:
     return APPLIED_NOTE if same else f"{APPLIED_NOTE} (possible match: {name})"
 
 
+def tag_applied(jobs: list[Job]) -> list[Job]:
+    """`jobs` with `applied_company` set on copies of those at a company already applied to. Every output calls this, so
+    each shows applied_note whichever of them the person uses."""
+    applied = load_applied_companies()
+    tagged: list[Job] = []
+    for job in jobs:
+        if name := applied_company(job, applied):
+            job = {**job, "applied_company": name}
+            print(f"Already applied at {name}: {job.get('company')} - {job.get('title')} is tagged {applied_note(job)}")
+        tagged.append(job)
+    return tagged
+
+
 def is_blocked(job: Job, blocked_urls: set[str], blocked_roles: set[str]) -> bool:
     """True when the job's canonical URL or any of its role keys is already blocklisted."""
     if normalize_url(job.get("url", "")) in blocked_urls:

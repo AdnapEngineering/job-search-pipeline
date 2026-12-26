@@ -13,6 +13,7 @@ import requests
 from job_search_pipeline import tracker
 from job_search_pipeline.ai.budget import SPEND_PATH, Budget, spend_line
 from job_search_pipeline.ai.cli import PROVIDER
+from job_search_pipeline.careers_check import check_careers_pages
 from job_search_pipeline.core import source_history, synced_roles
 from job_search_pipeline.core.blocklist import (
     check_state_files,
@@ -383,14 +384,14 @@ def write_markdown(eval_results, path):
     print(f"\nSaved Markdown evaluation table to: {display_path(path)}")
 
 
-def track_matches(eval_results, synced_urls, exported_urls):
+def track_matches(eval_results, synced_urls, exported_urls, obsidian_urls=()):
     """Merge this run's matches into the match store (the digest's, kept even with the page off) and flag each
     match `new` when no earlier run had it (a repost of a stored role is not new), or an output took it this
     run. Returns (store, now)."""
     before = load_json(DIGEST_STORE_PATH, default={})
     before = set(before) if isinstance(before, dict) else set()
     now = datetime.now(UTC).isoformat(timespec="seconds")
-    store = update_store(eval_results, synced_urls, exported_urls, now=now)
+    store = update_store(eval_results, synced_urls, exported_urls, now=now, obsidian_urls=obsidian_urls)
     sent = {normalize_url(u) for u in [*synced_urls, *exported_urls]}
     for job in eval_results.get("top_matches", []):
         if job.get("url"):
@@ -659,7 +660,7 @@ def write_reports(args, eval_results, delivered, vault, notion_active, failures)
     """The match store (what is new this run), HTML digest, Markdown summary and Notion / Obsidian run logs.
     Returns the digest's path, or None when it is off or could not be written."""
     exported = [*delivered.txt, *delivered.obsidian]
-    store, now = track_matches(eval_results, delivered.notion, exported)
+    store, now = track_matches(eval_results, delivered.notion, exported, delivered.obsidian)
     digest_path = html_digest_path(args)
     if step(name := "Write HTML Digest", bool(digest_path)):
         digest_path = attempt(name, failures, write_digest, eval_results, delivered.notion, exported, digest_path,
@@ -696,6 +697,9 @@ def run(args):
     # Glassdoor (resolve_direct_hosts) links on roles about to be written point at the employer's posting
     if resolve_direct_links(matches, args.min_score):
         print("Re-pointed job-board links at the employer's posting (see [direct links] above).")
+    checked, confirmed = check_careers_pages(matches, args.min_score)
+    if checked:
+        print(f"Checked {checked} role(s) on the company's careers page: {confirmed} listed there.")
 
     vault = obsidian_vault(args)
     failures = eval_results["output_failures"] = []  # the same list, so the digest and the alert show them

@@ -39,7 +39,8 @@ _TITLE_TAG_RE = re.compile(r'\s*[\(\[][^)\]]*(?:remote|hybrid|onsite|on-site|us|
 _TITLE_TAIL_RE = re.compile(r'\s+[-–—|]\s+(?:remote|hybrid|us|usa|united states)\b.*$', re.IGNORECASE)
 
 
-def _norm_title(title):
+def norm_title(title):
+    """A title as compared across boards: no case, punctuation or trailing remote/location tag, "Sr." spelled out."""
     t = _TITLE_TAIL_RE.sub('', _TITLE_TAG_RE.sub('', title or ''))
     t = re.sub(r'\bsr\b\.?', 'senior', t.lower()).replace('&', 'and')
     return _NON_ALNUM_RE.sub(' ', t).strip()
@@ -164,13 +165,18 @@ def _jd_heading(job):
     return ''
 
 
+def job_titles(job):
+    """The normalized titles an employer may have posted the job under: its own, and its JD's heading line."""
+    return {t for t in (norm_title(job.get('title')), norm_title(_jd_heading(job))) if t}
+
+
 def _match(job, postings):
     """(url, location) of the one posting whose title equals the job's title (or its JD heading), else None.
     Postings are (title, url) or (title, url, location) tuples."""
-    wanted = {t for t in (_norm_title(job.get('title')), _norm_title(_jd_heading(job))) if t}
+    wanted = job_titles(job)
     found = {}
     for title, url, *rest in postings:
-        if url and _norm_title(title) in wanted:
+        if url and norm_title(title) in wanted:
             found[url] = rest[0] if rest else ''
     return next(iter(found.items())) if len(found) == 1 else None
 
@@ -189,7 +195,8 @@ class Resolver:
         self.fetch = fetch
         self._cache = {}
 
-    def _board(self, ats, slug):
+    def board(self, ats, slug):
+        """The postings on one board, read once per run; None when there is no such board."""
         if (ats, slug) not in self._cache:
             self._cache[(ats, slug)] = self.fetch(ats, slug)
         return self._cache[(ats, slug)]
@@ -207,7 +214,7 @@ class Resolver:
         the role, else (None, None, '')."""
         found = []
         for (ats, slug), trusted in self.candidates(job):
-            postings = self._board(ats, slug)
+            postings = self.board(ats, slug)
             if postings is None:
                 continue
             hit = _match(job, postings)
@@ -235,20 +242,24 @@ def _enriched_jobs():
 
 
 @functools.cache
-def _run_resolver():
+def run_resolver():
     """One resolver per run, so the AI-review location lookup and the link swap read each board once."""
     return Resolver(known_boards(_enriched_jobs(), load_blocklist()))
 
 
-def _probes(jobs, enriched):
-    """[(job, probe)] for the job-board roles in `jobs`. Match entries carry no JD or company website, so the
-    probe adds those from the enriched jobs by URL."""
-    targets = [j for j in jobs if needs_resolving(j.get('url'))]
-    if not targets:
+def with_enriched(jobs, enriched=None):
+    """[(job, probe)]. Match entries carry no JD or company website, so the probe adds those from the enriched jobs
+    by URL."""
+    if not jobs:
         return []
     enriched = _enriched_jobs() if enriched is None else enriched
     by_url = {normalize_url(j.get('url') or ''): j for j in enriched if isinstance(j, dict) and j.get('url')}
-    return [(job, {**by_url.get(normalize_url(job['url']), {}), **job}) for job in targets]
+    return [(job, {**by_url.get(normalize_url(job.get('url') or ''), {}), **job}) for job in jobs]
+
+
+def _probes(jobs, enriched):
+    """with_enriched for the roles whose links are on a resolve_direct_hosts board."""
+    return with_enriched([j for j in jobs if needs_resolving(j.get('url'))], enriched)
 
 
 def annotate_employer_locations(jobs, min_score, resolver=None, enriched=None):
@@ -257,7 +268,7 @@ def annotate_employer_locations(jobs, min_score, resolver=None, enriched=None):
     against the employer's own location rather than only the job board's label."""
     pairs = _probes([j for j in jobs if due_for_review(j, min_score)], enriched)
     if pairs and resolver is None:
-        resolver = _run_resolver()
+        resolver = run_resolver()
     found = 0
     for job, probe in pairs:
         try:
@@ -275,7 +286,7 @@ def resolve_direct_links(jobs, min_score, resolver=None, enriched=None):
     """Swap job-board links for the employer's posting on roles at or above min_score; returns how many."""
     pairs = _probes([j for j in jobs if j.get('score', 0) >= min_score], enriched)
     if pairs and resolver is None:
-        resolver = _run_resolver()
+        resolver = run_resolver()
     swapped = 0
     for job, probe in pairs:
         try:

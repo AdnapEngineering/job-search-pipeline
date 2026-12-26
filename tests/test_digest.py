@@ -72,6 +72,13 @@ class DigestTests(unittest.TestCase):
         store = digest.update_store({"top_matches": [repost]}, now="2026-11-02T10:00:00+00:00")
         self.assertEqual(set(store), {repost["url"]})
 
+    def test_a_role_written_to_obsidian_stays_marked(self):
+        digest.update_store({"top_matches": [MATCH]}, exported_urls=[MATCH["url"]], obsidian_urls=[MATCH["url"]],
+                            now="2026-11-01T10:00:00+00:00")
+        store = digest.update_store({"top_matches": [MATCH]}, now="2026-11-02T10:00:00+00:00")
+        self.assertTrue(store[MATCH["url"]]["obsidian"])
+        self.assertNotIn("synced", store[MATCH["url"]])
+
     def test_saved_status_survives_a_later_run_and_applied_companies_are_badged(self):
         digest.update_store({"top_matches": [MATCH]}, now="2026-11-01T10:00:00+00:00")
         stored = json.loads(Path(self.store).read_text())

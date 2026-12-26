@@ -26,6 +26,7 @@ class _Base(unittest.TestCase):
         atomic_write_json(blocklist.BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.ROLE_BLOCKLIST_PATH, [])
         atomic_write_json(blocklist.DELIVERED_PATH, {})
+        atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, {})
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.vault = tmp.name
@@ -50,7 +51,7 @@ class NoteTests(_Base):
         note = self.read("Company 1 - Frontend Engineer 1.md")
         self.assertTrue(note.startswith("---\ncompany: \"Company 1\"\nrole: \"Frontend Engineer 1\"\n"))
         for line in ("match: 90", 'link: "https://example.com/jobs/1"', "date_added: 2026-11-15",
-                     "originally_posted: 2026-11-01", "third_party: true", "status: Prospect", "  - job-prospect"):
+                     "originally_posted: 2026-11-01", "third_party: true", "status: Prospect", "applied: false", "  - job-prospect"):
             self.assertIn(line + "\n", note)
         self.assertIn('Strong "React" fit: design systems', note)  # body text is not escaped
 
@@ -58,6 +59,57 @@ class NoteTests(_Base):
         job = match(1, also_open=[{"title": "UI Engineer", "score": 83, "url": "https://example.com/jobs/9", "keys": []}])
         self.assertIn("## Also Open at This Company\n\n- [UI Engineer](https://example.com/jobs/9) (83%)\n",
                       obsidian.build_note(job))
+
+    def test_what_the_careers_page_said_is_in_the_note(self):
+        said = "Not found on the company's careers page (https://acme.example/careers); check it is still open."
+        self.assertIn(f"## Why It Matches\n\nAPPLY: fits\n\n{said}\n", obsidian.build_note(match(1, direct_link_note=said)))
+        self.assertIn("## Why It Matches\n\nAPPLY: fits\n\n[Open the posting]", obsidian.build_note(match(1)))
+
+    def sync(self, *jobs):
+        return obsidian.sync_jobs_to_obsidian(list(jobs), self.vault, min_score=80)
+
+    def edit(self, name, old, new, folder=""):
+        """Save the note as Obsidian does after a property is edited, optionally moved to a subfolder."""
+        note = self.read(name)
+        self.assertIn(old, note)
+        os.remove(os.path.join(self.notes, name))
+        os.makedirs(os.path.join(self.notes, folder), exist_ok=True)
+        with open(os.path.join(self.notes, folder, name), "w", encoding="utf-8") as f:
+            f.write(note.replace(old, new))
+
+    def test_a_note_marked_applied_tags_a_later_role_there(self):
+        for old, new, folder in (("applied: false", "applied: true", ""), ("status: Prospect", "status: Applied", ""),
+                                 ('company: "Vandelay"\n', "company: Vandelay\nother: 1\n", "Done")):
+            with self.subTest(new=new):
+                atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, {})
+                self.sync({**match(1), "company": "Vandelay"})
+                name = "Vandelay - Frontend Engineer 1.md"
+                self.edit(name, old, new, folder)
+                if folder:  # Obsidian drops the quotes it doesn't need
+                    path = os.path.join(self.notes, folder, name)
+                    with open(path, encoding="utf-8") as f:
+                        note = f.read()
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(note.replace("applied: false", "applied: true"))
+                self.sync({**match(2), "company": "Vandelay"}, match(3))
+                self.assertIn(f"## Why It Matches\n\n{blocklist.APPLIED_NOTE} APPLY: fits", self.read("Vandelay - Frontend Engineer 2.md"))
+                self.assertNotIn(blocklist.APPLIED_NOTE, self.read("Company 3 - Frontend Engineer 3.md"))
+                self.setUp()
+
+    def test_applied_notes_are_read_even_with_nothing_to_write(self):
+        self.sync({**match(1), "company": 'Say "Hi" Co'})
+        self.edit("Say Hi Co - Frontend Engineer 1.md", "applied: false", "applied: true")
+        self.assertEqual(self.sync(), [])
+        self.assertEqual(list(blocklist.load_applied_companies().values()), ['Say "Hi" Co'])
+
+    def test_only_a_notes_own_properties_count(self):
+        os.makedirs(self.notes)
+        for name, text in (("body.md", "---\ncompany: Acme\nstatus: Prospect\n---\napplied: true\n"),
+                           ("plain.md", "company: Acme\napplied: true\n"), ("open.md", "---\ncompany: Acme\napplied: true\n"),
+                           ("nameless.md", "---\napplied: true\n---\n")):
+            with open(os.path.join(self.notes, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        self.assertEqual(obsidian.harvest_applied_notes(self.vault), 0)
 
     def test_unsafe_characters_are_removed_from_the_note_name(self):
         name = obsidian.note_name({"company": "a/b: co", "title": 'Engineer [Remote] #1 | "UI"?'})

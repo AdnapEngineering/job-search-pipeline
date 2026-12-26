@@ -14,6 +14,7 @@ from unittest.mock import patch
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.scrape as bs
+from job_search_pipeline import careers_check
 from job_search_pipeline.commands import explain
 from job_search_pipeline.core import http
 from job_search_pipeline.core.descriptions import FAILED, OK, description_of
@@ -70,6 +71,13 @@ class PrivateAddressTests(unittest.TestCase):
         job = {"url": f"http://127.0.0.1:{self.port}/jobs/1"}
         asyncio.run(explain._scrape(job))
         self.assertEqual(self.server.hits, [])
+
+    def test_the_careers_check_does_not_fetch_a_company_website_here(self):
+        role = {"company": "Acme", "title": "Designer", "url": "https://jobicy.com/jobs/1",
+                "company_site": f"http://127.0.0.1:{self.port}"}
+        finding = asyncio.run(careers_check._look_all([role], lambda ats, slug: None))[0]
+        self.assertEqual(self.server.hits, [])
+        self.assertIn("Couldn't find", finding.note)
 
     def test_a_redirect_to_a_private_address_is_not_followed(self):
         # 127.0.0.1 stands in for the public site here, and 127.0.0.2 for the private one

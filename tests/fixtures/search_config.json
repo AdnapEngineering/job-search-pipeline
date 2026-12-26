@@ -86,5 +86,8 @@
   "llm_review": {
     "provider": "agy",
     "model": "test-model"
+  },
+  "careers_check": {
+    "enabled": false
   }
 }

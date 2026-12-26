@@ -10,9 +10,12 @@ import re
 from datetime import UTC, datetime
 
 from job_search_pipeline.core.blocklist import (
+    applied_note,
     display_company,
+    record_applied_companies,
     record_delivered,
     select_new_matches,
+    tag_applied,
 )
 from job_search_pipeline.core.config import CFG, atomic_write_text
 from job_search_pipeline.core.errors import OutputFailed
@@ -67,14 +70,60 @@ def build_note(job: dict) -> str:
         lines.append(f"originally_posted: {job['posted'][:10]}")
     if job.get("third_party"):
         lines.append("third_party: true")
-    lines += ["status: Prospect", "tags:", f"  - {TAG}", "---", ""]
-    lines += ["## Why It Matches", "", job.get("reason") or "Matches target criteria", ""]
+    lines += ["status: Prospect", "applied: false", "tags:", f"  - {TAG}", "---", ""]
+    why = " ".join(filter(None, [applied_note(job), job.get("reason") or "Matches target criteria"]))
+    lines += ["## Why It Matches", "", why, ""]
+    if job.get("direct_link_note"):
+        lines += [job["direct_link_note"], ""]
     if job.get("also_open"):
         lines += ["## Also Open at This Company", ""]
         lines += [f"- [{e['title']}]({e['url']}) ({e['score']}%)" for e in job["also_open"]] + [""]
     if job.get("url"):
         lines += [f"[Open the posting]({job['url']})", ""]
     return "\n".join(lines)
+
+
+_PROPERTY_RE = re.compile(r'^(company|status|applied):[ \t]*(.*?)[ \t]*$', re.MULTILINE)
+_PROPERTIES_MAX = 16_384  # characters read from a note: its properties come first
+
+
+def _properties(text: str) -> dict:
+    """The company, status and applied properties of a note, {} when it has none. Obsidian rewrites the block when a
+    property is edited, so a value may be quoted or not."""
+    if not text.startswith("---\n"):
+        return {}
+    block, end, _ = text[4:].partition("\n---")
+    found = {}
+    for name, value in _PROPERTY_RE.findall(block) if end else ():
+        if len(value) > 1 and value[0] == value[-1] == '"':
+            value = re.sub(r'\\(.)', r'\1', value[1:-1])
+        elif len(value) > 1 and value[0] == value[-1] == "'":
+            value = value[1:-1].replace("''", "'")
+        found[name] = value.strip()
+    return found
+
+
+def harvest_applied_notes(vault_path: str) -> int:
+    """Record the companies of notes ticked `applied`, or with `status: Applied`, so a later role at one of them is
+    tagged even after its note is deleted. Subfolders are read too, except when the notes sit in the vault itself.
+    Returns how many companies were new."""
+    names = []
+    for folder, _, files in os.walk(notes_dir(vault_path)):
+        for name in files:
+            if not name.endswith(".md"):
+                continue
+            try:
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                    found = _properties(f.read(_PROPERTIES_MAX))
+            except OSError as e:
+                log.warning(f"Could not read the note {name!r}: {e}")
+                continue
+            if found.get("applied", "").lower() == "true" or found.get("status", "").lower() == "applied":
+                names.append(found.get("company", ""))
+        if not FOLDER:
+            break
+    names = [n for n in names if n]
+    return record_applied_companies(names) if names else 0
 
 
 def _write_new(path: str, content: str) -> bool:
@@ -104,11 +153,15 @@ def sync_jobs_to_obsidian(evaluated_jobs, vault_path=VAULT_PATH, min_score=75, a
     if not os.path.isdir(vault_path):
         raise OutputFailed(f"vault folder {vault_path} does not exist")
 
+    # Even with nothing to write: a note ticked today may be deleted before the next run that has something
+    if harvest_applied_notes(vault_path):
+        print("Recorded the companies of notes newly marked applied.")
     candidates = select_new_matches(evaluated_jobs, min_score, sink=SINK)
     print(f"Found {len(candidates)} jobs eligible for Obsidian export (Score >= {min_score}%, not blocked).")
     if not candidates:
         return []
 
+    candidates = tag_applied(candidates)
     target = notes_dir(vault_path)
     try:
         os.makedirs(target, exist_ok=True)

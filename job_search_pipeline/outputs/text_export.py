@@ -9,9 +9,11 @@ from datetime import datetime
 
 from job_search_pipeline.core.blocklist import (
     BLOCKLIST_PATH,
+    applied_note,
     display_company,
     record_delivered,
     select_new_matches,
+    tag_applied,
 )
 from job_search_pipeline.core.config import CFG, atomic_write_json, get_path, load_json
 
@@ -25,7 +27,8 @@ def format_job(job: dict) -> str:
     details = (
         ("Location", job.get("location")),
         ("Posted", job.get("posted")),
-        ("Why", job.get("reason")),
+        ("Why", " ".join(filter(None, [applied_note(job), job.get("reason")]))),
+        ("Careers page", job.get("direct_link_note")),
         ("Link", job.get("url")),
     )
     lines.extend(f"    {label}: {value}" for label, value in details if value)
@@ -82,7 +85,7 @@ def export_jobs_to_text(jobs, path=TEXT_EXPORT_PATH, min_score=75, active_sinks=
     if to_write:
         _save_pending(pending | {j["url"] for j in to_write})
         with open(path, "a", encoding="utf-8") as f:
-            f.write(header + "\n\n" + "\n\n".join(format_job(j) for j in to_write) + "\n\n")
+            f.write(header + "\n\n" + "\n\n".join(format_job(j) for j in tag_applied(to_write)) + "\n\n")
 
     record_delivered(new_jobs, SINK, active_sinks)
     _save_pending(pending - {j["url"] for j in new_jobs})

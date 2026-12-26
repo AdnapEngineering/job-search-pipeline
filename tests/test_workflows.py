@@ -55,8 +55,8 @@ class TieredReviewWorkflowTests(unittest.TestCase):
             return {"jobs": [{"title": "Engineer", "absolute_url": "https://boards.greenhouse.io/example/jobs/1",
                               "location": {"name": "Israel"}}]}
         self.enterContext(patch.object(direct_links, "get_json", get))
-        direct_links._run_resolver.cache_clear()
-        self.addCleanup(direct_links._run_resolver.cache_clear)
+        direct_links.run_resolver.cache_clear()
+        self.addCleanup(direct_links.run_resolver.cache_clear)
 
     def test_it_grades_with_the_employers_location_and_reuses_the_review(self):
         job = {"url": "https://www.glassdoor.com/job-listing/1", "company": "Example", "title": "Engineer",

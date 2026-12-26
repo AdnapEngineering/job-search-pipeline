@@ -239,6 +239,17 @@ DEFAULTS: dict[str, Any] = {
         "extra_tracking_params": [],
         "resolve_direct_hosts": ["glassdoor.com"],
     },
+    "careers_check": {
+        "enabled": True,
+        "trusted_hosts": [
+            "greenhouse.io", "grnh.se", "lever.co", "ashbyhq.com", "bamboohr.com", "myworkdayjobs.com",
+            "myworkdaysite.com", "icims.com", "rippling.com", "paylocity.com", "paycomonline.net", "smartrecruiters.com",
+            "breezy.hr", "applytojob.com", "applicantpro.com", "jobvite.com", "recruitee.com", "teamtailor.com",
+            "ultipro.com", "ukg.com", "ukg.net", "adp.com", "oraclecloud.com", "successfactors.com", "taleo.net",
+            "personio.com", "personio.de", "pinpointhq.com", "careerpuck.com", "gem.com", "dayforcehcm.com",
+            "trinethire.com", "zohorecruit.com", "careers-page.com",
+        ],
+    },
     "llm_review": {
         "provider": "auto",
         "model": "",

@@ -11,14 +11,13 @@ import requests
 from job_search_pipeline.core.blocklist import (
     BLOCKLIST_PATH,
     also_open_text,
-    applied_company,
     applied_note,
     display_company,
     job_keys,
-    load_applied_companies,
     record_applied_companies,
     record_delivered,
     select_new_matches,
+    tag_applied,
 )
 from job_search_pipeline.core.config import (
     CFG,
@@ -289,11 +288,7 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
     print(f"Found {len(candidates)} jobs eligible for Notion sync (Score >= {min_score}%, not blocked).")
     if not candidates:
         return []
-    applied = load_applied_companies()
-    for i, job in enumerate(candidates):
-        if name := applied_company(job, applied):
-            candidates[i] = {**job, "applied_company": name}
-            print(f"Already applied at {name}: {job.get('company')} - {job.get('title')} is tagged {applied_note(candidates[i])}")
+    candidates = tag_applied(candidates)
 
     created, confirmed = [], []
     total = len(candidates)
