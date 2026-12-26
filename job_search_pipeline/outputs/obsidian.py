@@ -69,6 +69,8 @@ def build_note(job: dict) -> str:
         lines.append("third_party: true")
     lines += ["status: Prospect", "tags:", f"  - {TAG}", "---", ""]
     lines += ["## Why It Matches", "", job.get("reason") or "Matches target criteria", ""]
+    if job.get("direct_link_note"):
+        lines += [job["direct_link_note"], ""]
     if job.get("also_open"):
         lines += ["## Also Open at This Company", ""]
         lines += [f"- [{e['title']}]({e['url']}) ({e['score']}%)" for e in job["also_open"]] + [""]

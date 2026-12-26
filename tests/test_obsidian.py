@@ -59,6 +59,11 @@ class NoteTests(_Base):
         self.assertIn("## Also Open at This Company\n\n- [UI Engineer](https://example.com/jobs/9) (83%)\n",
                       obsidian.build_note(job))
 
+    def test_what_the_careers_page_said_is_in_the_note(self):
+        said = "Not found on the company's careers page (https://acme.example/careers); check it is still open."
+        self.assertIn(f"## Why It Matches\n\nAPPLY: fits\n\n{said}\n", obsidian.build_note(match(1, direct_link_note=said)))
+        self.assertIn("## Why It Matches\n\nAPPLY: fits\n\n[Open the posting]", obsidian.build_note(match(1)))
+
     def test_unsafe_characters_are_removed_from_the_note_name(self):
         name = obsidian.note_name({"company": "a/b: co", "title": 'Engineer [Remote] #1 | "UI"?'})
         self.assertEqual(name, "A B Co - Engineer Remote 1 UI")
