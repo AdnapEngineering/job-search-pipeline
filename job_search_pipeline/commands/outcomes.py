@@ -180,8 +180,9 @@ def main(argv):
     except SystemExit as e:  # argparse already printed the usage
         return 2 if e.code else 0
     if not TRACKER_DB_ID:
-        print("Set outcomes.tracker_database_id in config.json to your application tracker's Notion database ID, and share "
-              "the tracker with your integration. See docs/usage.md.", file=sys.stderr)
+        print("No application tracker is set up. Create one in Notion with `uv run job-search notion-setup --parent PAGE "
+              "--tracker`, or set outcomes.tracker_database_id in config.json to the ID of one you have. See docs/usage.md.",
+              file=sys.stderr)
         return 1
     try:
         applications = read_applications()

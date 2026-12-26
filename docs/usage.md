@@ -10,7 +10,7 @@ A command goes first, before any flags (`uv run job-search --help` lists them to
 | `setup` | Create `config.json` from guided questions, or extend it (`--add-titles`, `--add-skills`, `--add-nearby`); see [Configuration](configuration.md). |
 | `first-run` | A search of the last 30 days with Notion, the AI review and the push notification off: `--no-notion --no-llm-review --no-notify --lookback-days 30`. |
 | `rescore` | Re-score the postings already fetched, in seconds, after a skills or scoring edit: `--skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`. |
-| `notion-setup --parent PAGE` | Create the Notion database on a page shared with your integration and save its ID (`--save` replaces one already set); `notion-setup --check` lists what an existing database is missing. See [Notion](outputs.md#notion). |
+| `notion-setup --parent PAGE` | Create the Notion database on a page shared with your integration and save its ID (`--save` replaces one already set); `--tracker` creates an application tracker for `outcomes` instead; `notion-setup --check` lists what an existing database is missing. See [Notion](outputs.md#notion). |
 | `dismiss URL ...` | Never show these roles, or their reposts, again; `--undo` lets them back. See [HTML digest](outputs.md#html-digest). |
 | `applied URL ...` | The same as `dismiss`, and remember each company as applied to; `--undo` reverses both. |
 | `watch URL ...` | Check a company's own job board (Ashby, Greenhouse, Lever or Workday) on every run; with no URL, list the watched companies; `--remove NAME` stops. See [Company watchlist](data-sources.md#company-watchlist). |
@@ -88,7 +88,17 @@ It shows when the role was posted and first seen, then prints each Stage 1 filte
 
 A high Match % only says a role fits. To see which kinds of role get you interviews, keep a Notion database with one row per application, and let the pipeline compare it with the roles it sent you:
 
-1. Give the tracker a title property for the company and a select property for the stage. A role title, an applied date, how the application started and a referral checkbox are optional.
+**If you don't have one,** create it on a page you have shared with your integration:
+
+```bash
+uv run job-search notion-setup --parent 'https://www.notion.so/Your-Page-0123456789abcdef0123456789abcdef' --tracker
+```
+
+This makes an "Application Tracker" database with a company, role, stage, source, applied date and referral property, using the stage names in your config, and saves its ID as `outcomes.tracker_database_id`. Add a row for each application and keep its stage up to date. Each run creates another database, so run it once.
+
+**If you already keep one,** connect it:
+
+1. It needs a property for the company and one for the stage. A role title, an applied date, how the application started and a referral checkbox are optional.
 2. Share it with the same integration as the results database (database **••• → Connections**).
 3. Put its ID in `config.json`, with your own property and stage names where they differ from the defaults:
 

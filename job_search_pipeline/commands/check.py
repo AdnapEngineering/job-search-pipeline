@@ -328,7 +328,8 @@ def check_tracker(report, cfg, env):
         report.add(WARN, "Outcomes", str(e))
         return
     stages = {r["stage"] for r in rows if r["stage"]}
-    known = {*tracker.INTERVIEW_STAGES, *tracker.REJECTED_STAGES, *tracker.NO_REPLY_STAGES, *tracker.IGNORED_STAGES, "Applied"}
+    known = {*tracker.INTERVIEW_STAGES, *tracker.REJECTED_STAGES, *tracker.NO_REPLY_STAGES, *tracker.IGNORED_STAGES,
+             tracker.APPLIED_STAGE}
     unknown = sorted(stages - known)
     report.add(OK, "Outcomes", f"{len(rows)} applications in the tracker"
                + (f"; not in any outcomes.*_stages list, so counted as waiting, then no reply: {', '.join(unknown)}"
