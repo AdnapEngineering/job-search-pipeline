@@ -13,6 +13,7 @@ import requests
 from job_search_pipeline import tracker
 from job_search_pipeline.ai.budget import SPEND_PATH, Budget, spend_line
 from job_search_pipeline.ai.cli import PROVIDER
+from job_search_pipeline.careers_check import check_careers_pages
 from job_search_pipeline.core import source_history, synced_roles
 from job_search_pipeline.core.blocklist import (
     check_state_files,
@@ -696,6 +697,9 @@ def run(args):
     # Glassdoor (resolve_direct_hosts) links on roles about to be written point at the employer's posting
     if resolve_direct_links(matches, args.min_score):
         print("Re-pointed job-board links at the employer's posting (see [direct links] above).")
+    checked, confirmed = check_careers_pages(matches, args.min_score)
+    if checked:
+        print(f"Checked {checked} role(s) on the company's careers page: {confirmed} listed there.")
 
     vault = obsidian_vault(args)
     failures = eval_results["output_failures"] = []  # the same list, so the digest and the alert show them

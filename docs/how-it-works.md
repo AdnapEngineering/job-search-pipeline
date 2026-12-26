@@ -55,6 +55,8 @@
 ┌────────────────────────────────────────────────────────────────────────────┐
 │ 5. Outputs and notifications (outputs/: notion.py, obsidian.py,            │
 │    text_export.py, html_digest.py)                                         │
+│    • Looks up matches whose link isn't a known ATS or the company's site   │
+│      on the company's careers page, and notes what it finds.               │
 │    • Rewrites data/digest.html, a self-contained page of matches.          │
 │    • Syncs qualified matches (>= min_score) to a Notion database, writes   │
 │      them as notes in an Obsidian vault, and/or appends them to a .txt log.│
