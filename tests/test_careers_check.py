@@ -91,7 +91,7 @@ class WorkableRoles(CareersCase):
         self.assertNotIn("Listed on", role["direct_link_note"])
 
     def test_a_careers_page_on_another_job_board_without_the_role(self):
-        """Chooch, 2026-12-26: posted on Workable, while its careers page listed one other job on another board."""
+        """Posted on Workable, while the careers page lists one other job on another board."""
         role = job(url=WORKABLE)
         read = workable_site('<a href="https://www.careers-page.com/acme">See open jobs</a>',
                              **{"https://www.careers-page.com/acme": '<a href="/acme/job/L3RR845W">Sales Director</a>'})
