@@ -209,5 +209,71 @@ class ReportTests(_Files):
         atomic_write_json(tracker.STAGES_PATH, {})
 
 
+class NewTrackerTests(_Files):
+    """A tracker made by `notion-setup --tracker` must be one the report can read, whatever names the config uses."""
+
+    @staticmethod
+    def page(schema, n, **values):
+        """A Notion page of a database with `schema`, as the API returns it."""
+        def prop(name, spec):
+            [kind] = spec
+            value = values.get(name)
+            if kind in ("title", "rich_text"):
+                value = [{"plain_text": value}] if value else []
+            elif kind == "select":
+                value = {"name": value} if value else None
+            elif kind == "date":
+                value = {"start": value} if value else None
+            return {"type": kind, kind: value}
+        return {"id": str(n), "created_time": "2026-12-01T00:00:00.000Z",
+                "properties": {name: prop(name, spec) for name, spec in schema.items()}}
+
+    def read(self, pages):
+        class Reply:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"results": pages, "has_more": False}
+        with patch.object(tracker, "notion_post", return_value=Reply), patch.object(tracker, "notion_headers", return_value={}):
+            return tracker.read_applications("db")
+
+    def test_every_stage_offered_is_one_the_report_knows(self):
+        schema = tracker.database_schema()
+        offered = [o["name"] for o in schema["Stage"]["select"]["options"]]
+        self.assertEqual((offered[0], offered[1], offered[-1]), ("To apply", "Applied", "Withdrawn"))
+        self.assertEqual(len(offered), len(set(offered)))
+        rows = self.read([self.page(schema, i, Company=f"Company {i}", Role="Engineer", Stage=stage, Source="Cold apply")
+                          for i, stage in enumerate(offered)])
+        found = {r["stage"]: tracker.outcome(r, {}, TODAY) for r in rows}
+        self.assertEqual(found["Applied"], tracker.WAITING)
+        self.assertEqual({s for s, o in found.items() if o == tracker.INTERVIEW}, set(tracker.INTERVIEW_STAGES))
+        self.assertEqual({s for s, o in found.items() if o is None}, {"To apply", "Withdrawn"})
+        self.assertEqual((found["Rejected"], found["Ghosted"]), (tracker.REJECTED, tracker.NO_REPLY))
+
+    def test_it_uses_the_persons_own_names(self):
+        own = {**tracker._CFG, "interview_stages": ["Phone screen", "Offer"], "ignored_stages": []}
+        with patch.object(tracker, "PROPERTIES", {**tracker.PROPERTIES, "role": "Position"}), \
+                patch.object(tracker, "_CFG", own), patch.object(tracker, "INTERVIEW_STAGES", own["interview_stages"]):
+            schema = tracker.database_schema()
+            [row] = self.read([self.page(schema, 1, Company="Acme", Position="Designer", Stage="Phone screen")])
+        self.assertEqual([o["name"] for o in schema["Stage"]["select"]["options"]],
+                         ["Applied", "Phone screen", "Offer", "Rejected", "Ghosted"])
+        self.assertEqual((row["role"], row["stage"]), ("Designer", "Phone screen"))
+
+    def test_a_new_empty_tracker_gives_a_report_not_an_error(self):
+        out = io.StringIO()
+        with patch.object(outcomes, "TRACKER_DB_ID", "db"), patch.object(outcomes, "read_applications", return_value=self.read([])), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(outcomes.main([]), 0)
+        self.assertTrue(out.getvalue().strip())
+
+    def test_without_a_tracker_it_says_how_to_make_one(self):
+        err = io.StringIO()
+        with patch.object(outcomes, "TRACKER_DB_ID", ""), contextlib.redirect_stderr(err):
+            self.assertEqual(outcomes.main([]), 1)
+        self.assertIn("notion-setup --parent PAGE --tracker", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

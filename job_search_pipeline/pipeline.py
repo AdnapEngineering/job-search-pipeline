@@ -233,7 +233,8 @@ COMMANDS_HELP = """commands (before any flags):
   watch URL ...            check a company's own job board on every run; no URL lists them, --remove NAME stops
   sources [--runs N]       rows, matches and blocks per source over the last runs (default 14)
   outcomes [--since DATE]  which kinds of application led to interviews, from your Notion tracker
-  notion-setup             create the Notion database (--parent PAGE) or check the one you have (--check)
+  notion-setup             create the Notion database (--parent PAGE) or check the one you have (--check);
+                           with --tracker, create an application tracker for `outcomes`
 
 first-run and rescore accept the flags below too, e.g. `job-search rescore --min-score 70`."""
 

@@ -43,6 +43,8 @@ Without the optional `Originally Posted` column, the first page Notion refuses f
 
 **Roles at companies you already applied to.** Tick a row's optional `Applied` checkbox when you apply. On every run with Notion on, the pipeline reads the ticked rows and remembers their companies in `data/applied_companies.json`, so it still knows after you delete the row. A later role at one of those companies is still synced, but its `Why It Matches` starts with `[Applied at this company before]`, so you can check the earlier application first. When one name only starts with the other ("Hooli UXR" and "Hooli"), it may be a different employer, so the tag adds the name it matched: `(possible match: Hooli)`. Companies you applied to outside the pipeline can be listed in `companies.applied_companies`.
 
+To follow each application through its stages, and see which kinds lead to interviews, keep an [application tracker](usage.md#what-came-of-your-applications); `notion-setup --tracker` creates one.
+
 ## Obsidian
 
 Instead of (or as well as) Notion, the pipeline can write each new match as a note in an Obsidian vault. The vault is just a folder, so Obsidian doesn't need to be running, and the notes sync like any others (Obsidian Sync, iCloud, Syncthing, git).

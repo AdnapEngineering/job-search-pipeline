@@ -10,6 +10,7 @@ from unittest.mock import patch
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.outputs.notion as sync
+from job_search_pipeline import tracker
 from job_search_pipeline.commands import notion_setup
 
 PAGE = "0123456789abcdef0123456789abcdef"
@@ -186,6 +187,49 @@ class CreateTests(_Base):
         self.assertEqual(code, 1)
         self.assertIn("NOTION_TOKEN", out)
         self.post.assert_not_called()
+
+
+class TrackerTests(_Base):
+    """`--tracker` creates the application tracker `job-search outcomes` reads, for someone who has none."""
+
+    def test_it_is_created_and_saved_without_touching_the_jobs_database(self):
+        before = {"notion": {"database_id": "jobs-db", "summary_block_id": "callout"}, "outcomes": {"no_reply_days": 30}}
+        self.write_config(before)
+        self.reply(self.post, CREATED)
+        with patch.dict(os.environ, {"NOTION_DATABASE_ID": "env-db"}):
+            code, out = self.run_command("--parent", PAGE, "--tracker")
+        self.assertEqual(code, 0, out)
+        body = self.post.call_args.kwargs["json"]
+        self.assertEqual(body["title"][0]["text"]["content"], "Application Tracker")
+        self.assertEqual(body["properties"], tracker.database_schema())
+        self.assertEqual(self.read(), {**before, "outcomes": {"no_reply_days": 30, "tracker_database_id": NEW_DB}})
+        self.assertIn("job-search outcomes", out)
+        for about_the_jobs_database in ("NOTION_DATABASE_ID", "Callout", "jobs-db"):
+            self.assertNotIn(about_the_jobs_database, out)
+
+    def test_a_tracker_already_set_is_kept_without_save(self):
+        self.write_config({"outcomes": {"tracker_database_id": "my-tracker"}})
+        self.reply(self.post, CREATED)
+        code, out = self.run_command("--parent", PAGE, "--tracker")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read()["outcomes"]["tracker_database_id"], "my-tracker")
+        self.assertIn("already reads applications from my-tracker", out)
+        self.reply(self.post, CREATED)
+        self.assertEqual(self.run_command("--parent", PAGE, "--tracker", "--save")[0], 0)
+        self.assertEqual(self.read()["outcomes"]["tracker_database_id"], NEW_DB)
+
+    def test_without_a_config_it_names_the_setting_and_no_env_variable(self):
+        self.reply(self.post, CREATED)
+        code, out = self.run_command("--parent", PAGE, "--tracker")
+        self.assertEqual(code, 0)
+        self.assertIn("outcomes.tracker_database_id", out)
+        self.assertNotIn(".env", out)
+        self.assertFalse(os.path.exists(self.path))
+
+    def test_it_does_not_combine_with_check(self):
+        code, out = self.run_command("--check", "--tracker")
+        self.assertEqual(code, 2)
+        self.assertIn("job-search --check", out)
 
 
 class CheckTests(_Base):

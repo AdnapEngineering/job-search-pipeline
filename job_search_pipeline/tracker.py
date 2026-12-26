@@ -24,11 +24,25 @@ NO_REPLY_DAYS = int(_CFG["no_reply_days"])
 STAGES_PATH = os.path.join(os.path.dirname(get_path("source_stats")), "tracker_stages.json")
 MAX_PAGES = 50  # 5,000 rows
 
+APPLIED_STAGE = "Applied"  # sent, no answer yet: in none of the stage lists above
+
 INTERVIEW, REJECTED, NO_REPLY, WAITING = "interview", "rejected", "no reply", "waiting"
 
 
 class TrackerError(Exception):
     """The tracker can't be read, with what to do about it."""
+
+
+def database_schema():
+    """The `properties` of a new tracker (what `job-search notion-setup --tracker` creates), from the names and stages
+    `outcomes` in config.json uses, so the report can read it as it is."""
+    def select(names):
+        return {"select": {"options": [{"name": n} for n in dict.fromkeys(names)]}}
+    unsent, *withdrawn = _CFG["ignored_stages"] or [APPLIED_STAGE]  # "To apply" goes first, "Withdrawn" last
+    stages = [unsent, APPLIED_STAGE, *INTERVIEW_STAGES, *_CFG["rejected_stages"], *_CFG["no_reply_stages"], *withdrawn]
+    kinds = {"company": {"title": {}}, "role": {"rich_text": {}}, "stage": select(stages),
+             "source": select([*_CFG["cold_sources"], "Recruiter"]), "applied_on": {"date": {}}, "referral": {"checkbox": {}}}
+    return {PROPERTIES[key]: spec for key, spec in kinds.items()}
 
 
 def _value(prop):

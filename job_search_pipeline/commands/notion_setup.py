@@ -1,7 +1,8 @@
-"""Create the Notion database the sync writes to: `uv run job-search notion-setup --parent PAGE`.
+"""Create the Notion database the sync writes to: `uv run job-search notion-setup --parent PAGE`. With `--tracker`,
+create the application tracker that `job-search outcomes` reads instead.
 
 PAGE is the link or id of a Notion page shared with the integration. The database's properties come from
-outputs/notion.py, the names the sync uses. The new id is saved to config.json when none is set there yet;
+outputs/notion.py, the names the sync uses (the tracker's from tracker.py). The new id is saved to config.json when none is set there yet;
 replacing one takes --save. config.json is copied to config.json.bak first. `--check` compares the configured
 database with the same names and types, and changes nothing.
 """
@@ -9,11 +10,27 @@ import argparse
 import os
 import re
 import sys
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlparse
 
 from job_search_pipeline.commands.setup import config_path, save_config
 
-DATABASE_TITLE = "Job Prospects"
+
+class Target(NamedTuple):
+    """A database this command can create, and the setting that holds its id."""
+    title: str
+    section: str
+    key: str
+    in_use: str  # what the pipeline does with the one already set
+    env: str  # the variable that wins over the setting, if there is one
+
+    @property
+    def setting(self):
+        return f"{self.section}.{self.key}"
+
+
+PROSPECTS = Target("Job Prospects", "notion", "database_id", "already syncs to", "NOTION_DATABASE_ID")
+TRACKER = Target("Application Tracker", "outcomes", "tracker_database_id", "already reads applications from", "")
 # What Notion's own menus call each property type
 TYPE_LABELS = {"title": "Title", "rich_text": "Text", "url": "URL", "date": "Date", "checkbox": "Checkbox"}
 _ID_RE = re.compile(r"(?<![0-9a-f])([0-9a-f]{8})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{4})-?([0-9a-f]{12})$")
@@ -59,11 +76,18 @@ def _refusal(res, what, capability):
     return f"Error: Notion answered {res.status_code}: {_api_message(res)}"
 
 
-def _create_database(sync, page_id):
+def _schema(sync, target):
+    if target is TRACKER:
+        from job_search_pipeline.tracker import database_schema
+        return database_schema()
+    return sync.database_schema()
+
+
+def _create_database(sync, page_id, target):
     """(the new database, None) or (None, what went wrong and the fix)."""
     body = {"parent": {"type": "page_id", "page_id": page_id},
-            "title": [{"type": "text", "text": {"content": DATABASE_TITLE}}],
-            "properties": sync.database_schema()}
+            "title": [{"type": "text", "text": {"content": target.title}}],
+            "properties": _schema(sync, target)}
     try:
         res = sync.session.post(f"{sync.NOTION_API}/databases", headers=sync.notion_headers(), json=body,
                                  timeout=sync.REQUEST_TIMEOUT)
@@ -83,19 +107,19 @@ def _create_database(sync, page_id):
     return None, "Error: unexpected reply from Notion. Look at the page before trying again: the database may exist."
 
 
-def _save_database_id(path, new_id):
-    """Write notion.database_id, re-reading the config under the lock the sync takes to save its Callout id."""
+def _save_database_id(path, new_id, target):
+    """Write the target's setting, re-reading the config under the lock the sync takes to save its Callout id."""
     from job_search_pipeline.core.config import load_json
     from job_search_pipeline.core.locks import state_lock
     with state_lock():
         config = load_json(path)
         if not isinstance(config, dict):
             raise OSError("the file is no longer readable")
-        config["notion"] = {**(config.get("notion") or {}), "database_id": new_id}
+        config[target.section] = {**(config.get(target.section) or {}), target.key: new_id}
         return save_config(path, config)
 
 
-def _create(sync, page_id, save):
+def _create(sync, page_id, save, target):
     from job_search_pipeline.core.config import load_json
     path = config_path()
     has_config = os.path.exists(path)
@@ -105,31 +129,36 @@ def _create(sync, page_id, save):
     if save and not has_config:
         return _error(f"Error: no config at {path} to save to. Run `uv run job-search setup` first, or leave out "
                       "--save to only print the id. Nothing was created.")
-    notion = config.get("notion") or {}
-    old_id = notion.get("database_id")
+    settings = config.get(target.section) or {}
+    old_id = settings.get(target.key)
 
-    database, problem = _create_database(sync, page_id)
+    database, problem = _create_database(sync, page_id, target)
     if problem:
         return _error(problem)
     new_id = database["id"]
-    print(f"Created the Notion database \"{DATABASE_TITLE}\": {database.get('url') or ''}\nDatabase id: {new_id}")
+    print(f"Created the Notion database \"{target.title}\": {database.get('url') or ''}\nDatabase id: {new_id}")
 
     if not has_config:
-        print(f"\nNot saved: there is no config at {path} yet. Put this line in .env, or set notion.database_id "
-              f"once `uv run job-search setup` has made one:\n  NOTION_DATABASE_ID=\"{new_id}\"")
+        env_line = f"Put this line in .env, or set {target.setting}" if target.env else f"Set {target.setting} to the id"
+        print(f"\nNot saved: there is no config at {path} yet. {env_line} once `uv run job-search setup` has made one"
+              + (f":\n  {target.env}=\"{new_id}\"" if target.env else "."))
         return 0
     if old_id and not save:
-        print(f"\nNot saved: {path} already syncs to {old_id}. To switch, set notion.database_id to the new id "
+        print(f"\nNot saved: {path} {target.in_use} {old_id}. To switch, set {target.setting} to the new id "
               "there (running this again would create another database).")
         return 0
     try:
-        backup = _save_database_id(path, new_id)
+        backup = _save_database_id(path, new_id, target)
     except OSError as e:
-        return _error(f"Error: could not save the id to {path}: {e}\nSet notion.database_id to {new_id} yourself.")
+        return _error(f"Error: could not save the id to {path}: {e}\nSet {target.setting} to {new_id} yourself.")
     print(f"\nSaved to {path} (previous version in {os.path.basename(backup)}).")
     if old_id:
         print(f"It replaces {old_id}, which was left as it is in Notion.")
-    if notion.get("summary_block_id"):
+    if target is TRACKER:
+        print("Add a row for each application and keep its stage up to date. `uv run job-search outcomes` then shows "
+              "which kinds of application lead to interviews.")
+        return 0
+    if settings.get("summary_block_id"):
         print("Note: the run summary still goes to the old Callout. Set notion.summary_block_id to \"\" to get a "
               "new one below this database.")
     env_id = os.environ.get("NOTION_DATABASE_ID")
@@ -206,12 +235,17 @@ def _parse_args(argv):
     mode.add_argument("--check", action="store_true",
                       help="list the properties the configured database is missing or has with the wrong type, and "
                            "how to fix each; changes nothing and exits 1 if there are any")
+    parser.add_argument("--tracker", action="store_true",
+                        help="with --parent: create an application tracker for `job-search outcomes` instead, one row "
+                             "per application, with the property and stage names your config uses")
     parser.add_argument("--save", action="store_true",
-                        help="with --parent: save the new id even when config.json already has a "
-                             "notion.database_id (it is saved without this flag when there is none)")
+                        help="with --parent: save the new id even when config.json already has one "
+                             "(it is saved without this flag when there is none)")
     args = parser.parse_args(argv)
     if args.check and args.save:
         parser.error("--save only goes with --parent")
+    if args.check and args.tracker:
+        parser.error("--tracker only goes with --parent; `uv run job-search --check` checks the tracker you have")
     return parser, args
 
 
@@ -230,7 +264,7 @@ def main(argv=None):
     except RuntimeError:
         return _error("Error: no Notion token. Create an integration at notion.so/my-integrations and set "
                       "NOTION_TOKEN in .env.")
-    return _check(sync) if args.check else _create(sync, page_id, args.save)
+    return _check(sync) if args.check else _create(sync, page_id, args.save, TRACKER if args.tracker else PROSPECTS)
 
 
 if __name__ == "__main__":
