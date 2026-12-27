@@ -12,6 +12,7 @@ import json
 import logging
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import aiohttp
@@ -35,7 +36,12 @@ from job_search_pipeline.core.places import (
     US_STATES,
     is_location_count,
 )
-from job_search_pipeline.core.urls import is_aggregator_url, is_web_url, normalize_url
+from job_search_pipeline.core.urls import (
+    is_aggregator_url,
+    is_web_url,
+    normalize_url,
+    parse_url,
+)
 
 log = logging.getLogger("job_search_pipeline.sources.filter")
 
@@ -391,12 +397,21 @@ def link_ats_postings(jobs, ats_index):
     return linked
 
 
+def _may_list_more_places(job):
+    """True for a row dropped on its location that passes every other filter, when its own board can list more places.
+    The feed gives only the first: "San Francisco" for an Ashby role open in "San Francisco; Remote (US)"."""
+    return ('ashbyhq.com' in parse_url(job['url']).netloc.lower() and is_valid_title(job.get('title', ''))
+            and is_valid_salary(job))
+
+
 def _filter_chunk(data):
     jobs = json.loads(gzip.decompress(data))
-    kept, index_rows, dropped = [], [], Counter()
+    kept, index_rows, dropped, unplaced = [], [], Counter(), []
     for j in jobs:
         try:
             reason, index_row = filter_reason(j), _ats_index_row(j)
+            if reason == "location" and _may_list_more_places(j):
+                unplaced.append(j)
         except (AttributeError, TypeError, ValueError):  # one odd row must not cost the chunk's other ~20k
             dropped["malformed"] += 1
             continue
@@ -408,7 +423,7 @@ def _filter_chunk(data):
             dropped[reason] += 1
     if dropped["malformed"] * 2 > len(jobs):  # not an odd row: the feed's format has changed
         raise ValueError(f"{dropped['malformed']} of {len(jobs)} rows could not be read")
-    return len(jobs), kept, index_rows, dropped
+    return len(jobs), kept, index_rows, dropped, unplaced
 
 
 async def _download(session, url):
@@ -425,13 +440,65 @@ async def _download(session, url):
 
 async def fetch_chunk(session, semaphore, url):
     """Download one gzipped chunk and return (rows fetched, rows that pass filters, ATS index rows,
-    Counter of drop reasons), or None when the download fails, so the full feed is never held in memory at once."""
+    Counter of drop reasons, rows to judge again on every place they list), or None when the download fails, so the
+    full feed is never held in memory at once."""
     async with semaphore:
         try:
             return await asyncio.to_thread(_filter_chunk, await _download(session, url))
         except Exception as e:
             log_failure(log, f"Failed to fetch {url}", e)
             return None
+
+
+def _places_fit(job):
+    """True when a board row's places say it is open to someone at home. The board's remote flag alone doesn't: with
+    "Santiago" beside it, the role is remote within Chile, and no list of foreign cities is complete."""
+    loc = (job['location'] or '').lower()
+    in_the_us = names_home_country('united states') and _US_STATE_RE.search(loc)  # home only when searching from there
+    return is_valid_location(loc) or bool(names_home_country(loc) or in_the_us)
+
+
+BOARD_FAILURES_IN_A_ROW = 5  # then the boards' API is taken to be down
+
+
+def recover_by_location(rows):
+    """The `rows` (see _may_list_more_places) that pass the filters once their location is every place the company's own
+    board lists for them. Each board is read once; one that can't be read leaves its rows dropped, and after
+    BOARD_FAILURES_IN_A_ROW the rest are not tried, since a wide search can ask over a thousand."""
+    # Imported lazily: the watchlist imports this module
+    from job_search_pipeline.sources.watchlist import (
+        CONCURRENCY,
+        board_jobs,
+        find_boards,
+    )
+
+    by_board = {}
+    for job in rows:
+        for board in find_boards(job['url'])[:1]:
+            by_board.setdefault(board, []).append(job)
+
+    failed_in_a_row = 0
+
+    def recover(board):
+        nonlocal failed_in_a_row
+        if failed_in_a_row >= BOARD_FAILURES_IN_A_ROW:
+            return []
+        try:
+            roles = {str(r['id']).lower(): r for r in board_jobs(*board)}
+            failed_in_a_row = 0
+            placed = [{**job, 'location': role['location'], 'remote': role['remote']} for job in by_board[board]
+                      for part in parse_url(job['url']).path.lower().split('/') if (role := roles.get(part))]
+            return [job for job in placed if _places_fit(job) and filter_reason(job) is None]
+        except Exception as e:  # one unreadable board must not cost the run the others, or the feed
+            log_failure(log, f"Could not read every location on {board[1]}'s board", e)
+            failed_in_a_row += 1
+            return []
+
+    with ThreadPoolExecutor(CONCURRENCY) as pool:
+        recovered = [job for found in pool.map(recover, by_board) for job in found]
+    if failed_in_a_row >= BOARD_FAILURES_IN_A_ROW:
+        log.warning(f"Reading every location: {failed_in_a_row} company boards failed in a row, giving up until the next snapshot")
+    return recovered
 
 
 def prefer_ats_postings(jobs):
@@ -504,10 +571,17 @@ async def fetch_github_feed(stats):
     fetched = sum(r[0] for r in results)
     print(f"  Feed rows: {fetched:,}" + (f" ({failed_chunks} chunks failed)" if failed_chunks else ""))
 
-    filtered = [job for _, kept, _, _ in results for job in kept]
-    ats_index = build_ats_index(row for _, _, rows, _ in results for row in rows)
-    dropped = sum((d for _, _, _, d in results), Counter())
+    filtered = [job for _, kept, _, _, _ in results for job in kept]
+    dropped = sum((d for _, _, _, d, _ in results), Counter())
     print(f"  Passed feed filters: {len(filtered):,}")
+    recovered = await asyncio.to_thread(recover_by_location, [job for *_, unplaced in results for job in unplaced])
+    if recovered:
+        print(f"  Recovered {len(recovered)} role(s) from their full location list")
+        filtered += recovered
+        dropped["location"] -= len(recovered)
+    # The recovered rows as well: on its first place alone, a role may have looked abroad and been left out
+    ats_index = build_ats_index([row for _, _, rows, _, _ in results for row in rows]
+                                + [row for job in recovered if (row := _ats_index_row(job))])
     stats["github_feed"] = {
         "fetched": fetched,
         "kept": len(filtered),
