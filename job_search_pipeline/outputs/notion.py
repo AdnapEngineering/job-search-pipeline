@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import requests
 
+from job_search_pipeline.core import passed_over
 from job_search_pipeline.core.blocklist import (
     BLOCKLIST_PATH,
     also_open_text,
@@ -28,6 +29,7 @@ from job_search_pipeline.core.config import (
     load_state,
 )
 from job_search_pipeline.core.errors import OutputFailed
+from job_search_pipeline.core.http import log_failure
 from job_search_pipeline.core.locks import state_lock
 from job_search_pipeline.core.log import setup_logging
 from job_search_pipeline.core.urls import normalize_url
@@ -210,40 +212,74 @@ def _pending_key(job, pending):
 
 
 APPLIED_PROPERTY = "Applied"
-APPLIED_QUERY_PAGES = 20  # 100 rows a page
+NOT_A_MATCH_PROPERTY = "Not a Match"
+MISMATCH_REASON_PROPERTY = "Mismatch Reason"
+# Optional columns the person fills in and the sync only reads
+READ_PROPERTIES = {APPLIED_PROPERTY: "checkbox", NOT_A_MATCH_PROPERTY: "checkbox", MISMATCH_REASON_PROPERTY: "rich_text"}
+TICKED_QUERY_PAGES = 20  # 100 rows a page
 
 
 def database_schema() -> dict:
     """The `properties` of a new Job Prospects database (what `job-search notion-setup` creates), built from
     the names the sync writes and reads, so the two cannot drift apart."""
-    kinds = {**NOTION_PROPERTIES, **OPTIONAL_NOTION_PROPERTIES, APPLIED_PROPERTY: "checkbox"}
+    kinds = {**NOTION_PROPERTIES, **OPTIONAL_NOTION_PROPERTIES, **READ_PROPERTIES}
     return {name: {kind: {}} for name, kind in kinds.items()}
 
 
-def harvest_applied_companies(database_id, headers):
-    """Record the companies of rows ticked in the database's optional "Applied" checkbox, so a later role at
-    one of them is tagged even after its row is deleted. Returns how many companies were new. A database without
-    that checkbox (Notion answers 400) records nothing; an error part way keeps the pages read so far."""
-    names, cursor = [], None
+def _ticked_pages(database_id, checkbox, headers):
+    """The database's pages with `checkbox` ticked. A database without that checkbox (Notion answers 400) gives none;
+    an error part way keeps the pages read so far."""
+    pages, cursor = [], None
     try:
-        for _ in range(APPLIED_QUERY_PAGES):
-            body = {"filter": {"property": APPLIED_PROPERTY, "checkbox": {"equals": True}}, "page_size": 100,
+        for _ in range(TICKED_QUERY_PAGES):
+            body = {"filter": {"property": checkbox, "checkbox": {"equals": True}}, "page_size": 100,
                     **({"start_cursor": cursor} if cursor else {})}
             res = notion_post(f"databases/{database_id}/query", body, headers)
             if res.status_code != 200:
                 break
             data = res.json()
-            for page in data.get("results") or []:
-                title = ((page.get("properties") or {}).get("Company & Stage") or {}).get("title") or []
-                name = "".join(t.get("plain_text") or (t.get("text") or {}).get("content") or "" for t in title)
-                if name.strip():
-                    names.append(name.strip())
+            pages += data.get("results") or []
             cursor = data.get("next_cursor")
             if not data.get("has_more") or not cursor:
                 break
     except (requests.RequestException, ValueError) as e:
-        log.warning(f"Could not read every Applied row from Notion: {e}")
+        log.warning(f"Could not read every {checkbox} row from Notion: {e}")
+    return pages
+
+
+def _page_text(page, name):
+    """The text of a page's title or text property, or ''."""
+    prop = (page.get("properties") or {}).get(name) or {}
+    parts = prop.get("title") or prop.get("rich_text") or []
+    return "".join(t.get("plain_text") or (t.get("text") or {}).get("content") or "" for t in parts).strip()
+
+
+def harvest_applied_companies(database_id, headers):
+    """Record the companies of rows ticked in the database's optional "Applied" checkbox, so a later role at
+    one of them is tagged even after its row is deleted. Returns how many companies were new."""
+    names = [_page_text(page, "Company & Stage") for page in _ticked_pages(database_id, APPLIED_PROPERTY, headers)]
+    names = [n for n in names if n]
     return record_applied_companies(names) if names else 0
+
+
+def harvest_not_a_match(database_id, headers):
+    """Save the rows ticked in the database's optional "Not a Match" checkbox and their "Mismatch Reason", so both
+    outlive the row. Returns how many were new or have a new reason. Only a report reads them, so a problem here is
+    logged and never costs the sync."""
+    try:
+        rows = []
+        for page in _ticked_pages(database_id, NOT_A_MATCH_PROPERTY, headers):
+            props = page.get("properties") or {}
+            rows.append({"id": page["id"], "company": _page_text(page, "Company & Stage"),
+                         "title": _page_text(page, "Role Title & Compensation"),
+                         "url": (props.get("Link") or {}).get("url") or "",
+                         "score": passed_over.score_of(_page_text(page, "Match %")),
+                         "reason": _page_text(page, MISMATCH_REASON_PROPERTY),
+                         "found": (((props.get("Date Posted") or {}).get("date") or {}).get("start") or "")[:10]})
+        return passed_over.remember(rows) if rows else 0
+    except Exception as e:
+        log_failure(log, "Could not save the Not a Match rows", e)
+        return 0
 
 
 SINK = "notion"
@@ -284,6 +320,8 @@ def sync_jobs_to_notion(evaluated_jobs, database_id=DEFAULT_DB_ID, min_score=75,
     # Even with nothing to sync: a row ticked today may be deleted before the next run that has something
     if harvest_applied_companies(database_id, headers):
         print("Recorded the companies of newly ticked Applied rows.")
+    if noted := harvest_not_a_match(database_id, headers):
+        print(f"Saved {noted} Not a Match row(s) and their reasons.")
     candidates = select_new_matches(evaluated_jobs, min_score, sink=SINK)
     print(f"Found {len(candidates)} jobs eligible for Notion sync (Score >= {min_score}%, not blocked).")
     if not candidates:

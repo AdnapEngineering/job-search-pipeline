@@ -7,12 +7,13 @@ import argparse
 import difflib
 import re
 import sys
+import textwrap
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime
 
-from job_search_pipeline.core import synced_roles
+from job_search_pipeline.core import passed_over, synced_roles
 from job_search_pipeline.core.blocklist import company_key, company_match, role_key
-from job_search_pipeline.core.config import CFG
+from job_search_pipeline.core.config import CFG, display_path
 from job_search_pipeline.core.posting_age import days_open
 from job_search_pipeline.core.source_history import SOURCE_LABELS
 from job_search_pipeline.rules.scoring import role_group
@@ -36,6 +37,7 @@ COLD_SOURCES = set(CFG["outcomes"]["cold_sources"] or [])
 MIN_GROUP = int(CFG["outcomes"]["min_group"])
 MATCH_WINDOW_DAYS = 90  # a role sent longer ago than this is not what was applied to
 SAME_TITLE = 0.8  # on 85 real pairs, the different roles at one company all fell below this
+REASONS_SHOWN = 10
 OTHER, UNKNOWN = "Other titles", "Not recorded"
 _SOURCE_LABEL = dict(SOURCE_LABELS)
 
@@ -109,11 +111,40 @@ def table(title, groups, order=()):
                   for r in [cols, *rows])]
 
 
-def report(applications, stages, synced, today):
+def _score_step(score):
+    """The five points a Match % falls in ("75-79%"): the AI's grades move it in steps of about 8, so 75% and 83% are
+    different verdicts that one wider band would merge."""
+    low = score // 5 * 5
+    return "100%" if low >= 100 else f"{low}-{low + 4}%"
+
+
+def not_a_match_lines(rows, applied_scores=None):
+    """The roles turned down, by Match %, and the latest reasons; with `applied_scores`, beside the ones applied to."""
+    ticked = Counter(_score_step(r["score"]) for r in rows if r.get("score") is not None)
+    applied = Counter(_score_step(s) for s in applied_scores or () if s is not None)
+    lines = ["", f"What you turned down ({len(rows)} role{'' if len(rows) == 1 else 's'})"]
+    if ticked:
+        both = applied_scores is not None
+        lines += ["", f"{'Match %':<10}  Turned down" + ("  Applied to" if both else "")]
+        lines += [f"{step:<10}  {ticked[step]:>11}" + (f"  {applied[step]:>10}" if both else "")
+                  for step in sorted(ticked | applied, key=lambda s: int(re.match(r"\d+", s)[0]), reverse=True)]
+        lines += ["", "Applied to counts only roles the pipeline sent you."] if both else []
+    if reasons := [r for r in rows if r.get("reason")]:
+        reasons.sort(key=lambda r: (r.get("on") or "", r.get("found") or ""), reverse=True)
+        lines += ["", "Latest reasons:"]
+        for r in reasons[:REASONS_SHOWN]:
+            score = f" ({r['score']}%)" if r.get("score") is not None else ""
+            lines.append(f"  {r.get('company') or r.get('url') or 'Unknown'}{score}: {textwrap.shorten(r['reason'], 160, placeholder='...')}")
+        if len(reasons) > REASONS_SHOWN:
+            lines.append(f"  and {len(reasons) - REASONS_SHOWN} more in {display_path(passed_over.PASSED_OVER_PATH)}")
+    return lines
+
+
+def report(applications, stages, synced, today, turned_down=()):
     """The report text."""
     results = [(a, o) for a in applications if (o := outcome(a, stages, today))]
     if not results:
-        return "No applications to count yet."
+        return "\n".join(["No applications to count yet.", *(not_a_match_lines(turned_down) if turned_down else ())])
     by_source = defaultdict(list)
     for a, o in results:
         by_source[a["source"] or UNKNOWN].append(o)
@@ -154,6 +185,8 @@ def report(applications, stages, synced, today):
                 lines += table(name, groups[name], order)
         if len({r.get("scoring") for r in sent}) > 1:
             lines += ["", "Match % comes from more than one version of the scoring, so its bands don't compare exactly."]
+    if turned_down:
+        lines += not_a_match_lines(turned_down, [r.get("score") for r in sent])
     reached = [f"{a['company']} ({furthest_stage(a, stages)})" for a, o in results if o == INTERVIEW]
     lines += ["", f"Interviews: {', '.join(reached) or 'none yet'}.",
               (f"Rate is interviews out of decided applications, shown from {MIN_GROUP} decided. Below that, one answer "
@@ -179,7 +212,12 @@ def main(argv):
         args = parse_args(argv)
     except SystemExit as e:  # argparse already printed the usage
         return 2 if e.code else 0
+    turned_down = list(passed_over.load().values())
+    since = args.since.isoformat() if args.since else ""
+    turned_down = [r for r in turned_down if (r.get("found") or r.get("on") or "") >= since]
     if not TRACKER_DB_ID:
+        if turned_down and not args.reached:
+            print("\n".join(not_a_match_lines(turned_down)[1:]) + "\n")
         print("No application tracker is set up. Create one in Notion with `uv run job-search notion-setup --parent PAGE "
               "--tracker`, or set outcomes.tracker_database_id in config.json to the ID of one you have. See docs/usage.md.",
               file=sys.stderr)
@@ -193,7 +231,6 @@ def main(argv):
         print(f"Outcomes: {e}", file=sys.stderr)
         return 1
     remember_stages(applications)
-    if args.since:
-        applications = [a for a in applications if a["applied_on"] >= args.since.isoformat()]
-    print(report(applications, load_stages(), synced_roles.load(), datetime.now(UTC).date().isoformat()))
+    applications = [a for a in applications if a["applied_on"] >= since]
+    print(report(applications, load_stages(), synced_roles.load(), datetime.now(UTC).date().isoformat(), turned_down))
     return 0

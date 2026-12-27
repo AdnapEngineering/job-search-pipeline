@@ -32,6 +32,8 @@ Notion is optional (see [Obsidian](#obsidian) and [other platforms](#without-not
 | `Date Posted` | Date |
 | `Originally Posted` | Date (optional) |
 | `Applied` | Checkbox (optional) |
+| `Not a Match` | Checkbox (optional) |
+| `Mismatch Reason` | Text (optional) |
 
 The first run also adds a run-summary Callout below the database on its parent page, and remembers it in `notion.summary_block_id`. Later runs update it in place. If you delete it, the next run adds a new one; a temporary Notion error just skips that run's update, so it never leaves a stale second Callout.
 
@@ -42,6 +44,8 @@ Without the optional `Originally Posted` column, the first page Notion refuses f
 **When Notion doesn't confirm a page.** After a timeout, a dropped connection or a server error (5xx), the page may or may not exist. The role is noted in `data/notion_pending.json`, and the next run searches the database for its `Link` before creating anything. If the page is there, the role counts as synced; if not, the page is created; if the search fails, the role waits for another run. After 7 days without an answer the page is created without the search. Keep the `Link` column as the pipeline wrote it, since the search needs an exact match.
 
 **Roles at companies you already applied to.** Tick a row's optional `Applied` checkbox when you apply. On every run with Notion on, the pipeline reads the ticked rows and remembers their companies in `data/applied_companies.json`, so it still knows after you delete the row. A later role at one of those companies is still synced, but its `Why It Matches` starts with `[Applied at this company before]`, so you can check the earlier application first. When one name only starts with the other ("Hooli UXR" and "Hooli"), it may be a different employer, so the tag adds the name it matched: `(possible match: Hooli)`. Companies you applied to outside the pipeline can be listed in `companies.applied_companies`.
+
+**Roles you turn down.** Tick a row's optional `Not a Match` checkbox, and say why in `Mismatch Reason` if you like. Every run with Notion on saves the ticked rows and reasons in `data/not_a_match.json`, so you can delete the row afterwards. A reason you add or change later is picked up while the row is still there. [`job-search outcomes`](usage.md#what-came-of-your-applications) shows them beside the roles you applied to. They change no score and drop no role, and unticking a row doesn't remove a saved one. [Obsidian](#obsidian) notes have the same two fields, and [`job-search dismiss`](#html-digest) does this for any output.
 
 To follow each application through its stages, and see which kinds lead to interviews, keep an [application tracker](usage.md#what-came-of-your-applications); `notion-setup --tracker` creates one.
 
@@ -76,6 +80,8 @@ date_added: 2026-11-16
 originally_posted: 2026-11-12
 status: Prospect
 applied: false
+not_a_match: false
+mismatch_reason: ""
 tags:
   - job-prospect
 ---
@@ -88,6 +94,8 @@ APPLY: Strong skill alignment (keyword score 85%)
 Change `status` or add your own notes freely: an existing note is never overwritten.
 
 **Roles at companies you already applied to.** Tick a note's `applied` property (Obsidian shows it as a checkbox), or set `status` to `Applied`. Every run with Obsidian on reads the notes in the folder and its subfolders and remembers those companies, just as it does for [ticked Notion rows](#notion), so a later role there starts with `[Applied at this company before]` even after you delete the note. Notes written before this property existed can use `status`.
+
+**Roles you turn down.** Tick a note's `not_a_match` property, and say why in `mismatch_reason` if you like. It works just as in [Notion](#notion): both are saved in `data/not_a_match.json`, and the note can go. Add the two properties yourself to a note written before they existed.
 
 To get a table like the Notion database, create a Base (or a Dataview `TABLE company, role, match, status FROM #job-prospect SORT match DESC`). Each run also rewrites `<folder>/Job Search Run Summary.md` with the same counts, top matches and recent runs as the Notion Callout (`--no-obsidian-log` skips it).
 
@@ -159,11 +167,12 @@ It lists matches in three groups: **New this run**, **Still open** (seen before 
 
 ```bash
 uv run job-search dismiss 'URL' ['URL' ...]          # never show these roles (or their reposts) again
-uv run job-search applied 'URL' ['URL' ...]          # the same, and remember the company as applied to
+uv run job-search dismiss 'URL' --reason 'Asks for Go'  # the same, and save why it didn't fit
+uv run job-search applied 'URL' ['URL' ...]          # the same as dismiss, and remember the company as applied to
 uv run job-search dismiss --undo 'URL'               # let a role come back (applied --undo also forgets the company)
 ```
 
-Both add the role's URL and its `company|title` and description keys to the blocklists, so every later run and every output skips it, and save the choice in the match store, so the digest shows it in every browser. A company marked applied tags its later roles: "Applied at … before" on the digest card, and `[Applied at this company before]` in Notion, Obsidian and the `.txt` export. Each command works on any posting URL from the digest, Notion or Obsidian; one that isn't among recent matches is blocked by URL only. The matches behind the page are kept in `paths.digest_store` (`data/digest_matches.json`), so the page keeps matches from earlier runs even though each run only finds new ones.
+Both add the role's URL and its `company|title` and description keys to the blocklists, so every later run and every output skips it, and save the choice in the match store, so the digest shows it in every browser. A dismissed role is also saved as turned down for [`job-search outcomes`](usage.md#what-came-of-your-applications), with your `--reason` if you give one. A company marked applied tags its later roles: "Applied at … before" on the digest card, and `[Applied at this company before]` in Notion, Obsidian and the `.txt` export. Each command works on any posting URL from the digest, Notion or Obsidian; one that isn't among recent matches is blocked by URL only. The matches behind the page are kept in `paths.digest_store` (`data/digest_matches.json`), so the page keeps matches from earlier runs even though each run only finds new ones.
 
 To open the page from your phone, serve the folder (for example `python3 -m http.server -d data 8080` on your home network, or any static host) and set `html_digest.url` to its address. The push notification then opens the digest when tapped; without a `url`, the notification shows the file path.
 

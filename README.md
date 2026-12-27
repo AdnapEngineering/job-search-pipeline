@@ -63,10 +63,10 @@ Getting only a few matches is common the first time. The run shows which rules d
 | `./run_job_search.sh`               | A full run, with the AI review and every output you've set up                         |
 | `uv run job-search rescore`         | Scores the postings you already have again, in seconds, after a change to your skills |
 | `uv run job-search --explain 'URL'` | Shows why a posting was dropped or scored as it was                                   |
-| `uv run job-search dismiss 'URL'`   | Never shows a role or its reposts again                                               |
+| `uv run job-search dismiss 'URL'`   | Never shows a role or its reposts again; add `--reason` to note why                   |
 | `uv run job-search watch 'URL'`     | Checks a company's own job board on every run                                         |
 | `uv run job-search sources`         | Shows what each source has brought in, and which to drop                              |
-| `uv run job-search outcomes`        | Shows which kinds of application led to interviews                                    |
+| `uv run job-search outcomes`        | Shows which kinds of application led to interviews, and what you turned down          |
 
 [Usage](docs/usage.md) has the rest.
 

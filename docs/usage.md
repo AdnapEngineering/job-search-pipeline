@@ -11,7 +11,7 @@ A command goes first, before any flags (`uv run job-search --help` lists them to
 | `first-run` | A search of the last 30 days with Notion, the AI review and the push notification off: `--no-notion --no-llm-review --no-notify --lookback-days 30`. |
 | `rescore` | Re-score the postings already fetched, in seconds, after a skills or scoring edit: `--skip-fetch --skip-scrape --no-notion --no-llm-review --no-notify`. |
 | `notion-setup --parent PAGE` | Create the Notion database on a page shared with your integration and save its ID (`--save` replaces one already set); `--tracker` creates an application tracker for `outcomes` instead; `notion-setup --check` lists what an existing database is missing. See [Notion](outputs.md#notion). |
-| `dismiss URL ...` | Never show these roles, or their reposts, again; `--undo` lets them back. See [HTML digest](outputs.md#html-digest). |
+| `dismiss URL ...` | Never show these roles, or their reposts, again; `--reason TEXT` saves why they didn't fit; `--undo` lets them back. See [HTML digest](outputs.md#html-digest). |
 | `applied URL ...` | The same as `dismiss`, and remember each company as applied to; `--undo` reverses both. |
 | `watch URL ...` | Check a company's own job board (Ashby, Greenhouse, Lever or Workday) on every run; with no URL, list the watched companies; `--remove NAME` stops. See [Company watchlist](data-sources.md#company-watchlist). |
 | `sources [--runs N]` | What each source brought over the last N runs (default 14): rows, rows kept, matches, matches at your score bar, APPLY verdicts, and runs it was blocked or cooling down, with a note on any source that returns nothing, is nearly always blocked, or brings rows but no matches. Read from `data/source_history.json`, which every run that fetches adds to. |
@@ -119,6 +119,7 @@ It counts interviews, rejections and applications without a reply after `no_repl
 
 - **The tracker is only read, never changed.** With Notion on, every run also notes each application's interview stage in `data/tracker_stages.json`, so a later "Rejected" doesn't hide that you got a screen. For one that was rejected before you set this up, note it yourself: `uv run job-search outcomes --reached "Acme" "Phone screen"` (add `--role "growth"` when the company has several rows).
 - **Roles sent** are recorded from now on in `data/synced_roles.jsonl` with their scores, grades, posting date, source and text, whether or not you use a tracker. An application is matched to one by company and title, so one you found elsewhere is only counted in the first tables.
+- **Roles you turned down** (ticked as not a match in [Notion](outputs.md#notion) or [Obsidian](outputs.md#obsidian), or [dismissed](outputs.md#html-digest)) are counted by Match %, beside the roles from the pipeline that you applied to, with your latest reasons. If most of what you turn down sits just above `min_sync_score`, a higher cutoff may save you time. This part works without an application tracker.
 - `cold_sources` names the values of the source property that mean you applied without a contact. The breakdowns after the first use only those, because someone who was contacted by a recruiter has already passed the first step.
 
 ## Tuning the rules against past reviews

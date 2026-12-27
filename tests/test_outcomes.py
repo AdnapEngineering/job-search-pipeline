@@ -10,7 +10,7 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 import job_search_pipeline.pipeline as run_pipeline
 from job_search_pipeline import tracker
 from job_search_pipeline.commands import outcomes
-from job_search_pipeline.core import synced_roles
+from job_search_pipeline.core import passed_over, synced_roles
 from job_search_pipeline.core.config import atomic_write_json
 
 TODAY = "2026-12-14"
@@ -22,7 +22,7 @@ class _Files(unittest.TestCase):
         self.clear()
 
     def clear(self):
-        for path in (synced_roles.SYNCED_ROLES_PATH, tracker.STAGES_PATH):
+        for path in (synced_roles.SYNCED_ROLES_PATH, tracker.STAGES_PATH, passed_over.PASSED_OVER_PATH):
             if os.path.exists(path):
                 os.remove(path)
 
@@ -183,6 +183,23 @@ class ReportTests(_Files):
         self.assertIn("The 1 of those 1 that the pipeline sent you", text)
         self.assertNotIn("Priority signals", text)
 
+    def test_what_was_turned_down_is_shown_by_match_beside_what_was_applied_to(self):
+        def row(n, score, reason, on="2026-12-10"):
+            return {"company": f"Co {n}", "score": score, "reason": reason, "on": on}
+        rows = [row(1, 75, "Asks for Go"), row(2, 79, ""), row(3, 83, "Hybrid", on="2026-12-12"), row(4, None, "Closed " * 60)]
+        text = "\n".join(outcomes.not_a_match_lines(rows, [75, 92, 100, None]))
+        self.assertIn("What you turned down (4 roles)", text)
+        table = [line.split() for line in text.splitlines() if "%  " in line and line[0].isdigit()]
+        self.assertEqual(table, [["100%", "0", "1"], ["90-94%", "0", "1"], ["80-84%", "1", "0"], ["75-79%", "2", "1"]])
+        self.assertLess(text.index("Co 3 (83%): Hybrid"), text.index("Co 1 (75%): Asks for Go"))  # the latest first
+        self.assertNotIn("Co 2", text)
+        self.assertLess(max(map(len, text.splitlines())), 200)
+
+    def test_only_the_latest_reasons_are_listed(self):
+        rows = [{"company": f"Co {n}", "score": 75, "reason": "No", "on": "2026-12-10"} for n in range(12)]
+        self.assertIn("https://a.example/1: No", "\n".join(outcomes.not_a_match_lines([{"url": "https://a.example/1", "reason": "No"}])))
+        self.assertIn("and 2 more in ", "\n".join(outcomes.not_a_match_lines(rows, [])))
+
     def test_reached_notes_one_clear_row(self):
         rows = [app("Acme", "Rejected", "Growth Engineer — measured on growth"), app("Acme", "Ghosted", "Frontend Engineer; growth org")]
         self.assertIn("Growth Engineer, reached Technical screen", outcomes.note_reached(rows, "ACME", "Technical screen", "growth"))
@@ -203,6 +220,15 @@ class ReportTests(_Files):
         self.assertIn("2 applications", self.run_main(return_value=rows)[1])
         self.assertIn("1 applications", self.run_main("--since", "2026-11-01", return_value=rows)[1])
         self.assertIn("tracker_database_id", self.run_main(db="", return_value=rows)[2])
+        self.assertNotIn("turned down", self.run_main(return_value=rows)[1])
+        passed_over.remember([{"id": "a", "company": "Early", "score": 75, "reason": "Go", "found": "2026-10-05"},
+                              {"id": "b", "company": "Later", "score": 75, "reason": "Hybrid", "found": "2026-11-05"}])
+        self.assertIn("Early (75%): Go", self.run_main(return_value=rows)[1])
+        since = self.run_main("--since", "2026-11-01", return_value=rows)[1]
+        self.assertEqual(("Early" in since, "Later (75%): Hybrid" in since), (False, True))
+        code, out, err = self.run_main(db="")  # someone without a Notion tracker still sees what they turned down
+        self.assertEqual((code, "Early (75%): Go" in out, "Applied to" in out, "tracker_database_id" in err), (1, True, False, True))
+        self.assertIn("Early (75%): Go", self.run_main(return_value=[])[1])
         code, _, err = self.run_main(side_effect=tracker.TrackerError("share the tracker"))
         self.assertEqual((code, "share the tracker" in err), (1, True))
         self.assertEqual(self.run_main("--since", "soon", return_value=rows)[0], 2)

@@ -6,7 +6,7 @@ import unittest
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 from job_search_pipeline.commands import marks
-from job_search_pipeline.core import blocklist
+from job_search_pipeline.core import blocklist, passed_over
 from job_search_pipeline.core.config import atomic_write_json, load_json
 from job_search_pipeline.outputs import html_digest
 
@@ -23,6 +23,8 @@ class MarkCommandTests(unittest.TestCase):
         atomic_write_json(blocklist.APPLIED_COMPANIES_PATH, {})
         atomic_write_json(html_digest.DIGEST_STORE_PATH, {URL: dict(RECORD)})
         atomic_write_json(marks.ENRICHED_JOBS, [])
+        atomic_write_json(passed_over.PASSED_OVER_PATH, {})
+        self.addCleanup(atomic_write_json, passed_over.PASSED_OVER_PATH, {})
 
     def run_cmd(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -47,6 +49,26 @@ class MarkCommandTests(unittest.TestCase):
         self.assertEqual(blocklist.load_applied_companies(), {"acme": "Acme"})
         self.assertEqual(self.store_record()["status"], "applied")
         self.assertIn(URL, blocklist.load_blocklist())
+
+    def test_a_dismissed_role_is_saved_as_turned_down_with_its_reason(self):
+        self.run_cmd("dismiss", URL)
+        [row] = passed_over.load().values()
+        self.assertEqual({k: v for k, v in row.items() if k != "on"}, {
+            "company": "Acme", "title": "Frontend Engineer", "url": URL, "score": 88, "reason": "", "found": "2026-11-01"})
+        self.assertEqual(self.run_cmd("dismiss", URL, "--reason", "Asks for Go")[0], 0)
+        self.assertEqual(passed_over.load()[URL]["reason"], "Asks for Go")
+        # The same role ticked in Notion or Obsidian is not counted twice
+        passed_over.remember([{"id": "p1", "url": URL + "?utm_source=x", "reason": "Asks for Go", "score": 88}])
+        self.assertEqual(len(passed_over.load()), 1)
+        self.assertEqual(self.run_cmd("dismiss", "--undo", URL)[0], 0)
+        self.assertEqual(passed_over.load(), {})
+
+    def test_a_reason_goes_only_with_dismiss(self):
+        self.assertEqual(self.run_cmd("applied", URL, "--reason", "x")[0], 2)
+        self.assertEqual(self.run_cmd("dismiss", "--undo", URL, "--reason", "x")[0], 2)
+        self.run_cmd("applied", URL)
+        self.run_cmd("dismiss", "https://example.com/unknown")  # nothing is known about it
+        self.assertEqual(passed_over.load(), {})
 
     def test_undo_lets_the_role_come_back(self):
         self.run_cmd("applied", URL)
