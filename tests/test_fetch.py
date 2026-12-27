@@ -457,7 +457,7 @@ class OddDataTests(unittest.TestCase):
     def test_an_unreadable_feed_row_is_counted_and_skipped(self):
         for odd in (None, {**self.ROW, "company": 5}):
             with self.subTest(odd=odd):
-                fetched, kept, index_rows, dropped = self.chunk(self.ROW, odd, self.ROW)
+                fetched, kept, index_rows, dropped, _ = self.chunk(self.ROW, odd, self.ROW)
                 self.assertEqual((fetched, len(kept), dropped["malformed"]), (3, 2, 1))
                 self.assertEqual(len(index_rows), 2)
         self.assertIn("malformed", ff.PREFILTER_RULES)  # so the summary can name it
@@ -535,6 +535,66 @@ class OddDataTests(unittest.TestCase):
         self.assertEqual(stats["indeed"]["error"], "2 of 3 rows could not be read")
 
 
+class EveryLocationTests(unittest.TestCase):
+    """The feed gives only a role's first place, so an Ashby role dropped on it is judged again on all of them."""
+    OFFICE, ABROAD, TWICE = "11111111-aaaa", "22222222-bbbb", "33333333-cccc"
+
+    def row(self, role_id, location="San Francisco", slug="hooli", **kw):
+        return {"title": "Frontend Engineer", "company": slug, "location": location,
+                "url": f"https://jobs.ashbyhq.com/{slug}/{role_id}", "first_seen": "2999-01-01T00:00:00+00:00", **kw}
+
+    def chunk(self, *rows):
+        return ff._filter_chunk(gzip.compress(json.dumps(rows).encode()))
+
+    def recover(self, rows, boards, remote=False):
+        """(recovered rows, boards read); a board is {role id: location}, or the error reading it raises."""
+        read = []
+
+        def board_jobs(ats, slug):
+            read.append((ats, slug))
+            if isinstance(board := boards[slug], Exception):
+                raise board
+            return [{"id": i, "location": loc, "remote": remote} for i, loc in board.items()]
+        with patch("job_search_pipeline.sources.watchlist.board_jobs", board_jobs):
+            return ff.recover_by_location(rows), read
+
+    def test_a_chunk_sets_aside_only_ashby_rows_that_fail_on_location_alone(self):
+        office = self.row(self.OFFICE)
+        *_, dropped, unplaced = self.chunk(
+            office, self.row("x", title="Ruby Developer"), self.row("y", first_seen="2000-01-01T00:00:00Z"),
+            self.row("z", url="https://jobs.lever.co/hooli/z"), self.row("w", location="Remote, US"))
+        self.assertEqual(unplaced, [office])
+        self.assertEqual(dropped["location"], 3)
+
+    def test_a_us_remote_second_place_brings_the_role_back(self):
+        rows = [self.row(self.OFFICE), self.row(self.ABROAD, "Remote in Europe")]
+        back, read = self.recover(rows, {"hooli": {self.OFFICE: "San Francisco; Remote (US)",
+                                                   self.ABROAD: "Remote in Europe; Remote in the United States"}})
+        self.assertEqual([j["location"] for j in back],
+                         ["San Francisco; Remote (US)", "Remote in Europe; Remote in the United States"])
+        self.assertEqual((back[0]["url"], back[0]["first_seen"]), (rows[0]["url"], rows[0]["first_seen"]))
+        self.assertEqual(read, [("ashby", "hooli")])  # one request for the company, not one per role
+
+    def test_roles_elsewhere_or_off_the_board_stay_dropped(self):
+        rows = [self.row(self.OFFICE), self.row(self.ABROAD, "Remote in Europe"), self.row(self.TWICE)]
+        back, _ = self.recover(rows, {"hooli": {self.OFFICE: "San Francisco; New York",
+                                                self.ABROAD: "Remote in Europe; London"}})
+        self.assertEqual(back, [])
+
+    def test_the_boards_remote_flag_counts_only_beside_a_place_at_home(self):
+        for places, kept in (("Seattle", 1), ("Americas", 1), ("Santiago", 0), ("Bogota; Cali", 0)):
+            with self.subTest(places=places):
+                back, _ = self.recover([self.row(self.OFFICE, "Santiago")], {"hooli": {self.OFFICE: places}}, remote=True)
+                self.assertEqual(len(back), kept)
+
+    def test_an_unreadable_board_costs_only_its_own_roles(self):
+        rows = [self.row(self.TWICE, slug="initech"), self.row(self.OFFICE)]
+        with self.assertLogs(ff.log, "WARNING") as logged:
+            back, _ = self.recover(rows, {"initech": OSError("503"), "hooli": {self.OFFICE: "Austin, TX; Remote (US)"}})
+        self.assertEqual([j["company"] for j in back], ["hooli"])
+        self.assertIn("initech", logged.output[0])
+
+
 class FeedCacheTests(unittest.TestCase):
     """The feed publishes one snapshot a day, so later runs that day reuse the first run's result."""
 
@@ -559,6 +619,7 @@ class FeedCacheTests(unittest.TestCase):
             os.remove(ff.FEED_CACHE_PATH)
         self.chunk_calls = 0
         self.fail_chunks = False
+        self.unplaced = []
 
     def fetch(self, last_updated="2026-11-28T17:09:28Z"):
         manifest = {"chunks": ["jobs_chunk_0.json.gz", "jobs_chunk_1.json.gz"], "last_updated": last_updated}
@@ -582,7 +643,7 @@ class FeedCacheTests(unittest.TestCase):
             if test.fail_chunks:
                 return None
             job = {"url": url + "#job", "first_seen": "2026-11-28T00:00:00+00:00"}
-            return 1000, [job], [("acme|frontend engineer", url, "2026-11-01T00:00:00", 2)], Counter(not_recent=999)
+            return 1000, [job], [("acme|frontend engineer", url, "2026-11-01T00:00:00", 2)], Counter(not_recent=999, location=1), self.unplaced
 
         stats = {}
         with patch.object(ff.aiohttp, "ClientSession", Session), patch.object(ff, "fetch_chunk", fake_chunk), \
@@ -598,6 +659,19 @@ class FeedCacheTests(unittest.TestCase):
         self.assertEqual(second[:2], first[:2])
         self.assertTrue(second[2]["cached"])
         self.assertEqual(second[2]["fetched"], 2000)
+
+    def test_a_role_brought_back_by_its_other_places_is_kept_cached_and_indexed(self):
+        self.unplaced = [{"url": "u"}]
+        role = {"title": "Frontend Engineer", "company": "Hooli", "location": "Remote in Europe; Remote (US)",
+                "url": "https://jobs.ashbyhq.com/hooli/1", "first_seen": "2026-11-28T00:00:00+00:00"}
+        with patch.object(ff, "recover_by_location", return_value=[role]) as recover:
+            first = self.fetch()
+            second = self.fetch()
+        recover.assert_called_once_with(self.unplaced * 2)  # both chunks at once, and not again from the cache
+        for filtered, index, stats in (first, second):
+            self.assertIn(role, filtered)
+            self.assertIn(role["url"], [e["url"] for e in index.values()])  # so a job board's copy is re-pointed here
+            self.assertEqual((stats["kept"], stats["dropped"]["location"]), (3, 1))
 
     def test_new_snapshot_downloads_again(self):
         self.fetch()
