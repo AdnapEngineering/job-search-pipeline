@@ -118,22 +118,23 @@ def _score_step(score):
     return "100%" if low >= 100 else f"{low}-{low + 4}%"
 
 
-def not_a_match_lines(rows, applied_scores):
-    """The roles ticked "Not a Match", by Match %, beside the ones applied to, and the latest reasons."""
+def not_a_match_lines(rows, applied_scores=None):
+    """The roles turned down, by Match %, and the latest reasons; with `applied_scores`, beside the ones applied to."""
     ticked = Counter(_score_step(r["score"]) for r in rows if r.get("score") is not None)
-    applied = Counter(_score_step(s) for s in applied_scores if s is not None)
-    lines = ["", f"What you turned down ({len(rows)} ticked Not a Match)"]
+    applied = Counter(_score_step(s) for s in applied_scores or () if s is not None)
+    lines = ["", f"What you turned down ({len(rows)} role{'' if len(rows) == 1 else 's'})"]
     if ticked:
-        lines += ["", f"{'Match %':<10}  Not a match  Applied to"]
-        lines += [f"{step:<10}  {ticked[step]:>11}  {applied[step]:>10}"
+        both = applied_scores is not None
+        lines += ["", f"{'Match %':<10}  Turned down" + ("  Applied to" if both else "")]
+        lines += [f"{step:<10}  {ticked[step]:>11}" + (f"  {applied[step]:>10}" if both else "")
                   for step in sorted(ticked | applied, key=lambda s: int(re.match(r"\d+", s)[0]), reverse=True)]
-        lines += ["", "Applied to counts only roles the pipeline sent you."]
+        lines += ["", "Applied to counts only roles the pipeline sent you."] if both else []
     if reasons := [r for r in rows if r.get("reason")]:
         reasons.sort(key=lambda r: (r.get("on") or "", r.get("found") or ""), reverse=True)
         lines += ["", "Latest reasons:"]
         for r in reasons[:REASONS_SHOWN]:
             score = f" ({r['score']}%)" if r.get("score") is not None else ""
-            lines.append(f"  {r.get('company') or 'Unknown'}{score}: {textwrap.shorten(r['reason'], 160, placeholder='...')}")
+            lines.append(f"  {r.get('company') or r.get('url') or 'Unknown'}{score}: {textwrap.shorten(r['reason'], 160, placeholder='...')}")
         if len(reasons) > REASONS_SHOWN:
             lines.append(f"  and {len(reasons) - REASONS_SHOWN} more in {display_path(passed_over.PASSED_OVER_PATH)}")
     return lines
@@ -143,7 +144,7 @@ def report(applications, stages, synced, today, turned_down=()):
     """The report text."""
     results = [(a, o) for a in applications if (o := outcome(a, stages, today))]
     if not results:
-        return "No applications to count yet."
+        return "\n".join(["No applications to count yet.", *(not_a_match_lines(turned_down) if turned_down else ())])
     by_source = defaultdict(list)
     for a, o in results:
         by_source[a["source"] or UNKNOWN].append(o)
@@ -211,7 +212,12 @@ def main(argv):
         args = parse_args(argv)
     except SystemExit as e:  # argparse already printed the usage
         return 2 if e.code else 0
+    turned_down = list(passed_over.load().values())
+    since = args.since.isoformat() if args.since else ""
+    turned_down = [r for r in turned_down if (r.get("found") or r.get("on") or "") >= since]
     if not TRACKER_DB_ID:
+        if turned_down and not args.reached:
+            print("\n".join(not_a_match_lines(turned_down)[1:]) + "\n")
         print("No application tracker is set up. Create one in Notion with `uv run job-search notion-setup --parent PAGE "
               "--tracker`, or set outcomes.tracker_database_id in config.json to the ID of one you have. See docs/usage.md.",
               file=sys.stderr)
@@ -225,10 +231,6 @@ def main(argv):
         print(f"Outcomes: {e}", file=sys.stderr)
         return 1
     remember_stages(applications)
-    turned_down = list(passed_over.load().values())
-    if args.since:
-        since = args.since.isoformat()
-        applications = [a for a in applications if a["applied_on"] >= since]
-        turned_down = [r for r in turned_down if (r.get("found") or r.get("on") or "") >= since]
+    applications = [a for a in applications if a["applied_on"] >= since]
     print(report(applications, load_stages(), synced_roles.load(), datetime.now(UTC).date().isoformat(), turned_down))
     return 0

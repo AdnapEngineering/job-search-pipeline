@@ -10,7 +10,7 @@ import _fixture_config  # noqa: F401  (must come before any pipeline import)
 
 import job_search_pipeline.commands.check as cs
 import job_search_pipeline.pipeline as run_pipeline
-from job_search_pipeline.core import blocklist
+from job_search_pipeline.core import blocklist, passed_over
 from job_search_pipeline.core.config import atomic_write_json
 from job_search_pipeline.core.errors import OutputFailed
 from job_search_pipeline.outputs import obsidian
@@ -109,7 +109,33 @@ class NoteTests(_Base):
                            ("nameless.md", "---\napplied: true\n---\n")):
             with open(os.path.join(self.notes, name), "w", encoding="utf-8") as f:
                 f.write(text)
-        self.assertEqual(obsidian.harvest_applied_notes(self.vault), 0)
+        self.assertEqual(obsidian.harvest_applied_notes(obsidian._read_notes(self.vault)), 0)
+
+    def test_a_note_marked_not_a_match_is_saved_with_its_reason(self):
+        self.addCleanup(atomic_write_json, passed_over.PASSED_OVER_PATH, {})
+        name = "Company 1 - Frontend Engineer 1.md"
+        for written, kept in (('mismatch_reason: "Asks for Go: 5+ years"', "Asks for Go: 5+ years"),
+                              ("mismatch_reason: Too senior", "Too senior"),
+                              ("mismatch_reason: |-\n  Hybrid,\n  three days", "Hybrid, three days"),
+                              ("mismatch_reason: Pay is under\n  the floor", "Pay is under the floor"), ('mismatch_reason: ""', "")):
+            with self.subTest(written=written):
+                self.setUp()
+                atomic_write_json(passed_over.PASSED_OVER_PATH, {})
+                self.sync(match(1))
+                self.edit(name, 'not_a_match: false\nmismatch_reason: ""', f"not_a_match: true\n{written}")
+                self.sync()
+                [row] = passed_over.load().values()
+                self.assertEqual({k: v for k, v in row.items() if k not in ("on", "found")},
+                                 {"company": "Company 1", "title": "Frontend Engineer 1", "url": "https://example.com/jobs/1",
+                                  "score": 90, "reason": kept})
+                self.assertEqual(blocklist.load_applied_companies(), {})
+
+    def test_a_note_left_alone_or_from_before_the_property_saves_nothing(self):
+        self.addCleanup(atomic_write_json, passed_over.PASSED_OVER_PATH, {})
+        self.sync(match(1), match(2))
+        self.edit("Company 2 - Frontend Engineer 2.md", 'not_a_match: false\nmismatch_reason: ""\n', "")
+        self.sync()
+        self.assertEqual(passed_over.load(), {})
 
     def test_unsafe_characters_are_removed_from_the_note_name(self):
         name = obsidian.note_name({"company": "a/b: co", "title": 'Engineer [Remote] #1 | "UI"?'})

@@ -228,7 +228,7 @@ COMMANDS_HELP = """commands (before any flags):
   setup                    create config.json with guided questions (setup --help for its flags)
   first-run                a first search over the last 30 days: no Notion, AI review or notification
   rescore                  re-score the postings already fetched, after a skills or scoring edit
-  dismiss URL ...          never show these roles (or their reposts) again; --undo reverses
+  dismiss URL ...          never show these roles (or their reposts) again; --reason TEXT notes why, --undo reverses
   applied URL ...          dismiss them and remember the company as applied to; --undo reverses
   watch URL ...            check a company's own job board on every run; no URL lists them, --remove NAME stops
   sources [--runs N]       rows, matches and blocks per source over the last runs (default 14)

@@ -427,20 +427,20 @@ class NotAMatchTests(unittest.TestCase):
         saved, post = self.harvest(reply)
         self.assertEqual(saved, 2)
         self.assertEqual(post.call_args.kwargs["json"]["filter"], {"property": "Not a Match", "checkbox": {"equals": True}})
-        rows = passed_over.load()
-        self.assertEqual({k: v for k, v in rows["p1"].items() if k != "on"},
+        first, second = passed_over.load().values()
+        self.assertEqual({k: v for k, v in first.items() if k != "on"},
                          {"company": "Company 1", "title": "Frontend Engineer", "url": "https://example.com/jobs/1",
                           "score": 75, "reason": "Asks for Go", "found": "2026-12-10"})
-        self.assertEqual((rows["p2"]["score"], rows["p2"]["reason"]), (92, ""))
+        self.assertEqual((second["score"], second["reason"]), (92, ""))
         self.assertEqual(self.harvest(reply)[0], 0)
 
     def test_a_reason_added_or_changed_later_is_picked_up_and_never_lost(self):
         for reason, changed, kept in (("", 1, ""), ("Too senior", 1, "Too senior"), ("Hybrid", 1, "Hybrid"), ("", 0, "Hybrid")):
             with self.subTest(reason=reason):
                 self.assertEqual(self.harvest(_Res(200, payload={"results": [self.row(1, reason)]}))[0], changed)
-                self.assertEqual(passed_over.load()["p1"]["reason"], kept)
+                self.assertEqual(passed_over.load()["https://example.com/jobs/1"]["reason"], kept)
         self.assertEqual(self.harvest(_Res(200, payload={"results": []}))[0], 0)
-        self.assertEqual(passed_over.load()["p1"]["reason"], "Hybrid")  # the row was deleted
+        self.assertEqual(passed_over.load()["https://example.com/jobs/1"]["reason"], "Hybrid")  # the row was deleted
 
     def test_a_database_without_the_columns_saves_nothing_and_says_nothing(self):
         with self.assertNoLogs(sync.log, "WARNING"):

@@ -3,11 +3,13 @@
 Both blocklist each role's URL and its role keys (company|title and description key, found in the digest's match
 store or the fetched postings), so the role and its reposts are skipped by every later run and every output.
 `applied` also records the company as applied to, so a later role there is tagged. `--undo` reverses either.
+`dismiss` also saves the role as turned down, with `--reason` if given, for `job-search outcomes`.
 The digest's match store records the choice, so the HTML page shows it in every browser after the next run.
 """
 import argparse
 import sys
 
+from job_search_pipeline.core import passed_over
 from job_search_pipeline.core.blocklist import (
     append_to_blocklist,
     append_to_role_blocklist,
@@ -34,7 +36,13 @@ def parse_args(argv):
                      "Dismiss roles: blocklist their URL and role keys so they and their reposts never come back."))
     parser.add_argument("urls", nargs="+", metavar="URL", help="Posting URL(s), as shown in the digest or Notion")
     parser.add_argument("--undo", action="store_true", help="Reverse an earlier dismiss / applied for these URLs")
-    return action, parser.parse_args(argv[1:])
+    if action == "dismiss":
+        parser.add_argument("--reason", default="", metavar="TEXT",
+                            help="Why these roles didn't fit; `job-search outcomes` lists the latest reasons")
+    args = parser.parse_args(argv[1:])
+    if args.undo and getattr(args, "reason", ""):
+        parser.error("--reason can't be combined with --undo")
+    return action, args
 
 
 def find_role(url, store, enriched):
@@ -70,7 +78,7 @@ def main(argv):
     enriched = load_json(ENRICHED_JOBS, default=[])
     enriched = enriched if isinstance(enriched, list) else []
 
-    urls, keys, companies, store_keys = set(), set(), set(), set()
+    urls, keys, companies, store_keys, turned_down = set(), set(), set(), set(), []
     for url in args.urls:
         store_key, role = find_role(url, store, enriched)
         urls |= {normalize_url(url), *([role["url"]] if role.get("url") else []), *(role.get("previous_urls") or [])}
@@ -79,6 +87,10 @@ def main(argv):
             companies.add(role["company"])
         if store_key:
             store_keys.add(store_key)
+        if action == "dismiss" and (role or args.reason):
+            turned_down.append({"company": role.get("company") or "", "title": role.get("title") or "",
+                                "url": role.get("url") or url, "score": role.get("score"), "reason": args.reason.strip(),
+                                "found": (role.get("first_seen") or "")[:10]})
         label = f"{role.get('company') or 'Unknown'} · {role.get('title') or 'Unknown role'}" if role else url
         verb = "Undone" if args.undo else ("Applied" if action == "applied" else "Dismissed")
         print(f"{verb}: {label}")
@@ -89,11 +101,13 @@ def main(argv):
     if args.undo:
         remove_from_blocklist(urls)
         remove_from_role_blocklist(keys)
+        passed_over.forget(urls)
         if action == "applied":
             forget_applied_companies(companies)
     else:
         append_to_blocklist(sorted(urls))
         append_to_role_blocklist(keys)
+        passed_over.remember(turned_down)
         if action == "applied":
             record_applied_companies(sorted(companies))
     _record_status(store_keys, None if args.undo else STATUS[action])

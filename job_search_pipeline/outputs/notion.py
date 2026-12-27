@@ -2,7 +2,6 @@
 import json
 import logging
 import os
-import re
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -271,11 +270,10 @@ def harvest_not_a_match(database_id, headers):
         rows = []
         for page in _ticked_pages(database_id, NOT_A_MATCH_PROPERTY, headers):
             props = page.get("properties") or {}
-            score = re.match(r"\s*(\d{1,3})\s*%", _page_text(page, "Match %"))
             rows.append({"id": page["id"], "company": _page_text(page, "Company & Stage"),
                          "title": _page_text(page, "Role Title & Compensation"),
                          "url": (props.get("Link") or {}).get("url") or "",
-                         "score": int(score.group(1)) if score else None,
+                         "score": passed_over.score_of(_page_text(page, "Match %")),
                          "reason": _page_text(page, MISMATCH_REASON_PROPERTY),
                          "found": (((props.get("Date Posted") or {}).get("date") or {}).get("start") or "")[:10]})
         return passed_over.remember(rows) if rows else 0
