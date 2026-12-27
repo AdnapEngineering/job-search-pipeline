@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import os
+import re
 import tempfile
 import unittest
 from collections import Counter
@@ -586,6 +587,22 @@ class EveryLocationTests(unittest.TestCase):
             with self.subTest(places=places):
                 back, _ = self.recover([self.row(self.OFFICE, "Santiago")], {"hooli": {self.OFFICE: places}}, remote=True)
                 self.assertEqual(len(back), kept)
+
+    def test_a_us_city_is_not_home_for_a_search_in_another_country(self):
+        with patch.object(ff, "US_PATTERN", re.compile(r"\b(?:uk|united kingdom)\b")), \
+                patch.object(ff, "FOREIGN_RE", re.compile(r"\b(?:usa|united states)\b")):
+            for places, kept in (("Seattle", 0), ("Leeds, United Kingdom", 1)):
+                with self.subTest(places=places):
+                    back, _ = self.recover([self.row(self.OFFICE)], {"hooli": {self.OFFICE: places}}, remote=True)
+                    self.assertEqual(len(back), kept)
+
+    def test_boards_that_keep_failing_are_given_up_on(self):
+        rows = [self.row(self.OFFICE, slug=f"co{n}") for n in range(60)]
+        with self.assertLogs(ff.log, "WARNING") as logged:
+            back, read = self.recover(rows, {f"co{n}": TimeoutError("timed out") for n in range(60)})
+        self.assertEqual(back, [])
+        self.assertLess(len(read), 15)  # Ashby is down: the other boards are not each waited for
+        self.assertIn("giving up", logged.output[-1])
 
     def test_an_unreadable_board_costs_only_its_own_roles(self):
         rows = [self.row(self.TWICE, slug="initech"), self.row(self.OFFICE)]

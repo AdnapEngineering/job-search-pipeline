@@ -454,12 +454,17 @@ def _places_fit(job):
     """True when a board row's places say it is open to someone at home. The board's remote flag alone doesn't: with
     "Santiago" beside it, the role is remote within Chile, and no list of foreign cities is complete."""
     loc = (job['location'] or '').lower()
-    return is_valid_location(loc) or bool(names_home_country(loc) or _US_STATE_RE.search(loc))
+    in_the_us = names_home_country('united states') and _US_STATE_RE.search(loc)  # home only when searching from there
+    return is_valid_location(loc) or bool(names_home_country(loc) or in_the_us)
+
+
+BOARD_FAILURES_IN_A_ROW = 5  # then the boards' API is taken to be down
 
 
 def recover_by_location(rows):
     """The `rows` (see _may_list_more_places) that pass the filters once their location is every place the company's own
-    board lists for them. Each board is read once; one that can't be read leaves its rows dropped."""
+    board lists for them. Each board is read once; one that can't be read leaves its rows dropped, and after
+    BOARD_FAILURES_IN_A_ROW the rest are not tried, since a wide search can ask over a thousand."""
     # Imported lazily: the watchlist imports this module
     from job_search_pipeline.sources.watchlist import (
         CONCURRENCY,
@@ -472,18 +477,28 @@ def recover_by_location(rows):
         for board in find_boards(job['url'])[:1]:
             by_board.setdefault(board, []).append(job)
 
+    failed_in_a_row = 0
+
     def recover(board):
+        nonlocal failed_in_a_row
+        if failed_in_a_row >= BOARD_FAILURES_IN_A_ROW:
+            return []
         try:
             roles = {str(r['id']).lower(): r for r in board_jobs(*board)}
+            failed_in_a_row = 0
             placed = [{**job, 'location': role['location'], 'remote': role['remote']} for job in by_board[board]
                       for part in parse_url(job['url']).path.lower().split('/') if (role := roles.get(part))]
             return [job for job in placed if _places_fit(job) and filter_reason(job) is None]
         except Exception as e:  # one unreadable board must not cost the run the others, or the feed
             log_failure(log, f"Could not read every location on {board[1]}'s board", e)
+            failed_in_a_row += 1
             return []
 
     with ThreadPoolExecutor(CONCURRENCY) as pool:
-        return [job for found in pool.map(recover, by_board) for job in found]
+        recovered = [job for found in pool.map(recover, by_board) for job in found]
+    if failed_in_a_row >= BOARD_FAILURES_IN_A_ROW:
+        log.warning(f"Reading every location: {failed_in_a_row} company boards failed in a row, giving up until the next snapshot")
+    return recovered
 
 
 def prefer_ats_postings(jobs):
