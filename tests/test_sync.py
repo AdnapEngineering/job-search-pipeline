@@ -13,7 +13,7 @@ import job_search_pipeline.outputs.notion as sync
 import job_search_pipeline.pipeline as run_pipeline
 from job_search_pipeline import review
 from job_search_pipeline.ai import cli as ai_cli
-from job_search_pipeline.core import blocklist
+from job_search_pipeline.core import blocklist, passed_over
 from job_search_pipeline.core.config import atomic_write_json, load_json
 from job_search_pipeline.core.errors import OutputFailed
 from job_search_pipeline.outputs.html_digest import DIGEST_STORE_PATH
@@ -49,6 +49,7 @@ class _Base(unittest.TestCase):
         if not isinstance(self, AppliedCompanyTests):
             # Its own request; these tests count the page-create POSTs only
             self.quiet.enter_context(patch.object(sync, "harvest_applied_companies", return_value=0))
+        self.quiet.enter_context(patch.object(sync, "harvest_not_a_match", return_value=0))  # see NotAMatchTests
 
 
 class NotionSyncTests(_Base):
@@ -141,9 +142,10 @@ class DatabaseSchemaTests(unittest.TestCase):
         self.assertEqual({name: list(schema[name]) for name in written},
                          {name: list(value) for name, value in written.items()})
 
-    def test_the_applied_checkbox_is_included_and_nothing_else(self):
+    def test_the_columns_the_person_fills_in_are_included_and_nothing_else(self):
         schema = sync.database_schema()
-        self.assertEqual(schema.pop(sync.APPLIED_PROPERTY), {"checkbox": {}})
+        self.assertEqual({name: schema.pop(name) for name in sync.READ_PROPERTIES},
+                         {"Applied": {"checkbox": {}}, "Not a Match": {"checkbox": {}}, "Mismatch Reason": {"rich_text": {}}})
         self.assertEqual(set(schema), set(sync.NOTION_PROPERTIES) | set(sync.OPTIONAL_NOTION_PROPERTIES))
         self.assertEqual([name for name, spec in schema.items() if "title" in spec], ["Company & Stage"])
 
@@ -398,6 +400,68 @@ class PendingPageTests(_Base):
         refused = _Res(400, text=OptionalPropertyTests.MISSING)
         self.sync([match(1, posted="2026-12-01")], [refused, _Res(502)])
         self.assertEqual(set(sync.load_pending()), {self.URL})
+
+
+class NotAMatchTests(unittest.TestCase):
+    """Rows ticked "Not a Match" and their reasons are saved before the person deletes them."""
+
+    def setUp(self):
+        atomic_write_json(passed_over.PASSED_OVER_PATH, {})
+        self.addCleanup(atomic_write_json, passed_over.PASSED_OVER_PATH, {})
+
+    @staticmethod
+    def row(n, reason="", match="75%"):
+        def text(value, kind="rich_text"):
+            return {"type": kind, kind: [{"plain_text": value}] if value else []}
+        return {"id": f"p{n}", "properties": {
+            "Company & Stage": text(f"Company {n}", "title"), "Role Title & Compensation": text("Frontend Engineer"),
+            "Match %": text(match), "Link": {"url": f"https://example.com/jobs/{n}"}, "Mismatch Reason": text(reason),
+            "Date Posted": {"date": {"start": "2026-12-10"}}}}
+
+    def harvest(self, *replies):
+        with patch.object(sync.session, "post", side_effect=replies) as post:
+            return sync.harvest_not_a_match("db", {}), post
+
+    def test_ticked_rows_are_saved_once_with_what_the_row_said(self):
+        reply = _Res(200, payload={"results": [self.row(1, "Asks for Go"), self.row(2, match="92% (by hand)")]})
+        saved, post = self.harvest(reply)
+        self.assertEqual(saved, 2)
+        self.assertEqual(post.call_args.kwargs["json"]["filter"], {"property": "Not a Match", "checkbox": {"equals": True}})
+        rows = passed_over.load()
+        self.assertEqual({k: v for k, v in rows["p1"].items() if k != "on"},
+                         {"company": "Company 1", "title": "Frontend Engineer", "url": "https://example.com/jobs/1",
+                          "score": 75, "reason": "Asks for Go", "found": "2026-12-10"})
+        self.assertEqual((rows["p2"]["score"], rows["p2"]["reason"]), (92, ""))
+        self.assertEqual(self.harvest(reply)[0], 0)
+
+    def test_a_reason_added_or_changed_later_is_picked_up_and_never_lost(self):
+        for reason, changed, kept in (("", 1, ""), ("Too senior", 1, "Too senior"), ("Hybrid", 1, "Hybrid"), ("", 0, "Hybrid")):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.harvest(_Res(200, payload={"results": [self.row(1, reason)]}))[0], changed)
+                self.assertEqual(passed_over.load()["p1"]["reason"], kept)
+        self.assertEqual(self.harvest(_Res(200, payload={"results": []}))[0], 0)
+        self.assertEqual(passed_over.load()["p1"]["reason"], "Hybrid")  # the row was deleted
+
+    def test_a_database_without_the_columns_saves_nothing_and_says_nothing(self):
+        with self.assertNoLogs(sync.log, "WARNING"):
+            self.assertEqual(self.harvest(_Res(400))[0], 0)
+        bare = {"id": "p1", "properties": {"Company & Stage": {"title": [{"plain_text": "Acme"}]}}}
+        self.assertEqual(self.harvest(_Res(200, payload={"results": [bare]}))[0], 1)  # a tick, but no other column
+
+    def test_a_problem_never_costs_the_sync(self):
+        first = _Res(200, payload={"results": [self.row(1)], "has_more": True, "next_cursor": "c2"})
+        with self.assertLogs(sync.log, "WARNING"):
+            self.assertEqual(self.harvest(first, sync.requests.ConnectionError("down"))[0], 1)
+        with open(passed_over.PASSED_OVER_PATH, "w", encoding="utf-8") as f:
+            f.write("{cut short")
+        with self.assertLogs(sync.log, "WARNING"):
+            self.assertEqual(self.harvest(_Res(200, payload={"results": [self.row(2)]}))[0], 0)
+
+    def test_every_sync_reads_them_even_with_nothing_to_send(self):
+        with patch.object(sync, "notion_headers", return_value={}), contextlib.redirect_stdout(io.StringIO()) as out, \
+                patch.object(sync.session, "post", side_effect=[_Res(200), _Res(200, payload={"results": [self.row(1)]})]):
+            sync.sync_jobs_to_notion([], database_id="db", min_score=80)
+        self.assertIn("Saved 1 Not a Match row(s)", out.getvalue())
 
 
 class HarvestErrorTests(unittest.TestCase):

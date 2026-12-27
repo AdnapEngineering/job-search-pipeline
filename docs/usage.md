@@ -119,6 +119,7 @@ It counts interviews, rejections and applications without a reply after `no_repl
 
 - **The tracker is only read, never changed.** With Notion on, every run also notes each application's interview stage in `data/tracker_stages.json`, so a later "Rejected" doesn't hide that you got a screen. For one that was rejected before you set this up, note it yourself: `uv run job-search outcomes --reached "Acme" "Phone screen"` (add `--role "growth"` when the company has several rows).
 - **Roles sent** are recorded from now on in `data/synced_roles.jsonl` with their scores, grades, posting date, source and text, whether or not you use a tracker. An application is matched to one by company and title, so one you found elsewhere is only counted in the first tables.
+- **Roles you turned down** in Notion ([`Not a Match`](outputs.md#notion)) are counted by Match %, beside the roles from the pipeline that you applied to, with your latest reasons. If most of what you turn down sits just above `min_sync_score`, a higher cutoff may save you time.
 - `cold_sources` names the values of the source property that mean you applied without a contact. The breakdowns after the first use only those, because someone who was contacted by a recruiter has already passed the first step.
 
 ## Tuning the rules against past reviews
