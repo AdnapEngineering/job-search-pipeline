@@ -84,6 +84,7 @@ DEFAULTS: dict[str, Any] = {
     "sources": {
         "lookback_days": 3,
         "feed_stale_hours": 36,
+        "feed_ats_stale_days": 3,
         "chunk_concurrency": 20,
         "github_feed_enabled": True,
         "github_feed_manifest_url": "https://riley-dorrington.github.io/job-board-data/data/chunks/jobs_manifest.json",

@@ -150,7 +150,7 @@ The wrapper appends every run to `data/cron_job_search.log` and writes the lates
 
 `run_job_search.sh` sets cron's `PATH` to the system folders plus `~/.local/bin`. An AI CLI installed elsewhere (through npm, nvm, or Homebrew on Apple silicon in `/opt/homebrew/bin`) is not found there, and a scheduled run then skips the AI review: set its full path in `llm_review` (`claude_path`, `codex_path` or `agy_path`; `--check` warns when this applies). On macOS, cron does not run while the laptop sleeps, and a missed run is not made up; a `launchd` agent with `StartCalendarInterval` runs it on wake instead.
 
-The ATS feed is refreshed once a day, usually between about 15:00 and 19:00 UTC; runs before that see the previous day's snapshot, and the pipeline warns when the feed is more than `sources.feed_stale_hours` (36) old.
+The ATS feed is refreshed once a day, usually between about 15:00 and 19:00 UTC; runs before that see the previous day's snapshot, and the pipeline warns when the feed is more than `sources.feed_stale_hours` (36) old, or when it has had no new posting from one ATS (iCIMS, Workday, ...) for more than `sources.feed_ats_stale_days` (3; 0 turns this off).
 
 ## Updating
 

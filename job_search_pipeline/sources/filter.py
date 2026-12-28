@@ -404,9 +404,22 @@ def _may_list_more_places(job):
             and is_valid_salary(job))
 
 
+def _ats_freshness(rows):
+    """{ATS: {"rows": how many, "newest": latest first_seen}} from (ATS, row count, first_seen) triples. The feed keeps
+    an ATS's old rows when it stops reading it, so only the newest row shows that nothing new is coming."""
+    found = {}
+    for ats, count, first_seen in rows:
+        entry = found.setdefault(ats, {"rows": 0, "newest": ""})
+        entry["rows"] += count
+        entry["newest"] = max(entry["newest"], first_seen)
+    return found
+
+
 def _filter_chunk(data):
     jobs = json.loads(gzip.decompress(data))
     kept, index_rows, dropped, unplaced = [], [], Counter(), []
+    freshness = _ats_freshness((j["ats"], 1, j["first_seen"]) for j in jobs if isinstance(j, dict)
+                               and isinstance(j.get("ats"), str) and isinstance(j.get("first_seen"), str))
     for j in jobs:
         try:
             reason, index_row = filter_reason(j), _ats_index_row(j)
@@ -423,7 +436,7 @@ def _filter_chunk(data):
             dropped[reason] += 1
     if dropped["malformed"] * 2 > len(jobs):  # not an odd row: the feed's format has changed
         raise ValueError(f"{dropped['malformed']} of {len(jobs)} rows could not be read")
-    return len(jobs), kept, index_rows, dropped, unplaced
+    return len(jobs), kept, index_rows, dropped, freshness, unplaced
 
 
 async def _download(session, url):
@@ -440,8 +453,8 @@ async def _download(session, url):
 
 async def fetch_chunk(session, semaphore, url):
     """Download one gzipped chunk and return (rows fetched, rows that pass filters, ATS index rows,
-    Counter of drop reasons, rows to judge again on every place they list), or None when the download fails, so the
-    full feed is never held in memory at once."""
+    Counter of drop reasons, _ats_freshness, rows to judge again on every place they list), or None when the download
+    fails, so the full feed is never held in memory at once."""
     async with semaphore:
         try:
             return await asyncio.to_thread(_filter_chunk, await _download(session, url))
@@ -571,8 +584,8 @@ async def fetch_github_feed(stats):
     fetched = sum(r[0] for r in results)
     print(f"  Feed rows: {fetched:,}" + (f" ({failed_chunks} chunks failed)" if failed_chunks else ""))
 
-    filtered = [job for _, kept, _, _, _ in results for job in kept]
-    dropped = sum((d for _, _, _, d, _ in results), Counter())
+    filtered = [job for _, kept, *_ in results for job in kept]
+    dropped = sum((d for _, _, _, d, *_ in results), Counter())
     print(f"  Passed feed filters: {len(filtered):,}")
     recovered = await asyncio.to_thread(recover_by_location, [job for *_, unplaced in results for job in unplaced])
     if recovered:
@@ -580,7 +593,7 @@ async def fetch_github_feed(stats):
         filtered += recovered
         dropped["location"] -= len(recovered)
     # The recovered rows as well: on its first place alone, a role may have looked abroad and been left out
-    ats_index = build_ats_index([row for _, _, rows, _, _ in results for row in rows]
+    ats_index = build_ats_index([row for _, _, rows, *_ in results for row in rows]
                                 + [row for job in recovered if (row := _ats_index_row(job))])
     stats["github_feed"] = {
         "fetched": fetched,
@@ -589,6 +602,8 @@ async def fetch_github_feed(stats):
         "failed_chunks": failed_chunks,
         "dropped": dict(dropped.most_common()),
         "last_updated": manifest.get("last_updated"),
+        "ats": _ats_freshness((ats, seen["rows"], seen["newest"])
+                              for *_, freshness, _ in results for ats, seen in freshness.items()),
     }
     # A partial pull is not cached, so the next run retries the failed chunks
     if not failed_chunks:

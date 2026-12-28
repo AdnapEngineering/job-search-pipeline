@@ -14,6 +14,7 @@ The endpoints each source uses, with `curl` commands for looking at their live r
 - Locations: a row carries only the first place its role lists, so an Ashby role open in "San Francisco; Remote (US)" arrives as "San Francisco". An Ashby row that fails on its location alone is judged again on every place the company's own board lists, and the log says how many roles that brought back. Each board is read once per snapshot; a board that can't be read leaves its rows dropped, and after 5 failures in a row the rest are skipped.
 - Caching: the feed publishes one snapshot a day, so Stage 1 saves the rows that pass its filters (plus the ATS index used to re-point LinkedIn/Indeed reposts) in `data/github_feed_cache.json` (path `paths.github_feed_cache`). Later runs fetch only the manifest and reuse that result while its `last_updated` and your `config.json` are unchanged. A new snapshot, any config edit or a run where a chunk failed to download pulls the full feed again; deleting the file forces it.
 - Failures: a chunk that times out is asked for once more, then left for the next run (the summary says how many failed, and a partial pull is not cached). A row the filters can't read is skipped and counted under `malformed`; a chunk where most rows can't be read counts as failed, since the feed's format has then changed. The job boards work the same way.
+- Gaps: the feed can stop reading one ATS and still update daily, keeping that ATS's old rows. Each pull records the newest posting of every ATS in `data/source_stats.json`, and the run warns when one is more than `sources.feed_ats_stale_days` (default 3) behind the feed. ATSs with under 1,000 rows are left out, and 0 turns the warning off.
 
 <details>
 <summary><code>curl</code> commands</summary>
@@ -173,6 +174,8 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 ## Job descriptions from ATS APIs
 
 [`scrape.py`](../job_search_pipeline/scrape.py) gets descriptions from the public JSON APIs of Ashby, Lever, Greenhouse, BambooHR, Workday and Workable, and parses the page's HTML for other career sites. Job-board rows already carry a description; when one links to a Greenhouse, Lever or Ashby posting, only the employer's location is read from that API.
+
+A posting whose description can't be fetched is tried again on every run, with two exceptions. One that is gone from the company's Greenhouse board, while the board lists other jobs, is marked expired, even when the company's own page still opens. One whose link names a foreign place is given up on once it is older than `sources.lookback_days`.
 
 <details>
 <summary><code>curl</code> commands for each ATS</summary>
