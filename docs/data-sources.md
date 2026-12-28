@@ -175,6 +175,8 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 
 [`scrape.py`](../job_search_pipeline/scrape.py) gets descriptions from the public JSON APIs of Ashby, Lever, Greenhouse, BambooHR, Workday and Workable, and parses the page's HTML for other career sites. Job-board rows already carry a description; when one links to a Greenhouse, Lever or Ashby posting, only the employer's location is read from that API.
 
+A posting whose description can't be fetched is tried again on every run, with two exceptions. One that is gone from the company's Greenhouse board, while the board lists other jobs, is marked expired, even when the company's own page still opens. One whose link names a foreign place is given up on once it is older than `sources.lookback_days`.
+
 <details>
 <summary><code>curl</code> commands for each ATS</summary>
 

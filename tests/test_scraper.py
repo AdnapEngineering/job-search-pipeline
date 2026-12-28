@@ -7,7 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlparse
@@ -431,6 +431,29 @@ class FetchJdTests(unittest.TestCase):
         self.assertIn("design team", desc)
         self.assertEqual(requested, [api, url])
 
+    GREENHOUSE = "https://boards-api.greenhouse.io/v1/boards/acme/jobs"
+
+    def test_a_posting_gone_from_a_greenhouse_board_that_lists_others_is_expired(self):
+        board = _RoutedResponse(payload={"jobs": [{"id": 7}, {"id": 8}]})
+        # The career site still answers for a closed job, with a page that has no description
+        for url in ("https://careers.acme.com/open?gh_jid=123", "https://boards.greenhouse.io/acme/jobs/123"):
+            with self.subTest(url=url):
+                desc, requested = self.fetch(url, {self.GREENHOUSE: board, url: _RoutedResponse(text="<p>Careers</p>")})
+                self.assertEqual(desc, expired("no longer on the company's Greenhouse board"))
+                self.assertEqual(requested, [f"{self.GREENHOUSE}/123", self.GREENHOUSE])
+
+    def test_a_greenhouse_posting_is_not_expired_unless_its_board_shows_it_closed(self):
+        url = "https://careers.acme.com/open?gh_jid=123"
+        page = {url: _RoutedResponse(text="<p>Careers</p>")}
+        listed = _RoutedResponse(payload={"jobs": [{"id": 7}, {"id": 123}]})
+        for board in (_RoutedResponse(404), _RoutedResponse(429), _RoutedResponse(payload={"jobs": []}),
+                      _RoutedResponse(payload={"jobs": None}), listed):
+            with self.subTest(board=board):
+                self.assertEqual(self.fetch(url, {**page, self.GREENHOUSE: board})[0], failed("no description found"))
+        # The job's own request failed: that says nothing about the posting, so the board isn't asked
+        desc, requested = self.fetch(url, {**page, f"{self.GREENHOUSE}/123": _RoutedResponse(429)})
+        self.assertEqual((desc.status, self.GREENHOUSE in requested), (FAILED, False))
+
     def test_expired_postings(self):
         url = "https://careers.acme.com/jobs/42"
         self.assertEqual(self.fetch(url, {})[0], expired("HTTP 404"))
@@ -850,6 +873,23 @@ class LoadEnrichedTests(unittest.TestCase):
             self.assertEqual(set(kept), {"https://a.test/complete", "https://a.test/expired",
                                          "https://a.test/closed"})
             self.assertEqual(bs._load_enriched(os.path.join(tmp, "missing.json")), {})
+
+    def test_a_failed_posting_abroad_is_retried_only_while_it_is_new(self):
+        from job_search_pipeline.core.config import atomic_write_json
+
+        def job(place, days_ago):
+            seen = (datetime.now(UTC) - timedelta(days=days_ago)).isoformat()
+            return {"url": f"https://acme.wd1.myworkdayjobs.com/ext/job/{place}/Engineer_R{days_ago}",
+                    "first_seen": seen, "description_ai": "", "jd_status": FAILED, "jd_detail": "no description found"}
+        old_abroad = job("IN---Bengaluru---Office", 60)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "enriched.json")
+            atomic_write_json(path, [old_abroad, job("IN---Bengaluru---Office", 0), job("Austin-TX", 60)])
+            self.assertEqual(list(bs._load_enriched(path)), [old_abroad["url"]])
+        _, rejection = evaluate_job_traced({**old_abroad, "title": "Frontend Engineer", "company": "acme",
+                                            "location": "2 Locations"})
+        self.assertEqual(rejection["rejected_by"], "foreign_url")  # what makes another try pointless
+
 
 if __name__ == "__main__":
     unittest.main()

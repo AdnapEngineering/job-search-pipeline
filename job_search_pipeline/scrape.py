@@ -34,6 +34,7 @@ from job_search_pipeline.core.config import (
 )
 from job_search_pipeline.core.descriptions import (
     EXPIRED,
+    FAILED,
     OK,
     Description,
     description_of,
@@ -55,6 +56,7 @@ from job_search_pipeline.direct_links import (
     lever_location,
     slug_guesses,
 )
+from job_search_pipeline.sources.filter import is_recent, url_path_abroad
 
 log = logging.getLogger("job_search_pipeline.scrape")
 
@@ -163,9 +165,10 @@ def _note_api_failure(url, why):
 
 
 class _Reply(NamedTuple):
-    """What one ATS API call came to: the JSON object, or why there is none. All empty when the API has no such
-    posting, or answered with something other than an object."""
+    """What one ATS API call came to: the JSON object, or why there is none. All empty when the API answered with
+    something other than an object."""
     data: dict | None = None
+    missing: bool = False  # 404 or 410: no such posting, or no such board
     failed: bool = False  # rate-limited, down, or not JSON: says nothing about the posting
     closed: bool = False  # the API says the posting is no longer public
 
@@ -189,7 +192,7 @@ async def _request_json(session, url, headers=None, timeout=None, closed_code=No
                 data = await r.json(content_type=None)
                 return _Reply(data if isinstance(data, dict) else None)
             if r.status in (404, 410):
-                return _Reply()
+                return _Reply(missing=True)
             if closed_code and r.status == 403 and await _error_code(r) == closed_code:
                 return _Reply(closed=True)
             _note_api_failure(url, f"HTTP {r.status}")
@@ -310,11 +313,22 @@ def _greenhouse_board_and_job(url, parsed, company):
     return board, gh_jid
 
 
+async def _greenhouse_board_lacks(session, board, job_id):
+    """True when the board can be read and lists other jobs but not this one. A 404 for the job alone doesn't say it
+    closed: a career site's link doesn't name its board, so the one taken from the company name may not exist."""
+    data = await _get_board_json(session, f'https://boards-api.greenhouse.io/v1/boards/{board}/jobs')
+    listed = {str(j.get('id')) for j in (data or {}).get('jobs') or [] if isinstance(j, dict)}
+    return bool(listed) and str(job_id) not in listed
+
+
 async def _fetch_greenhouse(session, url, parsed, company):
     board, job_id = _greenhouse_board_and_job(url, parsed, company)
     if not (board and job_id):
         return None
-    data = await _get_json(session, f'https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}')
+    reply = await _request_json(session, f'https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}')
+    if reply.missing and await _greenhouse_board_lacks(session, board, job_id):
+        return expired("no longer on the company's Greenhouse board")
+    data = reply.data
     desc = clean_html((data or {}).get('content', ''))
     # Not updated_at, which moves with every edit
     return Description(desc, posted=iso_day(data.get('first_published'))) if len(desc) > _MIN_API_DESC_LEN else None
@@ -702,13 +716,21 @@ async def add_employer_locations(semaphore, session, jobs):
     return sum(await asyncio.gather(*(add(j) for j in targets)))
 
 
+def _given_up(job):
+    """True for a posting whose description couldn't be fetched while it was new and whose URL names a foreign place.
+    Stage 3 drops it on that URL, so asking again every run only adds requests and warnings. While it is new it is
+    tried again: a role in several places can have a US one that only the posting names."""
+    return (description_of(job).status == FAILED and url_path_abroad(urlparse(job['url']).path)
+            and not is_recent(job.get('first_seen')))
+
+
 def _load_enriched(output_file):
-    """Previously enriched jobs worth keeping (complete or known-expired), keyed by URL."""
+    """Previously enriched jobs that need no fetch (complete, known-expired or given up on), keyed by URL."""
     keep = {}
     for j in load_json(output_file, default=[]):
         if not j.get('url'):
             continue
-        if _has_complete_jd(j) or description_of(j).status == EXPIRED:
+        if _has_complete_jd(j) or description_of(j).status == EXPIRED or _given_up(j):
             keep[j['url']] = j
     return keep
 
