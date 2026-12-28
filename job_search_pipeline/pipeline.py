@@ -88,11 +88,28 @@ _SKILLS_CFG = CFG["skills_and_scoring"]
 _NOTIF_CFG = CFG["notifications"]
 
 FEED_STALE_HOURS = int(_SOURCES_CFG["feed_stale_hours"])
+FEED_ATS_STALE_DAYS = int(_SOURCES_CFG["feed_ats_stale_days"])
+FEED_ATS_MIN_ROWS = 1000  # an ATS with fewer rows can go days without a new posting
 _SOURCE_LABELS = [(k, label) for k, label in source_history.SOURCE_LABELS if k != "github_feed"]
 PRIORITY_LOW = 2
 PRIORITY_DEFAULT = 3
 PRIORITY_HIGH = 4
 NOTIFY_TOP_MATCHES = 5
+
+
+def _stale_ats_warnings(feed):
+    """A warning per ATS whose newest posting is over FEED_ATS_STALE_DAYS older than the feed itself: the feed goes on
+    updating, and keeps the old rows, when it stops reading one ATS."""
+    warnings = []
+    for ats, seen in sorted((feed.get("ats") or {}).items()):
+        try:
+            newest = datetime.fromisoformat(seen["newest"])
+            behind = datetime.fromisoformat(feed["last_updated"]) - newest
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 0 < FEED_ATS_STALE_DAYS < behind.total_seconds() / 86400 and seen["rows"] >= FEED_ATS_MIN_ROWS:
+            warnings.append(f"GitHub feed: no new {ats} postings since {newest:%b %d} (stale upstream?)")
+    return warnings
 
 
 def _feed_warnings(feed):
@@ -108,7 +125,7 @@ def _feed_warnings(feed):
             warnings.append(f"GitHub feed last updated {age_hours:.0f}h ago (stale upstream?)")
     except (KeyError, TypeError, ValueError, AttributeError):
         pass
-    return warnings
+    return warnings + _stale_ats_warnings(feed)
 
 
 def _short_time(iso):

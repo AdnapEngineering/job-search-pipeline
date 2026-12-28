@@ -140,7 +140,7 @@ class PrefilterReasonTests(unittest.TestCase):
 
     def test_feed_chunks_count_drops(self):
         data = gzip.compress(json.dumps([job(), job(title="Ruby Developer"), job(title="Ruby Developer 2")]).encode())
-        fetched, kept, _, dropped, _ = ff._filter_chunk(data)
+        fetched, kept, _, dropped, *_ = ff._filter_chunk(data)
         self.assertEqual((fetched, len(kept), dict(dropped)), (3, 1, {"title": 2}))
 
     def test_pipeline_reads_stage1_drops_without_the_recency_archive(self):

@@ -458,7 +458,7 @@ class OddDataTests(unittest.TestCase):
     def test_an_unreadable_feed_row_is_counted_and_skipped(self):
         for odd in (None, {**self.ROW, "company": 5}):
             with self.subTest(odd=odd):
-                fetched, kept, index_rows, dropped, _ = self.chunk(self.ROW, odd, self.ROW)
+                fetched, kept, index_rows, dropped, *_ = self.chunk(self.ROW, odd, self.ROW)
                 self.assertEqual((fetched, len(kept), dropped["malformed"]), (3, 2, 1))
                 self.assertEqual(len(index_rows), 2)
         self.assertIn("malformed", ff.PREFILTER_RULES)  # so the summary can name it
@@ -561,7 +561,7 @@ class EveryLocationTests(unittest.TestCase):
 
     def test_a_chunk_sets_aside_only_ashby_rows_that_fail_on_location_alone(self):
         office = self.row(self.OFFICE)
-        *_, dropped, unplaced = self.chunk(
+        *_, dropped, _, unplaced = self.chunk(
             office, self.row("x", title="Ruby Developer"), self.row("y", first_seen="2000-01-01T00:00:00Z"),
             self.row("z", url="https://jobs.lever.co/hooli/z"), self.row("w", location="Remote, US"))
         self.assertEqual(unplaced, [office])
@@ -637,6 +637,7 @@ class FeedCacheTests(unittest.TestCase):
         self.chunk_calls = 0
         self.fail_chunks = False
         self.unplaced = []
+        self.freshness = iter(())  # one per chunk; none left: a chunk without ATS names
 
     def fetch(self, last_updated="2026-11-28T17:09:28Z"):
         manifest = {"chunks": ["jobs_chunk_0.json.gz", "jobs_chunk_1.json.gz"], "last_updated": last_updated}
@@ -660,7 +661,7 @@ class FeedCacheTests(unittest.TestCase):
             if test.fail_chunks:
                 return None
             job = {"url": url + "#job", "first_seen": "2026-11-28T00:00:00+00:00"}
-            return 1000, [job], [("acme|frontend engineer", url, "2026-11-01T00:00:00", 2)], Counter(not_recent=999, location=1), self.unplaced
+            return 1000, [job], [("acme|frontend engineer", url, "2026-11-01T00:00:00", 2)], Counter(not_recent=999, location=1), next(self.freshness, {}), self.unplaced
 
         stats = {}
         with patch.object(ff.aiohttp, "ClientSession", Session), patch.object(ff, "fetch_chunk", fake_chunk), \
@@ -689,6 +690,23 @@ class FeedCacheTests(unittest.TestCase):
             self.assertIn(role, filtered)
             self.assertIn(role["url"], [e["url"] for e in index.values()])  # so a job board's copy is re-pointed here
             self.assertEqual((stats["kept"], stats["dropped"]["location"]), (3, 1))
+
+    def test_the_newest_posting_of_each_ats_is_recorded_over_all_chunks_and_cached(self):
+        self.freshness = iter([{"iCIMS": {"rows": 2, "newest": "2026-11-17T00:00:00Z"}},
+                               {"iCIMS": {"rows": 3, "newest": "2026-11-16T00:00:00Z"},
+                                "Lever": {"rows": 1, "newest": "2026-11-28T00:00:00Z"}}])
+        expected = {"iCIMS": {"rows": 5, "newest": "2026-11-17T00:00:00Z"},
+                    "Lever": {"rows": 1, "newest": "2026-11-28T00:00:00Z"}}
+        self.assertEqual(self.fetch()[2]["ats"], expected)
+        self.assertEqual(self.fetch()[2]["ats"], expected)  # from the cache
+        self.assertEqual(self.chunk_calls, 2)
+
+    def test_a_chunk_reports_the_newest_row_of_each_ats_whether_or_not_it_passes_the_filters(self):
+        rows = [{"ats": "iCIMS", "first_seen": "2026-11-16T00:00:00Z", "title": "Nurse"},
+                {"ats": "iCIMS", "first_seen": "2026-11-17T00:00:00Z", "title": "Cook"},
+                {"ats": "iCIMS", "first_seen": None}, {"first_seen": "2026-11-17T00:00:00Z"}]
+        *_, freshness, _ = ff._filter_chunk(gzip.compress(json.dumps(rows).encode()))
+        self.assertEqual(freshness, {"iCIMS": {"rows": 2, "newest": "2026-11-17T00:00:00Z"}})
 
     def test_new_snapshot_downloads_again(self):
         self.fetch()

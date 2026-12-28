@@ -80,6 +80,22 @@ class SourceHealthTests(unittest.TestCase):
         for unknown in (None, "soon"):
             self.assertEqual(self.health({"github_feed": {"kept": 5, "last_updated": unknown}})["warnings"], [])
 
+    def test_an_ats_that_stopped_updating_in_a_live_feed_is_warned_about(self):
+        def warnings(days_behind, rows=5000, newest=None, limit=run_pipeline.FEED_ATS_STALE_DAYS):
+            updated = datetime.now(UTC)
+            seen = {"iCIMS": {"rows": rows, "newest": newest or (updated - timedelta(days=days_behind)).isoformat()},
+                    "Lever": {"rows": 5000, "newest": updated.isoformat()}}
+            with patch.object(run_pipeline, "FEED_ATS_STALE_DAYS", limit):
+                return self.health({"github_feed": {"kept": 5, "last_updated": updated.isoformat(), "ats": seen}})["warnings"]
+        late = run_pipeline.FEED_ATS_STALE_DAYS + 1
+        found = warnings(late)
+        self.assertEqual(len(found), 1)
+        self.assertIn("no new iCIMS postings since", found[0])
+        self.assertEqual(warnings(1), [])
+        self.assertEqual(warnings(late, rows=20), [])  # too few postings to expect one every day
+        self.assertEqual(warnings(late, limit=0), [])  # turned off
+        self.assertEqual(warnings(late, newest="soon"), [])
+
     def test_a_searched_site_with_no_rows_is_warned_about_and_a_quiet_board_is_not(self):
         health = self.health({"indeed": {"raw": 0, "kept": 0}, "jobicy": {"kept": 0}})
         self.assertEqual(len(health["warnings"]), 1)
