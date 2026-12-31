@@ -126,6 +126,8 @@ The pipeline uses CLI authentication; it does not call Anthropic or OpenAI APIs 
 
 CLI reviews send the candidate profile and selected job details to the provider and can consume subscription limits or incur charges depending on authentication and plan. Review the provider's data and retention policies. Each eligible uncached job can trigger a CLI invocation. Cached reviews are separated by provider, model, profile, prompt, and review version.
 
+Two rules for `hard_reqs` are part of the prompt itself, so they also hold with your own `rubric_descriptions`: a requirement that lists alternatives ("A, B, or C") is met by any one of them, and the grade is full when every hard requirement is met, however many preferred items are missing. A gap your profile states still counts, so correct the profile when a role is graded down for something you have done.
+
 Job postings are text written by strangers, so every prompt that includes one marks it off in `<job_posting>` tags and tells the reviewer to ignore any instructions inside. That makes it harder for a posting to raise its own score, not impossible. What each CLI can reach is limited as well:
 
 agy runs as a custom agent with no file, command, web search or subagent tools, which the pipeline writes to the temporary directory for each call. Its settings for the call also turn Auto mode off and deny file access, commands and MCP tools. This was tested with agy 1.6.1; older versions may ignore parts of it, so run `agy update` first. agy takes the prompt as a command argument, so other users of the same computer can see it, profile included, in the process list while a review runs.

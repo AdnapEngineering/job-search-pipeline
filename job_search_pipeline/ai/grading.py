@@ -86,13 +86,22 @@ _JOB_BLOCK = fenced(
     "Posting text:\n{jd}"
 )
 
+# Goes in both prompts, outside the rubric text, so it also holds for a config with its own hard_reqs wording
+_HARD_REQS_RULES = (
+    "An item that lists alternatives (\"A, B, or C\", \"one of\", \"such as\", \"or similar\") is met by any one of "
+    "them, so an alternative the candidate lacks is not a gap. Judge each item as the posting words it: do not add a "
+    "condition it does not state, such as production use, a number of years, or one named tool out of several. "
+    "When every hard item is met, hard_reqs is 4, however many preferred items are missing.\n"
+)
+
 PROMPT = (
     "You are screening one job posting for a candidate. Decide from the text below only. Do not use tools, "
     "browse, or read files.\n\n"
     "CANDIDATE PROFILE\n{profile}\n\n"
     f"JOB\n{_JOB_BLOCK}\n\n"
     "Grade the posting against the profile. Read the responsibilities, not just the title. Treat \"preferred\", "
-    "\"bonus\", \"nice to have\" and \"familiarity\" items as soft; only \"required\", \"must\", and minimum-years items are hard.\n\n"
+    "\"bonus\", \"nice to have\" and \"familiarity\" items as soft; only \"required\", \"must\", and minimum-years items are hard. "
+    f"{_HARD_REQS_RULES}\n"
     f"hard_reqs (0-4): {_HARD_REQS_DESC}\n"
     f"core_work (0-3): {_CORE_WORK_DESC}\n"
     f"evidence (0-3): {_EVIDENCE_DESC}\n"
@@ -120,6 +129,7 @@ TRIAGE_PROMPT = (
     f"JOB\n{_JOB_BLOCK}\n\n"
     "Check only hard blockers:\n"
     f"hard_reqs (0-4): {_HARD_REQS_DESC}\n"
+    f"{_HARD_REQS_RULES}"
     f"level (0-2): {_LEVEL_DESC}\n"
     "logistics_ok: false if the location, hybrid/onsite requirement, or work authorization rules the candidate out.\n"
     "third_party: true if the posting comes from a staffing agency, recruiter, consultancy placing people with "

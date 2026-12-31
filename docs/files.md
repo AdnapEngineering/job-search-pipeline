@@ -13,6 +13,7 @@ job-search-pipeline/
 │   ├── review.py             Stage 4: plans and runs the AI review
 │   ├── ai/                   Stage 4: prompts and grading, CLIs, budget, cache
 │   ├── direct_links.py       employer ATS lookup: location before review, link before output
+│   ├── open_check.py         asks whether each match is still open, before the AI review
 │   ├── careers_check.py      company careers-page lookup before output
 │   ├── outputs/              Stage 5: where matches go
 │   ├── core/                 shared by every stage: config, defaults, .env, URLs, blocklist
@@ -84,6 +85,7 @@ Your own files sit next to these, ignored by git: `config.json`, `candidate_prof
 | [`ai/budget.py`](../job_search_pipeline/ai/budget.py) | The AI review's spending caps, prices and spending record (`data/llm_spend.json`). |
 | [`ai/cache.py`](../job_search_pipeline/ai/cache.py) | The cache of reviews already paid for, reuse of a review for a repost, and the archive of reviewed postings. |
 | [`direct_links.py`](../job_search_pipeline/direct_links.py) | Before the AI review, reads the location the employer's own Greenhouse, Lever or Ashby posting gives for job-board roles (Glassdoor by default), since boards can mislabel it; before output, swaps those links for the employer's posting, unless that posting is in another country. |
+| [`open_check.py`](../job_search_pipeline/open_check.py) | Before the AI review, asks each match's ATS or page whether the posting is still open, and drops the closed ones. |
 | [`careers_check.py`](../job_search_pipeline/careers_check.py) | Before output, looks up roles whose link isn't a known applicant tracking system or the company's own site on the company's careers page, and notes whether they are listed there. |
 | [`outputs/notion.py`](../job_search_pipeline/outputs/notion.py) | Stage 5 Notion database syncer (records synced roles in the blocklists, and looks up unconfirmed pages before creating them again) and Callout dashboard logger. |
 | [`outputs/obsidian.py`](../job_search_pipeline/outputs/obsidian.py) | Stage 5 Obsidian alternative to Notion: one note per new match with Notion-like Properties, plus a run-summary note; records written roles in the blocklists. |

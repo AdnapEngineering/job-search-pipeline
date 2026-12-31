@@ -446,17 +446,27 @@ async def _workable_redirect(session, url):
 
 
 async def _workable_board(session, account, job_id):
-    """The _Reply holding every posting on the board that has `job_id`. The board is asked for by the company's account
-    name, which the feed's links (/j/{id}) leave out; the link's redirect gives it."""
+    """(the _Reply holding every posting on the board that has `job_id`, the account name). The board is asked for by the
+    company's account name, which the feed's links (/j/{id}) leave out; the link's redirect gives it."""
     if not account:
         path = await _workable_redirect(session, f'{_WORKABLE}/j/{job_id}')
         if path is None:
-            return _Reply(failed=True)
+            return _Reply(failed=True), None
         found = _WORKABLE_PATH_RE.match(path)
         if not found:
-            return _Reply(closed=True)
+            return _Reply(closed=True), None
         account = found[1]
-    return await _request_json(session, f'{_WORKABLE}/api/v1/widget/accounts/{account}?details=true', headers=JSON_HEADERS)
+    url = f'{_WORKABLE}/api/v1/widget/accounts/{account}?details=true'
+    return await _request_json(session, url, headers=JSON_HEADERS), account
+
+
+async def _workable_new_id(session, account, job_id):
+    """The id a posting has now: '' when Workable no longer has it, or None when the request failed. An employer can
+    publish an open role again under a new id. The board then lists only that one, while the old link still works."""
+    reply = await _request_json(session, f'{_WORKABLE}/api/v1/accounts/{account}/jobs/{job_id}', headers=JSON_HEADERS)
+    if reply.failed:
+        return None
+    return str((reply.data or {}).get('shortcode') or '').upper()
 
 
 async def _fetch_workable(session, url, parsed, company):
@@ -472,7 +482,7 @@ async def _fetch_workable(session, url, parsed, company):
         if job_id not in boards.postings:
             if boards.failures >= _WORKABLE_MAX_FAILURES:
                 return failed("Workable kept refusing requests this run")
-            reply = await _workable_board(session, link[1], job_id)
+            reply, account = await _workable_board(session, link[1], job_id)
             boards.failures = boards.failures + 1 if reply.failed else 0
             if reply.closed:
                 return expired("Workable no longer shows the posting")
@@ -483,6 +493,12 @@ async def _fetch_workable(session, url, parsed, company):
             if not postings:  # not proof that the posting closed: its link still works
                 return failed("could not read the company's Workable board")
             boards.postings.update(postings)
+            if job_id not in postings:
+                new_id = await _workable_new_id(session, account, job_id)
+                if new_id is None:
+                    return failed("could not ask Workable about a posting its board doesn't list")
+                if new_id in postings:
+                    boards.postings[job_id] = postings[new_id]
         entries = boards.postings.get(job_id)
     if not entries:
         return expired("no longer on the company's Workable board")
@@ -558,6 +574,13 @@ def _redirected_to_board(path, final_path):
     return len([p for p in final_path.split('/') if p]) < depth
 
 
+def _greenhouse_says_closed(final_url):
+    """True for the page Greenhouse sends the link of a closed posting to: the board, with ?error=true. A grnh.se short
+    link is no deeper than the board, so _redirected_to_board can't tell."""
+    final = urlparse(final_url)
+    return f".{final.hostname}".endswith('.greenhouse.io') and parse_qs(final.query).get('error') == ['true']
+
+
 async def _fetch_html(session, url, path):
     """Scrape the posting page itself, detecting expired postings by status code, redirect, or page text."""
     try:
@@ -566,7 +589,7 @@ async def _fetch_html(session, url, path):
                 return expired(f"HTTP {r.status}")
             if r.status != 200:
                 return _NO_DESCRIPTION
-            if _redirected_to_board(path, r.url.path if r.history else None):
+            if _redirected_to_board(path, r.url.path if r.history else None) or _greenhouse_says_closed(str(r.url)):
                 return expired("redirected to job board")
             return _description_from_html(await r.text(errors='replace')) or _NO_DESCRIPTION
     except TimeoutError:
@@ -625,6 +648,7 @@ def save_description(job, desc):
     job['description_ai'] = extract_requirements(desc.text)
     job['stack_detected'] = detect_stack(desc.text)
     job['jd_status'] = desc.status
+    job['jd_checked'] = datetime.now(UTC).isoformat(timespec='seconds')
     feed_location = (job.get('location') or '').strip()
     if desc.locations and (feed_location.lower() in UNSPECIFIED_LOCATIONS or is_location_count(feed_location)):
         job['location'] = desc.locations
