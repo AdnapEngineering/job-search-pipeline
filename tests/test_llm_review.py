@@ -995,6 +995,21 @@ class ReviewBugRegressionTests(unittest.TestCase):
 
 
 class PromptTemplateTests(unittest.TestCase):
+    def test_both_prompts_say_how_to_read_lists_and_when_hard_reqs_is_full_even_with_custom_rubric_text(self):
+        code = ("from job_search_pipeline.ai import grading\n"
+                "for template in (grading.PROMPT, grading.TRIAGE_PROMPT):\n"
+                "    text = template.format(profile='p', company='c', title='t', location='l', salary='s', jd='j')\n"
+                "    assert 'my own wording' in text\n"
+                "    assert text.count('met by any one of them') == 1, text\n"
+                "    assert text.count('When every hard item is met, hard_reqs is 4') == 1, text\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config.json"
+            config.write_text(json.dumps({"llm_review": {"rubric_descriptions": {"hard_reqs": "my own wording"}}}),
+                              encoding="utf-8")
+            result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False,
+                                    env=dict(os.environ, JOB_PIPELINE_CONFIG=str(config)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_braces_in_configured_prompt_text_do_not_break_the_prompt(self):
         code = ("from job_search_pipeline.ai import grading\n"
                 "for template in (grading.PROMPT, grading.TRIAGE_PROMPT):\n"
