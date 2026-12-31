@@ -177,6 +177,8 @@ curl -sL "https://hn.algolia.com/api/v1/items/<OBJECT_ID>" \
 
 A posting whose description can't be fetched is tried again on every run, with two exceptions. One that is gone from the company's Greenhouse board, while the board lists other jobs, is marked expired, even when the company's own page still opens. One whose link names a foreign place is given up on once it is older than `sources.lookback_days`.
 
+A description is fetched once, so before the AI review [`open_check.py`](../job_search_pipeline/open_check.py) asks again whether each match is still open, unless its posting was read in the last 12 hours. A role that has closed is taken out of the matches, named in the console log, and marked expired in `enriched_jobs.json` together with its job-board copies, so later runs drop it too. Only a clear answer counts: the ATS no longer has the posting, its page is gone (404 or 410) or says it closed, or its link leads back to the job board. A role whose board can't be read stays, and so does one that is only on a job board such as Indeed. `job-search rescore` and `--skip-scrape` skip this check.
+
 <details>
 <summary><code>curl</code> commands for each ATS</summary>
 
@@ -229,7 +231,7 @@ A posting whose description can't be fetched is tried again on every run, with t
    ```
    - The feed's links (`https://apply.workable.com/j/{job_id}`) don't name the company, so one is followed first to learn its account name. The reply holds every role on the company's board, so its other roles cost no more requests.
    - Workable throttles callers that hurry, so it is asked for one thing at a time, and left alone for the rest of the run after 3 failed requests in a row. The first run to meet a few hundred Workable roles spends about a minute on them. Roles that could not be read are tried again next run. The page itself holds no text without JavaScript, so there is no HTML fallback.
-   - A role whose link leads to `/oops`, or that is missing from its company's board, is marked expired. A board that lists nothing is not taken as proof of that: the role goes to manual review.
+   - A role whose link leads to `/oops`, or that is missing from its company's board, is marked expired. An employer can publish an open role again under a new ID, and the board then lists only that one, so a missing role is first looked up at `https://apply.workable.com/api/v1/accounts/{account}/jobs/{job_id}`, which gives its current ID. A board that lists nothing is not taken as proof that a role closed: the role goes to manual review.
    - The feed cuts a Workable role's places to one, with a country code (`Remote, PK (+5 more)`). The board repeats the role for each place with the country spelled out, so all of them are saved as `employer_location`, and a role posted only abroad is dropped.
    - `telecommuting` is added to the description as `Workplace: Remote`. The board doesn't tell hybrid from on-site, so nothing is added for the others.
 

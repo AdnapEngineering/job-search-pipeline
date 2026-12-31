@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 import _fixture_config  # noqa: F401  (must come before any pipeline import)
 import aiohttp
+from yarl import URL
 
 import job_search_pipeline.scrape as bs
 from job_search_pipeline.core.descriptions import (
@@ -321,12 +322,12 @@ class StoredJdTests(unittest.TestCase):
 
 
 class _RoutedResponse(_Response):
-    def __init__(self, status=200, payload=None, text="", final_path=None, error=None, headers=None):
+    def __init__(self, status=200, payload=None, text="", final_path=None, error=None, headers=None, final_url=None):
         super().__init__(status, payload, error)
         self._text = text
         self.headers = headers or {}
-        self.history = [object()] if final_path else []
-        self.url = SimpleNamespace(path=final_path)
+        self.history = [object()] if final_path or final_url else []
+        self.url = final_url if final_url else SimpleNamespace(path=final_path)
 
     async def text(self, errors=None):
         return self._text
@@ -638,6 +639,24 @@ class WorkableTests(unittest.TestCase):
                 self.assertEqual((desc.status, desc.text), (EXPIRED, ""))
                 self.assertEqual(bs._api_failures, {})
 
+    POSTING_API = "https://apply.workable.com/api/v1/accounts/acme-inc/jobs/AB12CD34EF"
+
+    def test_an_open_role_published_again_under_a_new_id_is_not_expired(self):
+        board = self.board({**self.POSTING, "shortcode": "NE33WW44ID"})
+        desc, requested = self.fetch({self.SHORT: self.redirect(), self.BOARD: board,
+                                      self.POSTING_API: _RoutedResponse(payload={"shortcode": "NE33WW44ID"})})
+        self.assertEqual((desc.status, desc.posted), (OK, "2026-12-18"))
+        self.assertEqual(requested, [self.SHORT, self.BOARD, self.POSTING_API])
+
+    def test_a_posting_missing_from_its_board_is_expired_only_on_a_clear_answer(self):
+        board = self.board({**self.POSTING, "shortcode": "ZZ99ZZ99ZZ"})
+        for reply, status in ((_RoutedResponse(404), EXPIRED), (_RoutedResponse(429), FAILED),
+                              (_RoutedResponse(payload={"shortcode": "AB12CD34EF"}), EXPIRED),  # kept, but unpublished
+                              (_RoutedResponse(payload={}), EXPIRED)):
+            with self.subTest(status=status), patch.dict(bs._api_failures, clear=True):
+                desc, _ = self.fetch({self.SHORT: self.redirect(), self.BOARD: board, self.POSTING_API: reply})
+                self.assertEqual(desc.status, status)
+
     def test_a_board_that_lists_nothing_does_not_mean_the_posting_closed(self):
         for board in (self.board(), _RoutedResponse(404), _RoutedResponse(payload={"jobs": None})):
             with self.subTest(board=board):
@@ -737,6 +756,17 @@ class HtmlFallbackTests(unittest.TestCase):
         self.assertEqual(self.fetch(_RoutedResponse(text=LONG_JD, final_path="/jobs")),
                          expired("redirected to job board"))
         self.assertIn("design team", self.fetch(_RoutedResponse(text=LONG_JD, final_path="/jobs/senior-frontend-456")).text)
+
+    def test_a_greenhouse_short_link_that_ends_on_the_boards_error_page_is_expired(self):
+        short = "https://grnh.se/abc123us"
+        for final, closed in (("https://job-boards.greenhouse.io/acme?error=true", True),
+                              ("https://job-boards.greenhouse.io/acme/jobs/123?gh_src=abc123us", False),
+                              ("https://careers.acme.com/apply?error=true", False),
+                              ("https://notgreenhouse.io/acme?error=true", False)):
+            with self.subTest(final=final):
+                session = _RoutedSession({short: _RoutedResponse(text=LONG_JD, final_url=URL(final))})
+                desc = asyncio.run(bs._fetch_html(session, short, "/abc123us"))
+                self.assertEqual(desc.status, EXPIRED if closed else OK)
 
     def test_network_failures_become_error_markers(self):
         self.assertEqual(self.fetch(_RoutedResponse(error=TimeoutError())), failed("timeout on direct scrape"))

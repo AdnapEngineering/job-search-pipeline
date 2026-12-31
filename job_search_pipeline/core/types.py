@@ -36,6 +36,7 @@ class Job(TypedDict, total=False):
     description_ai: str  # the requirements part, or the whole text when it is short
     jd_status: str
     jd_detail: str
+    jd_checked: str  # ISO time the posting was last read, here or by open_check.py
     stack_detected: list[str]
     # Stage 3: the keyword score, and the keys the role is known by
     score: int

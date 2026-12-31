@@ -40,6 +40,7 @@ from job_search_pipeline.direct_links import (
     resolve_direct_links,
 )
 from job_search_pipeline.evaluate import evaluate_jobs
+from job_search_pipeline.open_check import drop_closed
 from job_search_pipeline.outputs.html_digest import (
     DIGEST_STORE_PATH,
     HTML_DIGEST_ENABLED,
@@ -615,6 +616,8 @@ def evaluate_and_review(args):
     eval_results.setdefault("top_matches", [])
     health = None if args.skip_fetch else record_source_health(eval_results)
     drop_blocklisted(eval_results)
+    if not args.skip_scrape:  # `rescore` works from the saved postings, without the network
+        drop_closed(eval_results, ENRICHED_JOBS)
 
     if step("AI Review", not args.no_llm_review, " (--no-llm-review flag passed)", banner=False):
         # Job boards can mislabel the location; the employer's own posting is the reviewer's tiebreaker
