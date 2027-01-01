@@ -166,6 +166,33 @@ class LocationTests(unittest.TestCase):
             with self.subTest(jd=jd):
                 self.assertEqual(bool(location_rules.foreign_remote_match(jd)), hit)
 
+    def test_a_foreign_place_listed_beside_the_home_country_is_not_a_restriction(self):
+        for jd, hit in {
+            "A strong preference for candidates based in Mexico or the United States because of time-zone overlap.": False,
+            "Candidates must be located in Canada, Mexico, or the US.": False,
+            "You can be based in the US, Canada or Kenya.": False,
+            "Remote within Canada/USA.": False,
+            "Candidates based in Mexico or the U.S. are welcome.": False,
+            "We are a US company hiring engineers based in Mexico.": True,
+            "Candidates based in Mexico, US hours required.": True,
+            "Must be based in Mexico and support US-based clients.": True,
+            "Must be based in Mexico, with travel to the US.": True,
+            "Must be based in Mexico or Canada. Join us!": True,
+        }.items():
+            with self.subTest(jd=jd):
+                self.assertEqual(bool(location_rules.foreign_remote_match(jd)), hit)
+
+    def test_a_privacy_notice_is_not_a_residency_rule(self):
+        notice = ("If you are located in the European Economic Area, the United Kingdom, or another jurisdiction with "
+                  "applicable data protection laws, you have the right to access or correct your personal data.")
+        job = {"location": "Remote - USA", "remote": True, "ats": "Jobicy"}
+        for text in (notice, "If you are located in the EU or UK visit our privacy policy."):
+            with self.subTest(text=text[:60]):
+                self.assertEqual(location_rules.jd_logistics_block({**job, "description_full": "Fully remote.\n" + text}), "")
+        for rule in ("You must be based in the United Kingdom.\n", "You must be based in the United Kingdom. "):
+            self.assertEqual(location_rules.jd_logistics_block({**job, "description_full": rule + notice}),
+                             "based in the United Kingdom")
+
 
 class SalaryTests(unittest.TestCase):
     def test_only_the_postings_own_band_is_held_to_the_floor(self):

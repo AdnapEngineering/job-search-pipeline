@@ -71,10 +71,41 @@ _FOREIGN_EXCLUSION_BEFORE_RE = re.compile(
 )
 
 
+# "If you are located in the European Economic Area, you have the right to access your personal data"
+_PRIVACY_NOTICE_RE = re.compile(
+    r'\b(?:personal (?:data|information)|data (?:protection|privacy)|privacy (?:policy|notice|statement|laws?|rights?)|gdpr)\b',
+    re.IGNORECASE
+)
+_SENTENCE_END_RE = re.compile(r'[.\n]')
+# The home country as a place, not as in "US hours" or "US-based clients". Case matters: "us" is also a pronoun.
+_HOME_PLACE = (r'\b(?P<home>' + _US_TOKEN + r')(?!\w)(?![- ](?i:based|time|hours|business|eastern|central|mountain|pacific|east|west'
+               r'|compan|client|customer|team))')
+_HOME_PLACE_RE = re.compile(_HOME_PLACE)
+_LIST_JOIN = r'(?:\s*[,/&]\s*(?:(?:and/or|and|or)\s+)?|\s+(?:and/or|and|or)\s+)(?:the\s+)?'
+# The rest of a list of places that has the home country in it: "(based in Mexico), Canada, or the United States"
+_HOME_LISTED_AFTER_RE = re.compile(
+    r'(?:' + _LIST_JOIN + r'[A-Z][\w.]*(?: [A-Z][\w.]*){0,2}){0,6}?' + _LIST_JOIN + _HOME_PLACE)
+
+
+def _in_privacy_notice(text, m):
+    """True when the sentence around the match is about personal data, not about where the job may be done."""
+    start = max(text.rfind('.', 0, m.start()), text.rfind('\n', 0, m.start())) + 1
+    end = _SENTENCE_END_RE.search(text, m.end())
+    return bool(_PRIVACY_NOTICE_RE.search(text, start, end.start() if end else len(text)))
+
+
+def _listed_with_home(text, m):
+    """True when the list of places the match starts ("based in Mexico") has the home country in it too."""
+    home = _HOME_PLACE_RE.search(m.group(0)) or _HOME_LISTED_AFTER_RE.match(text, m.end())
+    return bool(home and names_home_country(home['home'].lower().replace('.', '')))
+
+
 def foreign_remote_match(text):
-    """First foreign-only remote/residency phrase that is not stated as an exclusion, or None."""
+    """First remote/residency phrase that names only foreign places, or None. One stated as an exclusion, listed beside
+    the home country ("based in Mexico or the United States") or part of a privacy notice doesn't count."""
     for m in _JD_FOREIGN_REMOTE_RE.finditer(text):
-        if not _FOREIGN_EXCLUSION_BEFORE_RE.search(text[max(0, m.start() - 90):m.start()]):
+        if not (_FOREIGN_EXCLUSION_BEFORE_RE.search(text[max(0, m.start() - 90):m.start()])
+                or _listed_with_home(text, m) or _in_privacy_notice(text, m)):
             return m
     return None
 
