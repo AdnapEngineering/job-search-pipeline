@@ -23,6 +23,8 @@
 │      an error last time are tried again.                                   │
 │    • Queries structured JSON APIs first (Ashby, Lever, Greenhouse,         │
 │      BambooHR, Workday CXS, Workable) before HTML fallback.                │
+│    • Reads at most 3 pages at once per site in the fallback, and waits     │
+│      when a site answers HTTP 429.                                         │
 │    • Detects closed/expired postings, separates requirements sections      │
 │      from company boilerplate, and extracts matched skills.                │
 └─────────────────────────────────────┬──────────────────────────────────────┘

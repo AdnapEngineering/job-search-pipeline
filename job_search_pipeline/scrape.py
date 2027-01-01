@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import sys
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 from urllib.parse import parse_qs, urlparse
@@ -581,21 +582,77 @@ def _greenhouse_says_closed(final_url):
     return f".{final.hostname}".endswith('.greenhouse.io') and parse_qs(final.query).get('error') == ['true']
 
 
-async def _fetch_html(session, url, path):
-    """Scrape the posting page itself, detecting expired postings by status code, redirect, or page text."""
+_PAGES_AT_ONCE = 3  # per site: Paylocity refuses most of a burst of 15 with HTTP 429
+_PAGE_ATTEMPTS = 3
+_PAGE_MAX_REFUSED = 3
+_RETRY_AFTER_DEFAULT = 3  # seconds, when a 429 doesn't say
+_RETRY_AFTER_MAX = 10
+
+
+class _PageSite:
+    """What one run knows about a site whose posting pages it reads: the slots for asking it, when it may be asked again
+    after a 429, and how many postings in a row it kept refusing."""
+
+    def __init__(self):
+        self.slots = asyncio.Semaphore(_PAGES_AT_ONCE)
+        self.resume_at = 0.0
+        self.refused = 0
+
+    async def wait_out_pause(self):
+        delay = self.resume_at - asyncio.get_running_loop().time()
+        if delay > 0:
+            await asyncio.sleep(delay)
+
+    def pause(self, seconds):
+        self.resume_at = max(self.resume_at, asyncio.get_running_loop().time() + seconds)
+
+
+_page_sites: WeakKeyDictionary[Any, dict[str, _PageSite]] = WeakKeyDictionary()
+
+
+def _retry_after(headers):
+    """The seconds a 429 asks to wait. The header can also hold a date, which is read as not saying."""
+    value = str(headers.get('Retry-After') or '').strip()
+    return int(value) if value.isdecimal() else _RETRY_AFTER_DEFAULT
+
+
+async def _read_page(session, url, path):
+    """(the Description on the posting page, None), or (the failure, seconds to wait) when the site answers 429.
+    Expired postings are recognized by status code, redirect, or page text."""
     try:
         async with session.get(url, headers=HTML_HEADERS, timeout=_TIMEOUT_FALLBACK) as r:
             if r.status in (404, 410):
-                return expired(f"HTTP {r.status}")
+                return expired(f"HTTP {r.status}"), None
             if r.status != 200:
-                return _NO_DESCRIPTION
+                return failed(f"HTTP {r.status}"), _retry_after(r.headers) if r.status == 429 else None
             if _redirected_to_board(path, r.url.path if r.history else None) or _greenhouse_says_closed(str(r.url)):
-                return expired("redirected to job board")
-            return _description_from_html(await r.text(errors='replace')) or _NO_DESCRIPTION
+                return expired("redirected to job board"), None
+            return _description_from_html(await r.text(errors='replace')) or _NO_DESCRIPTION, None
     except TimeoutError:
-        return failed("timeout on direct scrape")
+        return failed("timeout on direct scrape"), None
     except (aiohttp.ClientError, OSError, ValueError) as e:  # anything else is a bug: _process_job_safely logs it
-        return failed(f"{type(e).__name__}: {e}")
+        return failed(f"{type(e).__name__}: {e}"), None
+
+
+async def _fetch_html(session, url, path):
+    """Scrape the posting page itself, a few at a time per site. A 429 pauses every request to that site for as long as
+    it asks. A site that keeps refusing, or asks for a long wait, is left alone for the rest of the run."""
+    site = _page_sites.setdefault(session, {}).setdefault(urlparse(url).netloc.lower(), _PageSite())
+    async with site.slots:
+        for _ in range(_PAGE_ATTEMPTS):
+            if site.refused >= _PAGE_MAX_REFUSED:
+                return failed("skipped after repeated HTTP 429")
+            await site.wait_out_pause()
+            desc, wait = await _read_page(session, url, path)
+            if wait is None:
+                site.refused = 0
+                return desc
+            if wait > _RETRY_AFTER_MAX:
+                site.refused = _PAGE_MAX_REFUSED
+                return desc
+            site.pause(wait)
+        site.refused += 1
+        return desc
 
 
 # Structured ATS JSON APIs, tried in order before falling back to HTML scraping
@@ -759,6 +816,18 @@ def _load_enriched(output_file):
     return keep
 
 
+def _failure_summary(jobs):
+    """"recruiting.paylocity.com HTTP 429 x14, ..." for postings whose description couldn't be read, most first."""
+    counts = Counter()
+    for job in jobs:
+        try:
+            site = urlparse(job.get('url') or '').netloc
+        except ValueError:
+            site = ''
+        counts[f"{site or 'bad link'} {description_of(job).detail.split(':')[0]}"] += 1
+    return ", ".join(f"{what} x{n}" for what, n in counts.most_common())
+
+
 async def main():
     input_file = sys.argv[1] if len(sys.argv) > 1 else get_path("filtered_jobs")
     output_file = sys.argv[2] if len(sys.argv) > 2 else get_path("enriched_jobs")
@@ -767,26 +836,29 @@ async def main():
         jobs = json.load(f)
 
     existing_by_url = _load_enriched(output_file)
-    jobs_to_scrape = [j for j in jobs if j.get('url') not in existing_by_url]
+    new_jobs = [j for j in jobs if j.get('url') not in existing_by_url]
+    to_fetch = [j for j in new_jobs if not _has_complete_jd(j)]
 
-    print(f"Already enriched: {len(jobs) - len(jobs_to_scrape):,}")
-    print(f"Fetching descriptions: {len(jobs_to_scrape):,} jobs (concurrency: {SCRAPE_CONCURRENCY})...")
+    print(f"Already enriched: {len(jobs) - len(new_jobs):,}")
+    if len(new_jobs) > len(to_fetch):
+        print(f"New with a description from their source: {len(new_jobs) - len(to_fetch):,}")
+    print(f"Fetching descriptions: {len(to_fetch):,} jobs (concurrency: {SCRAPE_CONCURRENCY})...")
 
     semaphore = asyncio.Semaphore(SCRAPE_CONCURRENCY)
     connector = aiohttp.TCPConnector(limit=50, limit_per_host=10, ttl_dns_cache=300, socket_factory=public_socket)
 
     async with aiohttp.ClientSession(connector=connector) as session:
-        tasks = [_process_job_safely(semaphore, session, j) for j in jobs_to_scrape]
+        tasks = [_process_job_safely(semaphore, session, j) for j in new_jobs]
         new_enriched = await asyncio.gather(*tasks)
         wanted = {j.get('url') for j in jobs}
         located = await add_employer_locations(
             semaphore, session, [j for j in existing_by_url.values() if j['url'] in wanted] + new_enriched)
 
-    success_count = sum(
-        1 for j in new_enriched
+    success_count = sum(  # process_job fills in the job it is given
+        1 for j in to_fetch
         if description_of(j).status == OK and len(j.get('description_ai', '')) > 100
     )
-    print(f"Descriptions extracted: {success_count:,}/{len(jobs_to_scrape):,}")
+    print(f"Descriptions extracted: {success_count:,}/{len(to_fetch):,}")
     if located:
         print(f"Read the employer's own location for {located:,} job-board row(s).")
     if _api_failures:
@@ -794,6 +866,8 @@ async def main():
         detail = ", ".join(f"{host} x{n}" for host, n in sorted(_api_failures.items()))
         log.warning(f"{sum(_api_failures.values())} ATS API call(s) failed ({reasons}); descriptions fell back "
                     f"to HTML scraping: {detail}")
+    if unread := [j for j in to_fetch if description_of(j).status == FAILED]:
+        log.warning(f"{len(unread)} description(s) could not be read: {_failure_summary(unread)}")
 
     merged_by_url = {**existing_by_url, **{j['url']: j for j in new_enriched if j.get('url')}}
     seen = set()

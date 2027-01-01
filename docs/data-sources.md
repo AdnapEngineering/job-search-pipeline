@@ -235,6 +235,11 @@ A description is fetched once, so before the AI review [`open_check.py`](../job_
    - The feed cuts a Workable role's places to one, with a country code (`Remote, PK (+5 more)`). The board repeats the role for each place with the country spelled out, so all of them are saved as `employer_location`, and a role posted only abroad is dropped.
    - `telecommuting` is added to the description as `Workplace: Remote`. The board doesn't tell hybrid from on-site, so nothing is added for the others.
 
+7. **The posting's own page**, for Paylocity, iCIMS and any other site without an API above, or when an API call fails
+   - At most 3 pages are read at once per site. Paylocity answers a faster burst with HTTP 429 and `Retry-After: 3`.
+   - After a 429, every request to that site waits as long as it asks, and the page is tried up to 3 times. A site that refuses 3 postings in a row that way, or asks for more than 10 seconds, is left alone for the rest of the run. Those postings are tried again next run.
+   - The run ends Stage 2 with one warning that counts the descriptions it could not read by site and reason, such as `recruiting.paylocity.com HTTP 429 x14`. Each posting's own reason is in `jd_detail` in `data/enriched_jobs.json`.
+
 </details>
 
 ## Posting dates
