@@ -29,6 +29,8 @@ from job_search_pipeline.core.descriptions import (
 from job_search_pipeline.evaluate import evaluate_job_traced
 from job_search_pipeline.rules import location as location_rules
 
+REAL_SLEEP = asyncio.sleep  # for fakes that run while a test patches it
+
 
 class RequirementsWindowTests(unittest.TestCase):
     INTRO = "About the company. " * 200
@@ -750,7 +752,7 @@ class HtmlFallbackTests(unittest.TestCase):
         for status in (403, 500, 503):
             with self.subTest(status=status):
                 self.assertEqual(self.fetch(_RoutedResponse(status, text="<p>Access denied</p>" * 50)),
-                                 failed("no description found"))
+                                 failed(f"HTTP {status}"))
 
     def test_redirect_up_to_the_board_is_expired_but_to_another_posting_is_not(self):
         self.assertEqual(self.fetch(_RoutedResponse(text=LONG_JD, final_path="/jobs")),
@@ -771,6 +773,82 @@ class HtmlFallbackTests(unittest.TestCase):
     def test_network_failures_become_error_markers(self):
         self.assertEqual(self.fetch(_RoutedResponse(error=TimeoutError())), failed("timeout on direct scrape"))
         self.assertTrue(self.fetch(_RoutedResponse(error=aiohttp.ClientConnectionError("reset"))).detail.endswith("reset"))
+
+
+class PageRateLimitTests(unittest.TestCase):
+    """Paylocity answers a burst of page requests with HTTP 429 and "Retry-After: 3"."""
+    SITE = "https://recruiting.paylocity.com/recruiting/Jobs/Details/"
+    PAGE = "<p>" + LONG_JD + "</p>"
+
+    class Session:
+        """Answers with `refusals` 429s and then the page, or only 429s when it is None; counts requests at once."""
+
+        def __init__(self, refusals=None, retry_after="3"):
+            self.refusals, self.retry_after = refusals, retry_after
+            self.requested, self.running, self.most = [], 0, 0
+
+        def get(self, url, **kwargs):
+            session, refused = self, self.refusals is None or len(self.requested) < self.refusals
+            self.requested.append(url)
+
+            class Reply(_RoutedResponse):
+                async def __aenter__(self):
+                    session.running += 1
+                    session.most = max(session.most, session.running)
+                    await REAL_SLEEP(0)
+                    return self
+
+                async def __aexit__(self, *exc):
+                    session.running -= 1
+                    return False
+
+            return (Reply(429, headers={"Retry-After": self.retry_after} if self.retry_after else {}) if refused
+                    else Reply(text=PageRateLimitTests.PAGE))
+
+    def fetch(self, session, urls):
+        """(the Description of each URL, the seconds of each wait)."""
+        async def go():
+            return await asyncio.gather(*(bs.fetch_jd(session, {"url": u, "company": "Acme"}) for u in urls))
+
+        waits = []
+
+        async def sleep(seconds):
+            waits.append(seconds)
+
+        with patch.object(bs.asyncio, "sleep", sleep):
+            return asyncio.run(go()), waits
+
+    def test_a_refused_page_is_asked_for_again_after_the_wait_the_site_asks_for(self):
+        for header, seconds in (("7", 7), (None, bs._RETRY_AFTER_DEFAULT),
+                                ("Fri, 01 Jan 2027 19:00:00 GMT", bs._RETRY_AFTER_DEFAULT)):
+            with self.subTest(header=header):
+                session = self.Session(refusals=1, retry_after=header)
+                (desc,), waits = self.fetch(session, [self.SITE + "1"])
+                self.assertIn("design team", desc.text)
+                self.assertEqual(len(session.requested), 2)
+                self.assertEqual([round(w) for w in waits], [seconds])
+
+    def test_a_site_is_asked_for_a_few_pages_at_a_time(self):
+        session = self.Session(refusals=0)
+        found, _ = self.fetch(session, [f"{self.SITE}{n}" for n in range(12)])
+        self.assertEqual({d.status for d in found}, {OK})
+        self.assertEqual(session.most, bs._PAGES_AT_ONCE)
+
+    def test_a_site_that_keeps_refusing_is_left_alone_and_others_are_not(self):
+        session = self.Session()
+        found, _ = self.fetch(session, [f"{self.SITE}{n}" for n in range(20)] + ["https://careers.acme.com/jobs/1"])
+        self.assertEqual({d.status for d in found}, {FAILED})  # so the next run tries them again
+        self.assertIn(failed("HTTP 429"), found)
+        asked = [u for u in session.requested if u.startswith(self.SITE)]
+        self.assertLessEqual(len(asked), bs._PAGE_MAX_REFUSED * bs._PAGE_ATTEMPTS)
+        self.assertEqual(len(session.requested) - len(asked), bs._PAGE_ATTEMPTS)
+
+    def test_a_site_that_asks_for_a_long_wait_is_not_waited_for(self):
+        session = self.Session(retry_after="3600")
+        found, waits = self.fetch(session, [f"{self.SITE}{n}" for n in range(10)])
+        self.assertEqual({d.status for d in found}, {FAILED})
+        self.assertLessEqual(len(session.requested), bs._PAGES_AT_ONCE)
+        self.assertEqual(waits, [])
 
 
 class ProcessJobTests(unittest.TestCase):
@@ -818,7 +896,7 @@ class FaultIsolationTests(unittest.TestCase):
 
     def run_stage(self, jobs, routes):
         """main() over `jobs`, with only the HTTP session faked; returns (enriched jobs by URL, requested URLs)."""
-        session = _RoutedSession(routes)
+        session, self.stdout = _RoutedSession(routes), io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.json"), os.path.join(tmp, "out.json")
             with open(src, "w", encoding="utf-8") as f:
@@ -826,7 +904,7 @@ class FaultIsolationTests(unittest.TestCase):
             with patch.object(sys, "argv", ["scrape", src, dst]), \
                     patch.object(bs.aiohttp, "TCPConnector"), \
                     patch.object(bs.aiohttp, "ClientSession") as client, \
-                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(io.StringIO()):
                 client.return_value.__aenter__.return_value = session
                 asyncio.run(bs.main())
             with open(dst, encoding="utf-8") as f:
@@ -838,6 +916,20 @@ class FaultIsolationTests(unittest.TestCase):
         out, _ = self.run_stage([{"url": self.GOOD}, {"url": bad}], page)
         self.assertIn("design team", out[self.GOOD]["description_full"])
         self.assertFalse(bs._has_complete_jd(out[bad]))  # so the next run tries it again
+
+    def test_the_log_counts_only_the_descriptions_it_fetched_and_says_why_others_failed(self):
+        jobs = [{"url": self.GOOD}, {"url": "https://careers.acme.com/jobs/2"}, {"url": "https://[bad/x"},
+                {"url": "https://www.indeed.com/viewjob?jk=1", "ats": "Indeed", "description_ai": LONG_JD * 3}]
+        with self.assertLogs(bs.log, "WARNING") as logged:
+            out, requested = self.run_stage(jobs, {self.GOOD: _RoutedResponse(text="<p>" + LONG_JD + "</p>"),
+                                                   jobs[1]["url"]: _RoutedResponse(403)})
+        self.assertEqual(len(out), 4)
+        self.assertEqual(requested, [self.GOOD, jobs[1]["url"]])
+        for line in ("New with a description from their source: 1\n", "Fetching descriptions: 3 jobs",
+                     "Descriptions extracted: 1/3\n"):
+            self.assertIn(line, self.stdout.getvalue())
+        self.assertIn("2 description(s) could not be read: careers.acme.com HTTP 403 x1, bad link ValueError x1",
+                      logged.output[-1])
 
     def test_an_unusable_posting_gets_through_the_later_stages_too(self):
         from job_search_pipeline import direct_links, evaluate
